@@ -47,5 +47,5 @@ flowchart TD
   1. `public.iv_wall_snapshots` — Hourly Deribit `ALL`, `7D`, `14D`, `30D` spot, ATM IV, Call/Put IV walls, Gamma Flip, 1σ/2σ expected moves, GEX/Vanna/Charm, skew, term structure, and max pain, served via `GET /api/options/iv-walls/history`.
   2. `public.macro_observations` — Time-series macro, ETF flow, Coinbase premium, basis, and CFTC COT observations persisted alongside live SVAF fetches.
   3. `public.jev_decisions_and_paper_ledger` — Audit trail for Jev deterministic strategy evaluations and simulated paper ledger checkpoints.
-- **Cron Schedule (`vercel.json`):** `0 * * * *` triggers `/api/cron/snapshot-market` hourly across Deribit and Macro SVAF feeds.
+- **Cron Schedule (`vercel.json`):** `0 0 * * *` (daily at 00:00 UTC, Vercel Hobby-compliant) triggers `/api/cron/snapshot-market` across Deribit and Macro SVAF feeds, complemented by opportunistic hourly Deribit IV wall snapshots inside `GET /api/options/iv-walls/history`.
 - **Spot Data Route Resilience:** Live spot feeds use `https://data-api.binance.vision/api/v3` rather than geo-blocked `api.binance.com` endpoints.

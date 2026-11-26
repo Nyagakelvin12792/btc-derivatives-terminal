@@ -36,6 +36,6 @@ Verified against production build (`npm run start -- --port 3000`):
 
 - **Supabase Project ID:** `tyqecjhsjjnhtghdgzeo` (`eu-north-1`).
 - **Schema Tables:** `public.iv_wall_snapshots`, `public.macro_observations`, `public.jev_decisions_and_paper_ledger` (all RLS-enabled with public read policies).
-- **Vercel Cron (`vercel.json`):** Executes `GET /api/cron/snapshot-market` hourly (`0 * * * *`) to snapshot Deribit IV Walls across `ALL`, `7D`, `14D`, `30D` buckets and store macro observations.
-- **Production URL (Primary):** `https://beatcoin-terminal.vercel.app`
-- **Production URL (Secondary Alias):** `https://beatcoin.vercel.app`
+- **Vercel Cron (`vercel.json`):** Executes `GET /api/cron/snapshot-market` daily at 00:00 UTC (`0 0 * * *`, Vercel Hobby-compliant) to snapshot Deribit IV Walls across `ALL`, `7D`, `14D`, `30D` buckets and store macro observations, complemented by opportunistic hourly upserts on live `GET /api/options/iv-walls/history` traffic.
+- **Production URL (Primary Alias):** `https://beatcoin-terminal.vercel.app` (aliased to the `kelvin12792/btc-terminal-codex` production deployment)
+- **Production URL (Default Project Alias):** `https://btc-terminal-codex-kelvin12792.vercel.app`
