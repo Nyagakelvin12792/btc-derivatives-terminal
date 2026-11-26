@@ -89,3 +89,41 @@ export function getDataIntegrityDotClasses(status: DataIntegrityStatus): string 
             return 'bg-[#5C697A]';
     }
 }
+
+export const UX21_DARK_TOKENS = {
+    canvas: '#0B0E11',
+    surface: '#12161C',
+    elevated: '#181E27',
+    border: '#222936',
+    grid: '#18212C',
+    textPrimary: '#EAECEF',
+    textSecondary: '#848E9C',
+    textMuted: '#5E6673',
+    bull: '#0ECB81',
+    bear: '#F6465D',
+    accent: '#2962FF',
+    gold: '#F0B90B',
+    cyan: '#38BDF8',
+    purple: '#A855F7',
+} as const;
+
+export const UX21_LIGHT_TOKENS = {
+    canvas: '#FFFFFF',
+    surface: '#F5F7FA',
+    elevated: '#EDF0F5',
+    border: '#E2E8F0',
+    grid: '#EEF2F6',
+    textPrimary: '#0F172A',
+    textSecondary: '#475569',
+    textMuted: '#64748B',
+    bull: '#089981',
+    bear: '#F23645',
+    accent: '#2962FF',
+    gold: '#D97706',
+    cyan: '#0284C7',
+    purple: '#7C3AED',
+} as const;
+
+export function getChartThemeColors(theme: 'dark' | 'light') {
+    return theme === 'light' ? UX21_LIGHT_TOKENS : UX21_DARK_TOKENS;
+}

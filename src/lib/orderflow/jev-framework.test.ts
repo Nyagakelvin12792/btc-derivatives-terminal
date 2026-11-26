@@ -82,4 +82,21 @@ describe('Jev Decision Framework (UX19.6)', () => {
         expect(res.gatePassed).toBe(false);
         expect(res.advisorySummary).toContain('Abstaining: missing required market inputs');
     });
+
+    it('separates opposing bullish and bearish confluences without inflating score (M-8)', () => {
+        const conflicted: DeterministicMarketState = {
+            ...baseMarket,
+            currentPrice: 78300,
+            vwapPrice: 78200, // +1 bull (above VWAP) +1 bull (short gamma above VWAP) = 2 bull
+            vpPoc: 78400, // +1 bear (below POC)
+            netDelta: -1800,
+            cvdSlope: 'FALLING', // +1 bear (falling CVD) = 2 bear
+        };
+        const res = evaluateJevDecision(conflicted, 'ADVISORY');
+        expect(res.bias).toBe('NEUTRAL');
+        expect(res.confluenceCount).toBe(0);
+        expect(res.setupGrade).toBe('NONE');
+        expect(res.stance).toBe('DISAGREE');
+        expect(res.gatePassed).toBe(false);
+    });
 });

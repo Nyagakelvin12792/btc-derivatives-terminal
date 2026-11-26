@@ -45,6 +45,7 @@ export interface SimulatedOrder {
     limitPrice?: number;
     stopPrice?: number;
     status: OrderStatus;
+    originalType?: OrderType;
     filledQuantity: number;
     avgFillPrice: number;
     feePaid: number;
@@ -59,6 +60,7 @@ export interface SimulatedOrder {
 export interface PositionState {
     symbol: string;
     side: 'LONG' | 'SHORT' | 'FLAT';
+    initialQuantity: number;
     quantity: number; // BTC
     avgEntryPrice: number;
     currentPrice: number;
@@ -78,6 +80,7 @@ export interface PriceTick {
     bid: number;
     ask: number;
     last: number;
+    open?: number;
     high: number;
     low: number;
     volume: number;
@@ -118,6 +121,7 @@ export class SimulatedOrderFillEngine {
         this.position = {
             symbol,
             side: 'FLAT',
+            initialQuantity: 0,
             quantity: 0,
             avgEntryPrice: 0,
             currentPrice: 0,
@@ -184,18 +188,32 @@ export class SimulatedOrderFillEngine {
         const id = `ord-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
         const now = Date.now();
 
-        const takeProfits: TakeProfitTarget[] = (params.takeProfits || []).map((tp, index) => ({
-            id: `tp-${index + 1}-${Date.now()}`,
-            price: tp.price,
-            allocationPercent: tp.allocationPercent,
-            hit: false,
-        }));
+        let totalTpAllocation = 0;
+        const takeProfits: TakeProfitTarget[] = (params.takeProfits || []).map((tp, index) => {
+            if (!Number.isFinite(tp.price) || tp.price <= 0) {
+                throw new Error(`TakeProfit price must be a finite positive number, got ${tp.price}`);
+            }
+            if (!Number.isFinite(tp.allocationPercent) || tp.allocationPercent <= 0 || tp.allocationPercent > 100) {
+                throw new Error(`TakeProfit allocationPercent must be in (0, 100], got ${tp.allocationPercent}`);
+            }
+            totalTpAllocation += tp.allocationPercent;
+            return {
+                id: `tp-${index + 1}-${Date.now()}`,
+                price: tp.price,
+                allocationPercent: tp.allocationPercent,
+                hit: false,
+            };
+        });
+        if (totalTpAllocation > 100 + 1e-6) {
+            throw new Error(`Total TakeProfit allocationPercent cannot exceed 100%, got ${totalTpAllocation}`);
+        }
 
         const order: SimulatedOrder = {
             id,
             symbol: params.symbol || this.position.symbol,
             side: params.side,
             type: params.type,
+            originalType: params.type,
             quantity: params.quantity,
             limitPrice: params.limitPrice,
             stopPrice: params.stopPrice,
@@ -289,7 +307,7 @@ export class SimulatedOrderFillEngine {
                     break;
                 }
                 case 'STOP_LIMIT': {
-                    // When stop triggers, convert to limit order
+                    // When stop triggers, activate limit fill eligibility while preserving originalType
                     if (order.side === 'BUY' && tick.high >= (order.stopPrice ?? Infinity)) {
                         order.type = 'LIMIT';
                         order.updatedAt = now;
@@ -365,6 +383,7 @@ export class SimulatedOrderFillEngine {
 
         if (this.position.side === 'FLAT') {
             this.position.side = order.side === 'BUY' ? 'LONG' : 'SHORT';
+            this.position.initialQuantity = quantity;
             this.position.quantity = quantity;
             this.position.avgEntryPrice = price;
             this.position.entryTimestamp = timestamp;
@@ -388,12 +407,14 @@ export class SimulatedOrderFillEngine {
             const newQty = oldQty + quantity;
             this.position.avgEntryPrice =
                 (this.position.avgEntryPrice * oldQty + price * quantity) / newQty;
+            this.position.initialQuantity += quantity;
             this.position.quantity = newQty;
             return;
         }
 
-        // Opposite side: Reducing or closing position
+        // Opposite side: Reducing, closing, or reversing position cleanly
         const closeQty = Math.min(this.position.quantity, quantity);
+        const remainderQty = quantity - closeQty;
         const pnlPerUnit =
             this.position.side === 'LONG'
                 ? price - this.position.avgEntryPrice
@@ -405,11 +426,26 @@ export class SimulatedOrderFillEngine {
 
         if (this.position.quantity <= 0.0000001) {
             this.position.quantity = 0;
+            this.position.initialQuantity = 0;
             this.position.side = 'FLAT';
             this.position.avgEntryPrice = 0;
             this.position.unrealizedPnl = 0;
             this.position.stopLossPrice = undefined;
             this.position.takeProfits = [];
+
+            // If order exceeded previous position size, open the net reversed leg
+            if (remainderQty > 0.0000001) {
+                this.position.side = order.side === 'BUY' ? 'LONG' : 'SHORT';
+                this.position.initialQuantity = remainderQty;
+                this.position.quantity = remainderQty;
+                this.position.avgEntryPrice = price;
+                this.position.entryTimestamp = timestamp;
+                this.position.stopLossPrice = order.stopLossPrice;
+                this.position.takeProfits = order.takeProfits ? [...order.takeProfits] : [];
+                this.position.initialRiskDollar = order.stopLossPrice
+                    ? Math.abs(price - order.stopLossPrice) * remainderQty
+                    : 0;
+            }
         }
     }
 
@@ -421,17 +457,25 @@ export class SimulatedOrderFillEngine {
             return;
         }
 
-        // 1. Check Stop Loss
+        // 1. Check Stop Loss (realistic stopPrice +/- slippage, or open if gapped past stop)
         if (this.position.stopLossPrice) {
             let slHit = false;
             let slExecPrice = this.position.stopLossPrice;
 
             if (this.position.side === 'LONG' && tick.low <= this.position.stopLossPrice) {
                 slHit = true;
-                slExecPrice = Math.min(tick.low, this.position.stopLossPrice);
+                const triggerPrice =
+                    typeof tick.open === 'number' && tick.open < this.position.stopLossPrice
+                        ? tick.open
+                        : this.position.stopLossPrice;
+                slExecPrice = triggerPrice * (1 - this.fees.baseSlippagePercent);
             } else if (this.position.side === 'SHORT' && tick.high >= this.position.stopLossPrice) {
                 slHit = true;
-                slExecPrice = Math.max(tick.high, this.position.stopLossPrice);
+                const triggerPrice =
+                    typeof tick.open === 'number' && tick.open > this.position.stopLossPrice
+                        ? tick.open
+                        : this.position.stopLossPrice;
+                slExecPrice = triggerPrice * (1 + this.fees.baseSlippagePercent);
             }
 
             if (slHit) {
@@ -446,6 +490,7 @@ export class SimulatedOrderFillEngine {
                 this.position.realizedPnl += pnl;
                 this.position.totalFees += fee;
                 this.position.quantity = 0;
+                this.position.initialQuantity = 0;
                 this.position.side = 'FLAT';
                 this.position.unrealizedPnl = 0;
 
@@ -464,7 +509,7 @@ export class SimulatedOrderFillEngine {
             }
         }
 
-        // 2. Check Take Profit Targets
+        // 2. Check Take Profit Targets (scaled against initialQuantity so 50%+50% closes 100%)
         for (const tp of this.position.takeProfits) {
             if (tp.hit) continue;
 
@@ -479,8 +524,9 @@ export class SimulatedOrderFillEngine {
                 tp.hit = true;
                 tp.hitTimestamp = timestamp;
 
+                const baseQty = this.position.initialQuantity > 0 ? this.position.initialQuantity : this.position.quantity;
                 const targetRatio = tp.allocationPercent / 100;
-                const exitQty = Math.min(this.position.quantity, this.position.quantity * targetRatio);
+                const exitQty = Math.min(this.position.quantity, baseQty * targetRatio);
                 if (exitQty > 0) {
                     const exitSide: OrderSide = this.position.side === 'LONG' ? 'SELL' : 'BUY';
                     const fee = tp.price * exitQty * this.fees.makerFeeRate;
@@ -508,6 +554,7 @@ export class SimulatedOrderFillEngine {
 
                     if (this.position.quantity <= 0.0000001) {
                         this.position.quantity = 0;
+                        this.position.initialQuantity = 0;
                         this.position.side = 'FLAT';
                         this.position.avgEntryPrice = 0;
                         break;

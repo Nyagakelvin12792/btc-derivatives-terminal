@@ -192,12 +192,14 @@ function normalizeBookSummaryItem(item: unknown): DeribitBookSummaryItem | null 
 
         const markIv = finiteNumber(item.mark_iv);
         const volume = finiteNumberInRange(item.volume, 0, MAX_BTC_AMOUNT);
+        const underlyingPrice = finiteNumberInRange(item.underlying_price, MIN_USD_PRICE, MAX_USD_PRICE);
 
         return {
             instrumentName: parsed.instrument,
             openInterest: asBtcOpenInterest(openInterest),
             markIv: markIv !== null && markIv > 0 ? asVolatilityPercent(markIv) : null,
             volume: asBtcVolume(volume !== null ? volume : 0),
+            ...(underlyingPrice !== null ? { underlyingPrice: asUsd(underlyingPrice) } : {}),
         };
     } catch {
         return null;
@@ -245,6 +247,7 @@ function normalizeDeribitOption(
             ivDecimal: asVolatilityDecimal(ivDecimal),
             ivPercent: asVolatilityPercent(ivPercent),
             volume: item.volume,
+            ...(item.underlyingPrice !== undefined ? { underlyingPrice: item.underlyingPrice } : {}),
         };
     } catch {
         return null;

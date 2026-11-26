@@ -138,14 +138,17 @@ function generateLinearTicks(domain: [number, number], targetCount: number, form
 }
 
 function buildStructuralAnchors(data: TerrainDataContractV2, strikeDomain: [number, number]): StructuralAnchor[] {
+    const flipStrike = data.keyLevels?.gammaFlip?.strike ?? data.summary?.gammaFlip ?? data.spotPrice;
+    const callStrike = data.keyLevels?.callWall?.strike ?? data.summary?.topPositiveGexStrike ?? data.spotPrice;
+    const putStrike = data.keyLevels?.putWall?.strike ?? data.summary?.topNegativeGexStrike ?? data.spotPrice;
     const anchors: Array<Omit<StructuralAnchor, 'normalizedPosition' | 'inDomain'>> = [
         { id: 'spot', label: `SPOT ${formatStrikeAxis(data.spotPrice)}`, strike: data.spotPrice, priority: 1 },
-        { id: 'gammaFlip', label: `FLIP ${formatStrikeAxis(data.keyLevels.gammaFlip.strike)}`, strike: data.keyLevels.gammaFlip.strike, priority: 2 },
-        { id: 'callWall', label: `CALL WALL ${formatStrikeAxis(data.keyLevels.callWall.strike)}`, strike: data.keyLevels.callWall.strike, priority: 3 },
-        { id: 'putWall', label: `PUT WALL ${formatStrikeAxis(data.keyLevels.putWall.strike)}`, strike: data.keyLevels.putWall.strike, priority: 3 },
+        { id: 'gammaFlip', label: `FLIP ${formatStrikeAxis(flipStrike)}`, strike: flipStrike, priority: 2 },
+        { id: 'callWall', label: `CALL WALL ${formatStrikeAxis(callStrike)}`, strike: callStrike, priority: 3 },
+        { id: 'putWall', label: `PUT WALL ${formatStrikeAxis(putStrike)}`, strike: putStrike, priority: 3 },
     ];
 
-    if (data.keyLevels.primaryMaxPain) {
+    if (data.keyLevels?.primaryMaxPain?.strike) {
         anchors.push({
             id: 'maxPain',
             label: `MAX PAIN ${formatStrikeAxis(data.keyLevels.primaryMaxPain.strike)}`,

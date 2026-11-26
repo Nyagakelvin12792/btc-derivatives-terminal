@@ -102,7 +102,7 @@ const defaultChartLayers = {
     avwap: true,
     footprint: false,
     tradeVolumeProfile: false,
-    leftExecutionPane: true,
+    leftExecutionPane: false,
     sessions: true,
 };
 
@@ -207,3 +207,11 @@ export const useTerminalStore = create<TerminalState>()(persist((set) => ({
         vpApproachMode: state.vpApproachMode,
     }),
 }));
+
+export {
+    useUx21Store,
+    type IndicatorSettingsModalKind,
+    type TerminalThemeMode,
+    type TopWorkspaceTab,
+    type Ux21StoreState,
+} from './ux21-store';

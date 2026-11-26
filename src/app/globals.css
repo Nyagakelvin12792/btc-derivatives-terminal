@@ -1,9 +1,92 @@
 @import "tailwindcss";
 
-:root {
-  --background: #05080d;
-  --foreground: #e4e7ec;
+:root,
+[data-theme="dark"] {
+  --background: #0B0E11;
+  --foreground: #EAECEF;
+  --bg-canvas: #0B0E11;
+  --bg-surface: #12161C;
+  --bg-elevated: #181E27;
+  --bg-hover: #1E2530;
+  --border-subtle: #222936;
+  --border-strong: #2F3846;
+  --text-primary: #EAECEF;
+  --text-secondary: #848E9C;
+  --text-muted: #5E6673;
+  --bull: #0ECB81;
+  --bull-soft: rgba(14, 203, 129, 0.14);
+  --bear: #F6465D;
+  --bear-soft: rgba(246, 70, 93, 0.14);
+  --accent: #2962FF;
+  --accent-soft: rgba(41, 98, 255, 0.14);
+  --gold: #F0B90B;
+  --gold-soft: rgba(240, 185, 11, 0.14);
   color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --background: #FFFFFF;
+  --foreground: #0F172A;
+  --bg-canvas: #FFFFFF;
+  --bg-surface: #F5F7FA;
+  --bg-elevated: #EDF0F5;
+  --bg-hover: #E2E8F0;
+  --border-subtle: #E2E8F0;
+  --border-strong: #CBD5E1;
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --text-muted: #64748B;
+  --bull: #089981;
+  --bull-soft: rgba(8, 153, 129, 0.12);
+  --bear: #F23645;
+  --bear-soft: rgba(242, 54, 69, 0.12);
+  --accent: #2962FF;
+  --accent-soft: rgba(41, 98, 255, 0.10);
+  --gold: #D97706;
+  --gold-soft: rgba(217, 119, 6, 0.12);
+  color-scheme: light;
+}
+
+/* Light-mode surface adapter for existing dark utility classes inside calm terminal */
+[data-theme="light"] .ux21-theme-shell {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+}
+[data-theme="light"] .ux21-theme-shell .bg-\[\#070A0F\],
+[data-theme="light"] .ux21-theme-shell .bg-\[\#05080d\],
+[data-theme="light"] .ux21-theme-shell .bg-\[\#05080f\],
+[data-theme="light"] .ux21-theme-shell .bg-\[\#080d14\],
+[data-theme="light"] .ux21-theme-shell .bg-\[\#06090e\],
+[data-theme="light"] .ux21-theme-shell .bg-\[\#070b11\] {
+  background-color: #FFFFFF !important;
+}
+[data-theme="light"] .ux21-theme-shell .bg-\[\#0C1118\],
+[data-theme="light"] .ux21-theme-shell .bg-\[\#090D14\],
+[data-theme="light"] .ux21-theme-shell .bg-\[\#0b111a\],
+[data-theme="light"] .ux21-theme-shell .bg-\[\#0b121c\],
+[data-theme="light"] .ux21-theme-shell .bg-\[\#0a1019\],
+[data-theme="light"] .ux21-theme-shell .bg-\[\#0d1522\] {
+  background-color: #F5F7FA !important;
+}
+[data-theme="light"] .ux21-theme-shell .border-\[\#18212C\],
+[data-theme="light"] .ux21-theme-shell .border-\[\#263346\] {
+  border-color: #E2E8F0 !important;
+}
+[data-theme="light"] .ux21-theme-shell .text-\[\#D8DEE8\],
+[data-theme="light"] .ux21-theme-shell .text-zinc-200,
+[data-theme="light"] .ux21-theme-shell .text-zinc-300 {
+  color: #0F172A !important;
+}
+[data-theme="light"] .ux21-theme-shell .text-\[\#8390A0\],
+[data-theme="light"] .ux21-theme-shell .text-zinc-400 {
+  color: #475569 !important;
+}
+[data-theme="light"] .ux21-theme-shell .text-\[\#5C697A\],
+[data-theme="light"] .ux21-theme-shell .text-zinc-500 {
+  color: #64748B !important;
+}
+[data-theme="light"] * {
+  scrollbar-color: #CBD5E1 #F5F7FA;
 }
 
 @theme inline {

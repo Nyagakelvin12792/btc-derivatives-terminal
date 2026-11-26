@@ -1,6 +1,6 @@
 import { contours } from 'd3-contour';
 import type { NormalizedDeribitOption, OptionType } from '../deribit/types';
-import { calculateGreeks } from '../quant/engine';
+import { calculateBlack76Greeks, calculateGreeks } from '../quant/engine';
 import {
     TERRAIN_ASSUMPTION_MODEL,
     TERRAIN_SCHEMA_VERSION,
@@ -60,6 +60,8 @@ interface CellAccumulator {
     openInterestBtc: number;
     openInterestUsd: number;
     ivSum: number;
+    ivWeightedSum: number;
+    ivWeightTotal: number;
     count: number;
 }
 
@@ -282,7 +284,8 @@ export function buildDemoTerrainDataContract(spotPrice: number, now: Date): Terr
 }
 
 function calculateContractExposure(option: NormalizedDeribitOption, spotPrice: number): ContractExposure {
-    const greeks = calculateGreeks(spotPrice, option.strike, option.tte, option.ivDecimal, RISK_FREE_RATE, option.type);
+    const forward = option.underlyingPrice ?? spotPrice;
+    const greeks = calculateBlack76Greeks(forward, option.strike, option.tte, option.ivDecimal, RISK_FREE_RATE, option.type);
     return {
         option,
         rawDelta: greeks.delta,
@@ -332,7 +335,9 @@ export function calculatePortfolioGammaFlip(options: readonly NormalizedDeribitO
     for (let i = 0; i <= steps; i++) {
         const hypotheticalSpot = minSpot + ((maxSpot - minSpot) * i) / steps;
         const gexExposure = sum(options.map((option) => {
-            const greeks = calculateGreeks(hypotheticalSpot, option.strike, option.tte, option.ivDecimal, RISK_FREE_RATE, option.type);
+            const forwardRatio = spotPrice > 0 && option.underlyingPrice ? option.underlyingPrice / spotPrice : 1;
+            const hypotheticalForward = hypotheticalSpot * forwardRatio;
+            const greeks = calculateBlack76Greeks(hypotheticalForward, option.strike, option.tte, option.ivDecimal, RISK_FREE_RATE, option.type);
             return calculateGexExposureUsdPerOnePercentMove(greeks.gamma, option.openInterest, hypotheticalSpot, option.type);
         }));
         curve.push({ spot: round(hypotheticalSpot, 2), gexExposure });
@@ -454,6 +459,8 @@ function aggregateCells(exposures: readonly ContractExposure[], spotPrice: numbe
             openInterestBtc: 0,
             openInterestUsd: 0,
             ivSum: 0,
+            ivWeightedSum: 0,
+            ivWeightTotal: 0,
             count: 0,
         };
 
@@ -469,6 +476,8 @@ function aggregateCells(exposures: readonly ContractExposure[], spotPrice: numbe
         cell.openInterestBtc += exposure.option.openInterest;
         cell.openInterestUsd += exposure.option.openInterest * spotPrice;
         cell.ivSum += exposure.option.ivPercent;
+        cell.ivWeightedSum += exposure.option.ivPercent * exposure.option.openInterest;
+        cell.ivWeightTotal += exposure.option.openInterest;
         cell.count += 1;
         cellMap.set(key, cell);
     }
@@ -537,7 +546,7 @@ function buildSurfaceGrid(params: {
             putGexExposure: cell.putGexExposure,
             openInterestBtc: cell.openInterestBtc,
             openInterestUsd: cell.openInterestUsd,
-            iv: averageOrNull(cell.ivSum, cell.count),
+            iv: cell.ivWeightTotal > 0 ? cell.ivWeightedSum / cell.ivWeightTotal : averageOrNull(cell.ivSum, cell.count),
             gexIntensity,
             vannaIntensity,
             charmIntensity,
@@ -759,7 +768,7 @@ function interpolateAxis(axis: readonly number[], contourCoordinate: number): nu
 
 function emptyCell(strike: number, expiry: string, dte: number, spotPrice: number, dataMode: TerrainDataMode): CellAccumulator {
     const greeks = dataMode === 'DEMO'
-        ? calculateGreeks(spotPrice, strike, dte / 365, 0.5, RISK_FREE_RATE, 'call')
+        ? calculateBlack76Greeks(spotPrice, strike, dte / 365, 0.5, RISK_FREE_RATE, 'call')
         : null;
     return {
         strike,
@@ -778,6 +787,8 @@ function emptyCell(strike: number, expiry: string, dte: number, spotPrice: numbe
         openInterestBtc: 0,
         openInterestUsd: 0,
         ivSum: dataMode === 'DEMO' ? 50 : 0,
+        ivWeightedSum: dataMode === 'DEMO' ? 50 : 0,
+        ivWeightTotal: dataMode === 'DEMO' ? 1 : 0,
         count: dataMode === 'DEMO' ? 1 : 0,
     };
 }

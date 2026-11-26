@@ -18,6 +18,7 @@ import {
     OpenInterestView,
     PlannedModuleView,
 } from '@/components/dashboard/Workspaces';
+import { useShallow } from 'zustand/react/shallow';
 import { useTerminalStore } from '@/lib/dashboard/store';
 import { useTerrainQuery } from '@/lib/dashboard/queries';
 import { createCanonicalDashboardData, extractKeyLevelProfileFromContractV2 } from '@/lib/dashboard/adapters';
@@ -53,7 +54,19 @@ export default function TerminalPage() {
         dteFilter,
         setSelectedStrike,
         setSelectedPoint,
-    } = useTerminalStore();
+    } = useTerminalStore(
+        useShallow((s) => ({
+            activeWorkspace: s.activeWorkspace,
+            setActiveWorkspace: s.setActiveWorkspace,
+            dataMode: s.dataMode,
+            setDataMode: s.setDataMode,
+            selectedStrike: s.selectedStrike,
+            selectedDte: s.selectedDte,
+            dteFilter: s.dteFilter,
+            setSelectedStrike: s.setSelectedStrike,
+            setSelectedPoint: s.setSelectedPoint,
+        })),
+    );
 
     // Query live or demo terrain data using TanStack Query
     const { data: queryData, isError } = useTerrainQuery(dataMode, dteFilter);

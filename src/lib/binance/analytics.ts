@@ -14,25 +14,29 @@ export interface LiquidityLevel {
     share: number;
 }
 
-function anchorKey(timeSeconds: number, anchor: CvdAnchor): string {
-    if (anchor === 'VISIBLE') return 'visible';
+function anchorKey(timeSeconds: number, anchor: CvdAnchor): number {
+    if (anchor === 'VISIBLE') return 0;
+    if (anchor === 'UTC_DAY') return Math.floor(timeSeconds / 86_400);
+    // 1970-01-01 was Thursday (day 0); Monday starts at day 4 -> +3 aligns week boundaries on Monday 00:00 UTC.
+    if (anchor === 'UTC_WEEK') return Math.floor((timeSeconds + 3 * 86_400) / 604_800);
     const date = new Date(timeSeconds * 1_000);
-    if (anchor === 'UTC_DAY') return date.toISOString().slice(0, 10);
-    if (anchor === 'UTC_MONTH') return date.toISOString().slice(0, 7);
-    const day = date.getUTCDay() || 7;
-    date.setUTCDate(date.getUTCDate() - day + 1);
-    return date.toISOString().slice(0, 10);
+    return date.getUTCFullYear() * 12 + date.getUTCMonth();
 }
 
-export function buildCvdBars(bars: readonly BinanceMarketBar[], anchor: CvdAnchor = 'VISIBLE'): CvdBar[] {
+export function buildCvdBars(
+    bars: readonly { time: number | UTCTimestamp; delta?: number }[],
+    anchor: CvdAnchor = 'VISIBLE',
+): CvdBar[] {
     let cumulative = 0;
-    let previousAnchor: string | null = null;
+    let previousAnchor: number | null = null;
     return bars.map((bar) => {
-        const currentAnchor = anchorKey(bar.time, anchor);
+        const barTime = Number(bar.time);
+        const delta = bar.delta ?? 0;
+        const currentAnchor = anchorKey(barTime, anchor);
         const reset = previousAnchor !== currentAnchor;
         if (reset) cumulative = 0;
         const open = cumulative;
-        const close = open + bar.delta;
+        const close = open + delta;
         cumulative = close;
         previousAnchor = currentAnchor;
         return {
@@ -41,18 +45,23 @@ export function buildCvdBars(bars: readonly BinanceMarketBar[], anchor: CvdAncho
             high: Math.max(open, close),
             low: Math.min(open, close),
             close,
-            delta: bar.delta,
+            delta,
             reset,
         };
     });
 }
 
-export function buildDeltaHistogram(bars: readonly BinanceMarketBar[]): HistogramData<UTCTimestamp>[] {
-    return bars.map((bar) => ({
-        time: bar.time as UTCTimestamp,
-        value: bar.delta,
-        color: bar.delta >= 0 ? 'rgba(39, 211, 170, 0.8)' : 'rgba(239, 93, 115, 0.8)',
-    }));
+export function buildDeltaHistogram(
+    bars: readonly { time: number | UTCTimestamp; delta?: number }[],
+): HistogramData<UTCTimestamp>[] {
+    return bars.map((bar) => {
+        const delta = bar.delta ?? 0;
+        return {
+            time: bar.time as UTCTimestamp,
+            value: delta,
+            color: delta >= 0 ? 'rgba(39, 211, 170, 0.8)' : 'rgba(239, 93, 115, 0.8)',
+        };
+    });
 }
 
 export function selectLiquidityLevels(book: BinanceOrderBook | null, count = 8): LiquidityLevel[] {

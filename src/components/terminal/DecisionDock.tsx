@@ -3,6 +3,7 @@
 import React, { useMemo } from 'react';
 import { X, Activity } from 'lucide-react';
 import { cn } from '../../lib/ui/cn';
+import { useShallow } from 'zustand/react/shallow';
 import { useTerminalStore } from '../../lib/dashboard/store';
 import ContextMode from './ContextMode';
 import FlowMode from './FlowMode';
@@ -79,7 +80,15 @@ export default function DecisionDock({
         setInspectorTab,
         dataMode,
         chartLayers,
-    } = useTerminalStore();
+    } = useTerminalStore(
+        useShallow((s) => ({
+            workspaceMode: s.workspaceMode,
+            inspectorTab: s.inspectorTab,
+            setInspectorTab: s.setInspectorTab,
+            dataMode: s.dataMode,
+            chartLayers: s.chartLayers,
+        })),
+    );
 
     const timestamp = new Date(data.timestamp).toLocaleString(undefined, { hour12: false });
     const parsedTimestamp = Date.parse(data.timestamp);

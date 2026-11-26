@@ -299,12 +299,17 @@ export interface PaperAccountSnapshotV1 {
         sessionTag: PaperJournalEntryV1['sessionTag'];
         regimeTag: string;
         side: 'LONG' | 'SHORT';
+        initialQuantityBtc: number;
         quantityBtc: number;
         avgEntryPrice: number;
         stopPrice: number;
+        tp1Price?: number;
+        tp1Hit?: boolean;
+        tp1Fraction?: number;
         targetPrice: number;
         initialRiskUsdt: number;
         entryFeePaidUsdt: number;
+        partialRealizedPnlUsdt?: number;
         openedAtMs: number;
         maxHoldUntilMs: number | null;
         maeUsdt: number;
@@ -434,6 +439,8 @@ export class PaperAccountLedger {
         entryPrice: number;
         stopPrice: number;
         targetPrice: number;
+        tp1Price?: number;
+        tp1Fraction?: number;
         entryIsMaker?: boolean;
         riskFraction?: number;
         strategyId?: string;
@@ -441,6 +448,8 @@ export class PaperAccountLedger {
         sessionTag?: PaperJournalEntryV1['sessionTag'];
         regimeTag?: string;
         maxHoldBars5m?: number;
+        maxHoldBars?: number;
+        barSeconds?: number;
     }): { accepted: boolean; reason?: string; sizing?: FeeInclusiveSizingResult } {
         this.syncWeekRollover(params.timestampMs);
         this.recomputeEquityAndLocks();
@@ -481,26 +490,35 @@ export class PaperAccountLedger {
         }
 
         const entryFeeUsdt = sizing.notionalEntryUsdt * sizing.entryFeeRate;
-        const totalCostUsdt = sizing.notionalEntryUsdt + entryFeeUsdt;
+        const totalCostUsdt = sizing.notionalEntryUsdt;
 
+        // Strict Double-Entry (M-7): debit entry fee from cashBalance immediately on fill
         this.state.reservedCapitalUsdt = Number(totalCostUsdt.toFixed(4));
         this.state.realizedPnlUsdt = Number((this.state.realizedPnlUsdt - entryFeeUsdt).toFixed(4));
-        const maxHoldBars = params.maxHoldBars5m ?? 18;
+        this.state.cashBalanceUsdt = Number((this.state.startingCapitalUsdt + this.state.realizedPnlUsdt).toFixed(4));
+
+        const maxHoldBars = params.maxHoldBars ?? params.maxHoldBars5m ?? 18;
+        const barSec = Math.max(60, params.barSeconds ?? 300);
         this.state.openPosition = {
             tradeId: params.tradeId ?? `ptrd-${params.timestampMs}`,
-            strategyId: params.strategyId ?? 'NY_VALUE_RETEST_V1',
+            strategyId: params.strategyId ?? 'AMT_GEX_SVAF_V1',
             executionSource: params.executionSource ?? 'MANUAL',
             sessionTag: params.sessionTag ?? 'NEW_YORK',
             regimeTag: params.regimeTag ?? 'BALANCED_ROTATION',
             side: params.side,
+            initialQuantityBtc: sizing.finalQuantityBtc,
             quantityBtc: sizing.finalQuantityBtc,
             avgEntryPrice: params.entryPrice,
             stopPrice: params.stopPrice,
+            tp1Price: params.tp1Price,
+            tp1Hit: false,
+            tp1Fraction: params.tp1Fraction ?? 0.5,
             targetPrice: params.targetPrice,
             initialRiskUsdt: sizing.estimatedStopLossUsdt,
             entryFeePaidUsdt: entryFeeUsdt,
+            partialRealizedPnlUsdt: 0,
             openedAtMs: params.timestampMs,
-            maxHoldUntilMs: params.timestampMs + maxHoldBars * 5 * 60 * 1000,
+            maxHoldUntilMs: params.timestampMs + maxHoldBars * barSec * 1000,
             maeUsdt: 0,
             mfeUsdt: 0,
         };
@@ -553,6 +571,26 @@ export class PaperAccountLedger {
             };
         }
 
+        // Optional TP1 Partial Exit (50%) + automatic stop move to breakeven
+        if (pos.tp1Price && !pos.tp1Hit) {
+            const tp1Hit = pos.side === 'LONG' ? bar.high >= pos.tp1Price : bar.low <= pos.tp1Price;
+            if (tp1Hit) {
+                const frac = Math.min(0.9, Math.max(0.1, pos.tp1Fraction ?? 0.5));
+                const closeQty = floorToLot(pos.initialQuantityBtc * frac, this.schedule.lotStepBtc);
+                if (closeQty > 0 && closeQty < pos.quantityBtc) {
+                    const tp1Fee = closeQty * pos.tp1Price * this.schedule.makerFeeRate;
+                    const tp1Gross = (pos.tp1Price - pos.avgEntryPrice) * sign * closeQty;
+                    pos.tp1Hit = true;
+                    pos.quantityBtc = Number((pos.quantityBtc - closeQty).toFixed(6));
+                    pos.partialRealizedPnlUsdt = (pos.partialRealizedPnlUsdt ?? 0) + tp1Gross - tp1Fee;
+                    pos.stopPrice = pos.avgEntryPrice; // Protect capital: move SL to BE
+                    this.state.realizedPnlUsdt = Number((this.state.realizedPnlUsdt + tp1Gross - tp1Fee).toFixed(4));
+                    this.state.cashBalanceUsdt = Number((this.state.startingCapitalUsdt + this.state.realizedPnlUsdt).toFixed(4));
+                    this.state.reservedCapitalUsdt = Number((pos.quantityBtc * pos.avgEntryPrice).toFixed(4));
+                }
+            }
+        }
+
         if (targetHit) {
             return {
                 closedTrade: this.closeOpenPosition({
@@ -560,7 +598,7 @@ export class PaperAccountLedger {
                     exitPrice: pos.targetPrice,
                     isMakerExit: true,
                     exitReason: 'TAKE_PROFIT',
-                    notes: 'Target limit filled.',
+                    notes: pos.tp1Hit ? 'TP1 (BE) + TP2 Target filled.' : 'Target limit filled.',
                 }),
             };
         }
@@ -583,6 +621,14 @@ export class PaperAccountLedger {
         return {};
     }
 
+    public moveOpenPositionStop(newStopPrice: number): boolean {
+        if (!this.state.openPosition || !Number.isFinite(newStopPrice) || newStopPrice <= 0) {
+            return false;
+        }
+        this.state.openPosition.stopPrice = newStopPrice;
+        return true;
+    }
+
     public closeOpenPosition(params: {
         timestampMs: number;
         exitPrice: number;
@@ -600,10 +646,11 @@ export class PaperAccountLedger {
         const exitNotionalUsdt = pos.quantityBtc * params.exitPrice;
         const exitFeeUsdt = exitNotionalUsdt * exitFeeRate;
         const grossPnlUsdt = (params.exitPrice - pos.avgEntryPrice) * sign * pos.quantityBtc;
+        const totalGrossPnlUsdt = grossPnlUsdt + (pos.partialRealizedPnlUsdt ?? 0);
         const totalFeesUsdt = pos.entryFeePaidUsdt + exitFeeUsdt;
-        const netPnlUsdt = grossPnlUsdt - totalFeesUsdt;
+        const netPnlUsdt = totalGrossPnlUsdt - totalFeesUsdt;
 
-        // Entry fee was already deducted from realizedPnlUsdt at open; add grossPnl - exitFee now
+        // Entry fee & any partial TP1 were already applied to realizedPnlUsdt; add remaining grossPnl - exitFee now
         this.state.realizedPnlUsdt = Number((this.state.realizedPnlUsdt + grossPnlUsdt - exitFeeUsdt).toFixed(4));
         this.state.cashBalanceUsdt = Number((this.state.startingCapitalUsdt + this.state.realizedPnlUsdt).toFixed(4));
         this.state.reservedCapitalUsdt = 0;
@@ -626,8 +673,8 @@ export class PaperAccountLedger {
             exitPrice: params.exitPrice,
             stopPrice: pos.stopPrice,
             targetPrice: pos.targetPrice,
-            quantityBtc: pos.quantityBtc,
-            grossPnlUsdt: Number(grossPnlUsdt.toFixed(4)),
+            quantityBtc: pos.initialQuantityBtc,
+            grossPnlUsdt: Number(totalGrossPnlUsdt.toFixed(4)),
             feesPaidUsdt: Number(totalFeesUsdt.toFixed(4)),
             netPnlUsdt: Number(netPnlUsdt.toFixed(4)),
             initialRiskUsdt: Number(pos.initialRiskUsdt.toFixed(4)),

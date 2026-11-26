@@ -3,6 +3,7 @@ import type { UTCTimestamp } from 'lightweight-charts';
 import {
     calculateBarApproximatedVolumeProfile,
     calculateCapturedTradeVolumeProfile,
+    calculateDeltaProfile,
     calculateVolumeProfileLevels,
     type VolumeProfileRow,
 } from './volume-profile';
@@ -86,5 +87,24 @@ describe('UX20.3-MATH-02 Volume Profile, AVWAP Zero-Volume, and Options Exposure
         expect(callGex).toBeGreaterThan(0);
         expect(putGex).toBeLessThan(0);
         expect(callGex + putGex).toBeCloseTo(0, 6);
+    });
+
+    it('crosses >= 70% Value Area target inclusively without breaking early (M-1) and computes Delta Profile', () => {
+        // Total = 100, 70% target = 70. POC = 55; next row adds 20 (55+20=75 >= 70).
+        // Old broken code stopped at 55% (<70%) because 55+20 > 70!
+        const rows: VolumeProfileRow[] = [
+            { low: 99, high: 100, price: 99.5, volume: 25, upVolume: 5, downVolume: 20, delta: -15, upShare: 0.2 },
+            { low: 100, high: 101, price: 100.5, volume: 55, upVolume: 40, downVolume: 15, delta: 25, upShare: 40 / 55 },
+            { low: 101, high: 102, price: 101.5, volume: 20, upVolume: 15, downVolume: 5, delta: 10, upShare: 0.75 },
+        ];
+        const levels = calculateVolumeProfileLevels(rows, 0.7);
+        expect(levels).toEqual({ poc: 100.5, val: 99.5, vah: 100.5 });
+
+        const deltaProf = calculateDeltaProfile(rows, levels);
+        expect(deltaProf.totalNetDelta).toBe(20);
+        expect(deltaProf.maxAbsDelta).toBe(25);
+        expect(deltaProf.strongestPositivePrice).toBe(100.5);
+        expect(deltaProf.strongestNegativePrice).toBe(99.5);
+        expect(deltaProf.trappedShortLevels).toContain(99.5);
     });
 });

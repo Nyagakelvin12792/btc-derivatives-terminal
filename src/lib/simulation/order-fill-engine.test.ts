@@ -143,9 +143,52 @@ describe('SimulatedOrderFillEngine (UX19.4)', () => {
         engine.processTick(tickUp);
 
         const pos = engine.getPosition();
-        expect(pos.quantity).toBe(1.0); // 50% closed
+        expect(pos.quantity).toBe(1.0); // 50% of 2.0 closed
         expect(pos.realizedPnl).toBe(1000); // ($79,000 - $78,000) * 1.0 = $1,000
         expect(pos.takeProfits[0].hit).toBe(true);
         expect(pos.takeProfits[1].hit).toBe(false);
+
+        // Second 50% TP2 closes the remaining 1.0 BTC completely (M-4 fix: scaled vs initialQuantity, NOT 25% stranded!)
+        engine.processTick({
+            time: 1700000030,
+            bid: 80000,
+            ask: 80010,
+            last: 80005,
+            high: 80100,
+            low: 79400,
+            volume: 60,
+        });
+        expect(engine.getPosition().quantity).toBe(0);
+        expect(engine.getPosition().side).toBe('FLAT');
+    });
+
+    it('fills Stop Loss at stopPrice ± slippage rather than lowest candle wick and supports reversals (M-4)', () => {
+        const engine = new SimulatedOrderFillEngine('BTCUSDT');
+        engine.submitOrder({
+            side: 'BUY',
+            type: 'MARKET',
+            quantity: 1.0,
+            currentPrice: 80_000,
+            stopLossPrice: 79_000,
+        });
+        // Deep wick down to 75,000 while open was 79,500 (> stop): should fill near 79,000 * (1 - 0.0001), NOT 75,000!
+        engine.processTick({
+            time: 1700000100,
+            open: 79_500,
+            bid: 75_000,
+            ask: 75_010,
+            last: 78_200,
+            high: 79_600,
+            low: 75_000,
+            volume: 100,
+        });
+        const slEvent = engine.getEvents().find((e) => e.reason === 'STOP_LOSS');
+        expect(slEvent?.fillPrice).toBeCloseTo(79_000 * (1 - 0.0001), 2);
+
+        // Reversal test: Long 1.0 -> Market Sell 2.5 -> should net Short 1.5
+        engine.submitOrder({ side: 'BUY', type: 'MARKET', quantity: 1.0, currentPrice: 80_000 });
+        engine.submitOrder({ side: 'SELL', type: 'MARKET', quantity: 2.5, currentPrice: 80_200 });
+        expect(engine.getPosition().side).toBe('SHORT');
+        expect(engine.getPosition().quantity).toBeCloseTo(1.5, 6);
     });
 });

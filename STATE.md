@@ -1,50 +1,28 @@
 # PROJECT STATE LEDGER (`main`)
 
-## Current Initiative: `UX20 — BTC TERMINAL MASTER PLAN IMPLEMENTATION` (`COMPLETE & VERIFIED`)
+## Current Initiative: `UX21 — BEATCOIN INSTITUTIONAL TERMINAL OVERHAUL` (`COMPLETE & VERIFIED`)
 
 - **Integration Branch**: `main`
-- **Source Baseline Commit**: `f026c1a521cf29caa426f47952ed659db022fcf5` (Audit handoff merged at `7ab2f19d17b0997a8ae5d15c892195e60f22fa5f`)
-- **Master Plan Document**: `BTC_TERMINAL_IMPLEMENTATION_MASTER_PLAN_2026-11-09_1808_EAT.md`
-- **Master Plan SHA-256**: `58468A3621BB76A59849FD7D1607EB31E5610108BC8EFAEC3467E56B95E61E0E`
-- **Authorized Spend**: `$0.00` incremental external spend (unknown historical subscription/provider usage reported as `UNKNOWN` / `UNREPORTED`)
+- **Authorized Spend**: `$0.00` incremental external spend
 - **Execution Mode**: `100% PAPER / SIMULATED ONLY` (`NO LIVE EXECUTION`)
-- **Verification Summary (`UX20.7-GATE-01`)**:
-  - `npx tsc --noEmit` -> `0 errors`
-  - `npx vitest run` -> `76 passed (76 test files), 446 passed (446 tests)`
-  - `npm run build` -> `0 errors (13 routes compiled & static/dynamic generated)`
-- **Independent Readiness Gates**:
-  - **Software Readiness**: `READY` (`26/26 tasks implemented, tested, and verified`)
-  - **Strategy Research Readiness**: `RESEARCH_RUNNER_READY_EVIDENCE_PENDING` (Deterministic backtester & ablations online; full 90–180 day historical Binance/Deribit/FRED/CoinGlass archive ingestion required for production graduation)
-  - **Jev Auto-Paper Eligibility**: `NOT_ELIGIBLE` (`LOCKED OFF` — requires both §6.5 Research and Operational gates + explicit user opt-in)
+- **Jev Auto-Paper Policy**: `LOCKED OFF` (Analysis & Watch-Zone Assistant only)
+- **Active Documentation Map**: [`docs/README.md`](./docs/README.md) (Unified `architecture/`, `math-and-indicators/`, `strategy/`, `operations/` + [`docs/archive/ux15-ux20/`](./docs/archive/ux15-ux20/README.md))
+
+### UX21 Delivered Scope
+- **Phase 1 — Math & Orderflow Bugs (`M-1`–`M-8`, `P-1`–`P-5`)**: Hot-loop Zod parsing removed (`true-flow.ts`), shifted-origin AVWAP (`1σ/2σ/3σ`), inclusive 70% VP & Delta Profile, Steidlmayer/Dalton TPO, Deribit Black-76 & IV Walls history, causal next-bar backtester (`M-3`) + Politis-Romano block bootstrap + DSR/PBO, Jev directional split (`M-8`), `useShallow` + `hover-bus` + `ResizeObserver` 60 FPS optimizations.
+- **Phase 2 — Supabase Persistence & Historical IV Walls**: Restored `tyqecjhsjjnhtghdgzeo`, created `iv_wall_snapshots` / `macro_observations` / `jev_decisions_and_paper_ledger`, `/api/options/iv-walls/history`, `/api/cron/snapshot-market`, and hourly `vercel.json` cron.
+- **Phase 3 — `BTC-macros` SVAF + Free Institutional Streams**: Merged Layer 0 circuit breakers, FOMC/CPI/NFP calendar, Coinbase Premium (`bps`), Binance Futures Basis, FRED/CoinMetrics/DefiLlama/CFTC CME COT streams, and `/api/macro/svaf`.
+- **Phase 4 — Unified Strategy & Dual Pine/Python Engine**: Shared `CognitivePacketV1` -> `AMT-GEX-SVAF Unified v1`, Jev Watch Zones & Expected Reactions, native candle strategy markers (`createSeriesMarkers`), Pine v5 interpreter + Pyodide Python Web Worker.
+- **Phase 5 — Apple × Binance Pro × TradingView UI/UX**: Dual Dark/Light themes, 4-workspace header (`Chart | Options & 3D | Macro | Footprint`), WebGL2 GLSL 3D surface (`glslSurfaceShader.ts`), 3-tab TV indicator modals, HiDPI TPO/Delta canvas, dense Footprint workspace, and unified documentation archive.
+
+### Verification Metrics (`UX21`)
+- `npx tsc --noEmit` -> `PASS (0 errors)`
+- `npx vitest run --maxWorkers=4` -> `PASS (81 / 81 test files, 468 / 468 tests)`
+- `npm run build` -> `PASS (16 / 16 routes compiled & generated)`
+- Hardware Chrome CDP (`10,000 / 10,000` live bars) -> `idleFps: 59.8 FPS`, `dragDeltaLayouts: 3`, `dragScriptMs: 370.37 ms` (16-step pan + release), `0` console/page/API errors, Light Mode & WebGL2 GLSL verified
 
 ---
 
 ## Historical Initiatives Preserved
-- **UX15**: Professional Chart Interaction & Decision Support — `COMPLETE`
-- **UX16 (`UX16.0`–`UX16.8`)**: Calm Analytical Instrument, True Flow, Liquidity Surface V2, Microstructure, Absorption, Setup Engine, Jev Shadow, Replay Calibration — `IMPLEMENTED & TESTED` (Independent audit recorded in `docs/audit/UX16_UX17_INDEPENDENT_AUDIT_2026-11-06.md`)
-- **UX17 (`UX17.0`–`UX17.11`)**: Minimalist Institutional Workspace & Project Control Integration — `IMPLEMENTED & TESTED`
-- **UX18 (`UX18.0`–`UX18.5`)**: Performance & Interaction Stability Overhaul — `IMPLEMENTED & TESTED`
-- **UX19 (`UX19.0`–`UX19.7`)**: AVWAP Settings, VP Width Scaling, Simulated Fill Engine, Trade Journal, Jev 6-Pillar Framework — `IMPLEMENTED & TESTED`
-- **UX20 (`UX20.0`–`UX20.7`)**: Master Plan Remediation, Replay Clock, Paper Account Ledger, Portfolio Analytics, Position Box Drag Fix, 2D Strike×Expiry Matrix, US Context Engine, NY Value-Area Retest Backtester, Candlestick Evidence Model, Jev Graduation Gate — `COMPLETE & VERIFIED`
-
----
-
-## Completed UX20 Milestone Tracks (26 / 26 Tasks)
-- **`UX20.0` (100%)**: Baseline and project evidence (`UX20.0-BASE-01`, `UX20.0-TRACK-02`)
-- **`UX20.1` (100%)**: Live data, provenance and options (`UX20.1-LIVE-01`, `UX20.1-EXPIRY-02`, `UX20.1-UNITS-03`)
-- **`UX20.2` (100%)**: Jev, export and request safety (`UX20.2-JEV-01`, `UX20.2-SEC-02`)
-- **`UX20.3` (100%)**: Replay and numerical correctness (`UX20.3-CLOCK-01`, `UX20.3-MATH-02`)
-- **`UX20.4` (100%)**: Paper execution and journal (`UX20.4-LEDGER-01`, `UX20.4-PANEL-02`, `UX20.4-PORTFOLIO-03`)
-- **`UX20.5` (100%)**: Chart performance and terminal experience (`UX20.5-PROFILE-01`, `UX20.5-SYNC-02`, `UX20.5-DRAW-03`, `UX20.5-SHELL-04`, `UX20.5-FOOTPRINT-05`, `UX20.5-SURFACE-06`, `UX20.5-REF-07`)
-- **`UX20.6` (100%)**: Private data and strategy research (`UX20.6-US-01`, `UX20.6-STRAT-02`, `UX20.6-RULES-03`, `UX20.6-JEV-04`, `UX20.6-USVIEW-05`, `UX20.6-EVIDENCE-06`, `UX20.6-LAB-07`)
-- **`UX20.7` (100%)**: Release decision (`UX20.7-GATE-01`)
-
----
-
-## Canonical Governance & Checkpoint Locations
-- **UX20 Progress Document**: `docs/ui-ux/UX20_PROGRESS.md`
-- **Historical Progress Document**: `docs/ui-ux/PROGRESS.md`
-- **Machine-Readable Checkpoint**: `.agents/project-control-state.json`
-- **Dedicated UX20 Dashboard Route**: `/project-control/ux20`
-- **Codex Handoff**: `.agents/handoffs/codex.md`
-- **Gemini / Antigravity Handoff**: `.agents/handoffs/gemini.md`
+- **UX15–UX20**: Archived cleanly in [`docs/archive/ux15-ux20/README.md`](./docs/archive/ux15-ux20/README.md) (`UX20` baseline `7ab2f19d`, `76` test files / `446` tests).
+- **Project Control Endpoints**: `/project-control`, `/project-control/ux20`, `.agents/project-control-state.json`.

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildAvwapPrefixSums, computeAvwapFromPrefixSums } from './avwap-prefix-sums';
+import {
+    buildAvwapPrefixSums,
+    computeAvwapFromPrefixSums,
+    computeMultiBandAvwapFromPrefixSums,
+} from './avwap-prefix-sums';
+import { DEFAULT_AVWAP_SETTINGS } from './avwap-settings';
 import { createDemoAvwapBands, createDemoMarketBars } from '../ui/market-fixtures';
 
 describe('AVWAP Prefix Sums Analytical Engine', () => {
@@ -19,13 +24,63 @@ describe('AVWAP Prefix Sums Analytical Engine', () => {
 
             for (let i = 0; i < legacy.center.length; i++) {
                 expect(optimized.center[i].time).toBe(legacy.center[i].time);
-                // Center AVWAP within fraction of a cent
                 expect(optimized.center[i].value).toBeCloseTo(legacy.center[i].value, 3);
-                // Variance bands within cents (0.01-0.05 on $68,000 BTC)
                 expect(optimized.upper[i].value).toBeCloseTo(legacy.upper[i].value, 1);
                 expect(optimized.lower[i].value).toBeCloseTo(legacy.lower[i].value, 1);
             }
         }
+    });
+
+    it('matches exact Welford online weighted variance on $100,000+ BTC late anchors without IEEE-754 cancellation (M-2)', () => {
+        const bars = createDemoMarketBars(105_000, 1_200, 60);
+        const prefixSums = buildAvwapPrefixSums(bars, 'HLC3');
+        const anchor = 950;
+        const optimized = computeAvwapFromPrefixSums(prefixSums, anchor, bars, 1.0, 'STD_DEV');
+
+        // Exact two-pass reference from anchor..end
+        let sumW = 0;
+        let mean = 0;
+        let m2 = 0;
+        for (let i = anchor; i < bars.length; i++) {
+            const b = bars[i];
+            const tp = (b.high + b.low + b.close) / 3;
+            const w = b.volume;
+            const temp = sumW + w;
+            const delta = tp - mean;
+            const r = (delta * w) / temp;
+            mean += r;
+            m2 += sumW * delta * r;
+            sumW = temp;
+        }
+        const exactStdDev = Math.sqrt(m2 / sumW);
+        const lastIdx = optimized.center.length - 1;
+        expect(optimized.center[lastIdx].value).toBeCloseTo(mean, 8);
+        expect(optimized.upper[lastIdx].value - optimized.center[lastIdx].value).toBeCloseTo(exactStdDev, 6);
+    });
+
+    it('computes all 3 configurable TradingView AVWAP bands', () => {
+        const bars = createDemoMarketBars(96_000, 120, 900);
+        const prefix = buildAvwapPrefixSums(bars, 'HLC3');
+        const result = computeMultiBandAvwapFromPrefixSums(
+            prefix,
+            20,
+            {
+                ...DEFAULT_AVWAP_SETTINGS,
+                bandsEnabled: true,
+                band1: { ...DEFAULT_AVWAP_SETTINGS.band1, enabled: true, multiplier: 1.0 },
+                band2: { ...DEFAULT_AVWAP_SETTINGS.band2, enabled: true, multiplier: 2.0 },
+                band3: { ...DEFAULT_AVWAP_SETTINGS.band3, enabled: true, multiplier: 3.0 },
+            },
+            bars
+        );
+
+        expect(result.center).toHaveLength(100);
+        expect(result.band1Upper).toHaveLength(100);
+        expect(result.band2Upper).toHaveLength(100);
+        expect(result.band3Upper).toHaveLength(100);
+        const last = result.center.length - 1;
+        expect(result.band3Upper[last].value).toBeGreaterThan(result.band2Upper[last].value);
+        expect(result.band2Upper[last].value).toBeGreaterThan(result.band1Upper[last].value);
     });
 
     it('handles empty bars gracefully without crashing', () => {
@@ -46,10 +101,10 @@ describe('AVWAP Prefix Sums Analytical Engine', () => {
         expect(negResult.center[0].value).toBe(atZeroResult.center[0].value);
 
         const pastResult = computeAvwapFromPrefixSums(prefixSums, 1000, bars);
-        expect(pastResult.center.length).toBe(1); // last bar only
+        expect(pastResult.center.length).toBe(1);
     });
 
-    it('evaluates AVWAP across 1,200 bars in under 2 milliseconds', () => {
+    it('evaluates AVWAP across 1,200 bars in under 5 milliseconds', () => {
         const bars = createDemoMarketBars(68000, 1200, 60);
         const startBuild = performance.now();
         const prefixSums = buildAvwapPrefixSums(bars);
@@ -60,7 +115,7 @@ describe('AVWAP Prefix Sums Analytical Engine', () => {
         const calcTime = performance.now() - startCalc;
 
         expect(result.center.length).toBe(700);
-        expect(buildTime).toBeLessThan(15); // O(N) build < 15ms
-        expect(calcTime).toBeLessThan(5);   // O(N - anchor) < 5ms (typically ~0.5ms)
+        expect(buildTime).toBeLessThan(15);
+        expect(calcTime).toBeLessThan(5);
     });
 });

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import dynamic from 'next/dynamic';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import * as Popover from '@radix-ui/react-popover';
@@ -12,16 +13,20 @@ import {
     Activity,
     AlignVerticalSpaceAround,
     BarChart3,
+    Bot,
     Boxes,
     ChevronDown,
     CircleHelp,
     Command as CommandIcon,
     Eye,
     EyeOff,
+    FlaskConical,
+    Globe,
     Layers3,
     LayoutDashboard,
     Lock,
     Minus,
+    Moon,
     Mountain,
     MousePointer2,
     MoveVertical,
@@ -36,16 +41,29 @@ import {
     SlidersHorizontal,
     Sparkles,
     Square,
+    Sun,
     TrendingDown,
     TrendingUp,
     Type,
     Waves,
     X,
 } from 'lucide-react';
+import IndicatorSettingsModal from './IndicatorSettingsModal';
+import MacroSvafWorkspace from './MacroSvafWorkspace';
+import DenseFootprintWorkspace from './DenseFootprintWorkspace';
+import StrategyTesterDock from './StrategyTesterDock';
+import JevAssistantInspector from './JevAssistantInspector';
+import OptionsStrikeExpiryMatrix from './OptionsStrikeExpiryMatrix';
+
+const IntegratedDealerTerrain = dynamic(
+    () => import('../three/IntegratedDealerTerrain'),
+    { ssr: false },
+);
 import type { TerrainDataContractV2 } from '../../lib/terrain/types';
 import type { TrueFlowSnapshotV1 } from '../../lib/orderflow/true-flow-contracts';
 import type { WorkspaceTab } from '../../lib/dashboard/types';
-import { useTerminalStore } from '../../lib/dashboard/store';
+import { useShallow } from 'zustand/react/shallow';
+import { useTerminalStore, useUx21Store } from '../../lib/dashboard/store';
 import { cn } from '../../lib/ui/cn';
 import { useBinanceMarketFeed } from '../../lib/binance/use-market-feed';
 import { useBinanceLiquidityHeatmap } from '../../lib/binance/use-liquidity-heatmap';
@@ -170,7 +188,16 @@ function StudyChip({ label, visible, onToggle, description }: { label: string; v
 }
 
 function OptionsContent({ metrics, data, isError }: { metrics: MarketMetrics; data: TerrainDataContractV2; isError: boolean }) {
-    const { dataMode, dteFilter, setDteFilter, chartLayers, toggleChartLayer, setInspectorTab } = useTerminalStore();
+    const { dataMode, dteFilter, setDteFilter, chartLayers, toggleChartLayer, setInspectorTab } = useTerminalStore(
+        useShallow((s) => ({
+            dataMode: s.dataMode,
+            dteFilter: s.dteFilter,
+            setDteFilter: s.setDteFilter,
+            chartLayers: s.chartLayers,
+            toggleChartLayer: s.toggleChartLayer,
+            setInspectorTab: s.setInspectorTab,
+        })),
+    );
     const decisionReason = Math.abs((metrics.spot - metrics.gammaFlip) / metrics.spot) < 0.012 ? 'Wait for Gamma Flip confirmation' : 'Wait for retest confirmation';
     return <div className="space-y-2 p-2.5 font-sans">
         <div className="grid min-h-[92px] grid-cols-[1.25fr_1fr_0.8fr] divide-x divide-[#18212C] rounded border border-[#18212C] bg-[#070A0F] p-3"><div><div className="text-[10px] font-mono text-[#8390A0]">Gamma Regime</div><div className={cn('mt-1.5 text-xl font-bold leading-none font-mono', metrics.longGamma ? 'text-[#2CC7A0]' : 'text-[#E06379]')}>{metrics.longGamma ? 'POSITIVE' : 'NEGATIVE'}</div><div className="mt-2 text-[10px] text-[#8390A0]">{metrics.longGamma ? 'mean-reversion' : 'expansion'}</div></div><div className="pl-3"><div className="text-[10px] font-mono text-[#8390A0]">Net GEX</div><div className={cn('mt-3 font-mono text-base font-bold tabular-nums', metrics.longGamma ? 'text-[#2CC7A0]' : 'text-[#E06379]')}>{compact(metrics.netGex, '$')}</div></div><div className="pl-3"><div className="text-[10px] font-mono text-[#8390A0]">Flip</div><div className="mt-3 font-mono text-[13px] font-bold tabular-nums text-[#39A9F5]">{Math.round(metrics.gammaFlip).toLocaleString()}</div></div></div>
@@ -230,7 +257,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         inspectorOpen,
         setInspectorOpen,
         setInspectorTab,
-        studyPaneOpen, setStudyPaneOpen,
+        studyPaneOpen,
+        setStudyPaneOpen,
         activeOrderFlowStudy,
         setActiveOrderFlowStudy,
         dteFilter,
@@ -240,18 +268,87 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         resetWorkspaceUi,
         vpApproachMode,
         setVpApproachMode,
-    } = useTerminalStore();
+    } = useTerminalStore(
+        useShallow((s) => ({
+            workspaceMode: s.workspaceMode,
+            setWorkspaceMode: s.setWorkspaceMode,
+            setActiveWorkspace: s.setActiveWorkspace,
+            dataMode: s.dataMode,
+            setDataMode: s.setDataMode,
+            inspectorOpen: s.inspectorOpen,
+            setInspectorOpen: s.setInspectorOpen,
+            setInspectorTab: s.setInspectorTab,
+            studyPaneOpen: s.studyPaneOpen,
+            setStudyPaneOpen: s.setStudyPaneOpen,
+            activeOrderFlowStudy: s.activeOrderFlowStudy,
+            setActiveOrderFlowStudy: s.setActiveOrderFlowStudy,
+            dteFilter: s.dteFilter,
+            setDteFilter: s.setDteFilter,
+            chartLayers: s.chartLayers,
+            toggleChartLayer: s.toggleChartLayer,
+            resetWorkspaceUi: s.resetWorkspaceUi,
+            vpApproachMode: s.vpApproachMode,
+            setVpApproachMode: s.setVpApproachMode,
+        })),
+    );
+    const {
+        theme,
+        toggleTheme,
+        topWorkspace,
+        setTopWorkspace,
+        ivWallsOnlyMode,
+        toggleIvWallsOnlyMode,
+        showHistoricalIvWalls,
+        setShowHistoricalIvWalls,
+        showTpoProfile,
+        setShowTpoProfile,
+        showDeltaProfile,
+        setShowDeltaProfile,
+        strategyDrawerOpen,
+        setStrategyDrawerOpen,
+        jevDrawerOpen,
+        setJevDrawerOpen,
+        setActiveSettingsModal,
+    } = useUx21Store(
+        useShallow((s) => ({
+            theme: s.theme,
+            toggleTheme: s.toggleTheme,
+            topWorkspace: s.topWorkspace,
+            setTopWorkspace: s.setTopWorkspace,
+            ivWallsOnlyMode: s.ivWallsOnlyMode,
+            toggleIvWallsOnlyMode: s.toggleIvWallsOnlyMode,
+            showHistoricalIvWalls: s.showHistoricalIvWalls,
+            setShowHistoricalIvWalls: s.setShowHistoricalIvWalls,
+            showTpoProfile: s.showTpoProfile,
+            setShowTpoProfile: s.setShowTpoProfile,
+            showDeltaProfile: s.showDeltaProfile,
+            setShowDeltaProfile: s.setShowDeltaProfile,
+            strategyDrawerOpen: s.strategyDrawerOpen,
+            setStrategyDrawerOpen: s.setStrategyDrawerOpen,
+            jevDrawerOpen: s.jevDrawerOpen,
+            setJevDrawerOpen: s.setJevDrawerOpen,
+            setActiveSettingsModal: s.setActiveSettingsModal,
+        })),
+    );
+    useEffect(() => {
+        if (typeof document !== 'undefined') {
+            document.documentElement.dataset.theme = theme;
+        }
+    }, [theme]);
     const marketFeed = useBinanceMarketFeed(BINANCE_INTERVALS[timeframe], dataMode === 'LIVE');
-    const liquidityFeed = useBinanceLiquidityHeatmap(dataMode === 'LIVE', {
+    const heatmapEnabled =
+        dataMode === 'LIVE' &&
+        (topWorkspace === 'FOOTPRINT' || chartLayers.liquidityHeatmap !== false);
+    const liquidityFeed = useBinanceLiquidityHeatmap(heatmapEnabled, {
         heatmap: {
             tickSize: 10,
             visibleDepthBps: 100,
             minNotionalUsd: 0,
-            maxFrames: 1_800,
-            bucketMs: 500,
+            maxFrames: 600,
+            bucketMs: 1_000,
             maxLevelsPerSide: 400,
         },
-        maxClientFrames: 1_800,
+        maxClientFrames: 600,
     });
     const aggregateTradeFeed = useBinanceAggregateTradeCapture(dataMode === 'LIVE', {
         trueFlowInterval: BINANCE_INTERVALS[timeframe],
@@ -539,217 +636,224 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
 
     return (
         <Tooltip.Provider delayDuration={300}>
-            <div className="flex h-dvh min-h-[620px] flex-col overflow-hidden bg-[#070A0F] text-[#D8DEE8]">
-                {/* Header Chrome */}
-                <header className="flex h-12 shrink-0 items-center gap-3 border-b border-[#18212C] bg-[#0C1118] px-2 md:px-3">
-                    <div className="flex min-w-0 items-center gap-2">
-                        <div className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[#E6B450] font-mono font-black text-black text-xs">₿</div>
-                        <div className="hidden text-xs font-bold tracking-tight text-[#D8DEE8] sm:block">BTCUSDT</div>
-                        <ChevronDown className="size-3 text-[#8390A0]" />
+            <div className="ux21-theme-shell flex h-dvh min-h-[620px] flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+                {/* Apple × Binance Pro Top Header */}
+                <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3">
+                    {/* Left: Brand + Ticker + GEX Regime Pill */}
+                    <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[var(--gold)] font-mono font-black text-black text-xs">₿</div>
+                        <span className="hidden text-xs font-bold tracking-tight sm:inline">BTCUSDT</span>
+                        <span className="font-mono text-sm font-semibold tabular-nums md:text-base">
+                            {displayedSpot.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                        </span>
+                        <span className={cn('hidden font-mono text-xs font-semibold tabular-nums sm:inline', changePct === undefined ? 'text-[var(--text-secondary)]' : changePct >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]')}>
+                            {changePct === undefined ? '—' : `${changePct >= 0 ? '+' : ''}${changePct.toFixed(2)}%`}
+                        </span>
+                        <span
+                            className={cn(
+                                'hidden xl:inline-flex items-center px-2 py-0.5 rounded font-mono text-[10px] font-bold',
+                                metrics.longGamma ? 'bg-[var(--bull-soft)] text-[var(--bull)]' : 'bg-[var(--bear-soft)] text-[var(--bear)]',
+                            )}
+                        >
+                            {metrics.longGamma ? '+Γ MEAN-REV' : '-Γ EXPAND'}
+                        </span>
                     </div>
 
-                    <div className="font-mono text-sm font-semibold tabular-nums text-[#D8DEE8] md:text-base">
-                        {displayedSpot.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
-                    </div>
-                    <div className={cn('hidden font-mono text-xs font-semibold tabular-nums sm:block', changePct === undefined ? 'text-[#8390A0]' : changePct >= 0 ? 'text-[#2CC7A0]' : 'text-[#E06379]')}>
-                        {changePct === undefined ? '—' : `${changePct >= 0 ? '+' : ''}${changePct.toFixed(2)}%`}
-                    </div>
-
-                    {/* Mode Shell Switcher in Header */}
-                    <div
-                        className="ml-2 flex items-center rounded border border-[#18212C] bg-[#070A0F] p-0.5"
+                    {/* Center: Primary 4 Segmented Workspaces */}
+                    <nav
+                        className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 gap-0.5"
                         role="tablist"
-                        aria-label="Workspace Mode Switcher"
-                        data-testid="header-workspace-mode-selector"
+                        aria-label="Primary Terminal Workspaces"
+                        data-testid="primary-workspace-tabs"
                     >
-                        {(['CONTEXT', 'FLOW', 'SETUP'] as const).map((mode) => {
-                            const active = workspaceMode === mode;
+                        {([
+                            { id: 'CHART', label: 'Chart', icon: BarChart3 },
+                            { id: 'OPTIONS_3D', label: 'Options & 3D', icon: Mountain },
+                            { id: 'MACRO', label: 'Macro', icon: Globe },
+                            { id: 'FOOTPRINT', label: 'Footprint', icon: Layers3 },
+                        ] as const).map(({ id, label, icon: Icon }) => {
+                            const active = topWorkspace === id;
                             return (
                                 <button
-                                    key={mode}
+                                    key={id}
                                     type="button"
                                     role="tab"
                                     aria-selected={active}
-                                    data-testid={`workspace-mode-${mode.toLowerCase()}`}
-                                    onClick={() => {
-                                        setWorkspaceMode(mode);
-                                        setInspectorTab('DECISION');
-                                        if (mode === 'FLOW') {
-                                            if (chartLayers.leftExecutionPane === false) toggleChartLayer('leftExecutionPane');
-                                            if (chartLayers.liquidityHeatmap === false) toggleChartLayer('liquidityHeatmap');
-                                        }
-                                    }}
+                                    data-testid={`top-tab-${id.toLowerCase()}`}
+                                    onClick={() => setTopWorkspace(id)}
                                     className={cn(
-                                        'h-6 px-2.5 font-mono text-[9px] font-bold tracking-wider rounded transition-colors',
+                                        'flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-semibold transition-all',
                                         active
-                                            ? 'bg-[#18212C] text-[#39A9F5]'
-                                            : 'text-[#8390A0] hover:text-[#D8DEE8]',
+                                            ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm'
+                                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
                                     )}
                                 >
-                                    {mode}
+                                    <Icon className={cn('size-3.5', active && 'text-[var(--accent)]')} />
+                                    <span className="hidden md:inline">{label}</span>
                                 </button>
                             );
                         })}
-                    </div>
+                    </nav>
 
-                    {/* Timeframe pills */}
-                    <div className="ml-auto hidden items-center rounded border border-[#18212C] bg-[#070A0F] md:flex">
+                    {/* Right: Minimal High-Signal Action Pills */}
+                    <div className="flex items-center gap-1.5">
+                        {topWorkspace === 'CHART' && (
+                            <button
+                                type="button"
+                                onClick={toggleIvWallsOnlyMode}
+                                data-testid="iv-walls-only-toggle"
+                                className={cn(
+                                    'hidden sm:flex h-7 items-center gap-1 px-2.5 rounded-md border font-mono text-[10px] font-bold transition-colors',
+                                    ivWallsOnlyMode
+                                        ? 'border-[var(--gold)] bg-[var(--gold-soft)] text-[var(--gold)]'
+                                        : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                                )}
+                            >
+                                <span>IV Walls Only</span>
+                            </button>
+                        )}
+
+                        <button
+                            type="button"
+                            onClick={() => {
+                                if (topWorkspace !== 'CHART') setTopWorkspace('CHART');
+                                setStrategyDrawerOpen(!strategyDrawerOpen);
+                            }}
+                            data-testid="toggle-strategy-tester"
+                            className={cn(
+                                'flex h-7 items-center gap-1 px-2.5 rounded-md border font-mono text-[10px] font-bold transition-colors',
+                                strategyDrawerOpen
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                    : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                            )}
+                        >
+                            <FlaskConical className="size-3" />
+                            <span className="hidden lg:inline">Strategy</span>
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => setJevDrawerOpen(!jevDrawerOpen)}
+                            data-testid="toggle-jev-assistant"
+                            className={cn(
+                                'flex h-7 items-center gap-1 px-2.5 rounded-md border font-mono text-[10px] font-bold transition-colors',
+                                jevDrawerOpen
+                                    ? 'border-[var(--gold)] bg-[var(--gold-soft)] text-[var(--gold)]'
+                                    : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                            )}
+                        >
+                            <Bot className="size-3" />
+                            <span className="hidden lg:inline">Jev</span>
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => setDataMode(dataMode === 'LIVE' ? 'DEMO' : 'LIVE')}
+                            className={cn(
+                                'hidden sm:flex h-7 items-center px-2 rounded-md border font-mono text-[10px] font-bold',
+                                dataMode === 'LIVE'
+                                    ? 'border-[var(--bull)]/40 bg-[var(--bull-soft)] text-[var(--bull)]'
+                                    : 'border-[var(--gold)]/40 bg-[var(--gold-soft)] text-[var(--gold)]',
+                            )}
+                        >
+                            {dataMode}
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={toggleTheme}
+                            data-testid="theme-toggle-button"
+                            aria-label="Toggle Light and Dark theme"
+                            className="flex size-7 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        >
+                            {theme === 'light' ? <Moon className="size-3.5" /> : <Sun className="size-3.5 text-[var(--gold)]" />}
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => setPaletteOpen(true)}
+                            aria-label="Open command palette CTRL K"
+                            className="hidden md:flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 font-mono text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        >
+                            <Search className="size-3" />
+                        </button>
+                    </div>
+                </header>
+
+                {/* Chart Sub-Toolbar (cleanly hidden when viewing Options 3D, Macro, or Footprint tabs) */}
+                {topWorkspace === 'CHART' && (
+                <div
+                    className="flex h-9 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono"
+                    role="toolbar"
+                    aria-label="Chart navigation and workspace actions"
+                    data-testid="chart-upper-toolbar"
+                >
+                    <div className="flex items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
                         {TIMEFRAMES.map((item) => (
                             <button
                                 key={item}
                                 type="button"
                                 onClick={() => setTimeframe(item)}
-                                className={cn('h-7 min-w-9 px-2 font-mono text-[9px] text-[#8390A0] transition-colors', timeframe === item && 'bg-[#18212C] text-[#39A9F5] font-bold')}
+                                className={cn('h-6 min-w-8 px-2 text-[10px] text-[var(--text-secondary)] transition-colors', timeframe === item && 'bg-[var(--bg-elevated)] text-[var(--accent)] font-bold')}
                             >
                                 {item}
                             </button>
                         ))}
                     </div>
 
+                    {/* Unified TradingView Indicators & 3-Tab Settings Launcher */}
                     <Popover.Root>
                         <Popover.Trigger asChild>
-                            <button
-                                type="button"
-                                data-testid="header-expiry-dropdown-trigger"
-                                aria-label="Select Deribit Options Expiry or DTE Horizon"
-                                className="flex h-7 items-center gap-1.5 rounded border border-[#18212C] bg-[#070A0F] px-2.5 font-mono text-[9px] text-[#8390A0] hover:border-[#39A9F5]/40 hover:text-[#D8DEE8]"
-                            >
-                                <span>{expiryLabel}</span>
-                                <ChevronDown className="size-3" />
+                            <button type="button" className="flex h-7 shrink-0 items-center gap-1.5 rounded px-2 text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]">
+                                <Activity className="size-3.5 text-[var(--accent)]" />Indicators
                             </button>
                         </Popover.Trigger>
                         <Popover.Portal>
-                            <Popover.Content
-                                sideOffset={6}
-                                align="end"
-                                className="z-50 w-52 rounded border border-[#18212C] bg-[#0C1118] p-1.5 font-mono text-[9.5px] text-[#D8DEE8] shadow-2xl"
-                                data-testid="header-expiry-dropdown-menu"
-                            >
-                                <div className="px-2 py-1 text-[8px] font-bold uppercase tracking-wider text-[#5C697A]">
-                                    DTE Horizon Filter
-                                </div>
-                                {DTE_FILTERS.map((filter) => (
-                                    <button
-                                        key={filter}
-                                        data-testid={`expiry-dte-option-${filter}`}
-                                        onClick={() => {
-                                            setDteFilter(filter);
-                                            setSelectedExpiryOverride(filter);
-                                        }}
-                                        className={cn(
-                                            'flex cursor-pointer items-center justify-between rounded px-2 py-1.5 outline-none data-[highlighted]:bg-[#39A9F5]/15',
-                                            dteFilter === filter && 'text-[#39A9F5] font-bold',
-                                        )}
-                                    >
-                                        <span>{filter === 'ALL' ? 'All Expirations' : `${filter} Window`}</span>
-                                        <span className="text-[8px] text-[#8390A0]">{filter}</span>
-                                    </button>
-                                ))}
-                                {(data.expirations || []).length > 0 && (
-                                    <>
-                                        <div className="my-1 h-px bg-[#18212C]" />
-                                        <div className="px-2 py-1 text-[8px] font-bold uppercase tracking-wider text-[#5C697A]">
-                                            Specific Expiries
-                                        </div>
-                                        {(data.expirations || []).slice(0, 6).map((exp) => {
-                                            const parsed = Date.parse(exp);
-                                            const fmt = Number.isFinite(parsed)
-                                                ? new Date(parsed).toLocaleDateString(undefined, { day: '2-digit', month: 'short' }).toUpperCase()
-                                                : exp;
-                                            return (
-                                                <button
-                                                    key={exp}
-                                                    onClick={() => {
-                                                        setSelectedExpiryOverride(exp);
-                                                        setDteFilter('ALL');
-                                                    }}
-                                                    className="flex cursor-pointer items-center justify-between rounded px-2 py-1.5 outline-none data-[highlighted]:bg-[#39A9F5]/15"
-                                                >
-                                                    <span>{fmt}</span>
-                                                    <span className="text-[8px] text-[#2CC7A0]">DERIBIT</span>
-                                                </button>
-                                            );
-                                        })}
-                                    </>
-                                )}
-                            </Popover.Content>
-                        </Popover.Portal>
-                    </Popover.Root>
-
-                    <SourceChip label="Binance" state={binanceState} tone={binanceState === 'LIVE' ? 'live' : binanceState === 'DEMO' ? 'demo' : binanceState === 'STALE' || binanceState === 'CONNECTING' ? 'shadow' : 'off'} />
-                    <SourceChip label="Deribit" state={deribitState} tone={deribitState === 'LIVE' ? 'live' : deribitState === 'DEMO' ? 'demo' : 'off'} />
-                    <SourceChip label="Jev" state="SHADOW OFF" tone="off" />
-
-                    <button
-                        type="button"
-                        onClick={() => setPaletteOpen(true)}
-                        aria-label="Open command palette CTRL K"
-                        className="flex h-7 shrink-0 items-center gap-1.5 rounded border border-[#18212C] bg-[#070A0F] px-2 font-mono text-[9px] text-[#8390A0] hover:text-[#D8DEE8]"
-                    >
-                        <Search className="size-3" />
-                        <span className="hidden sm:inline">CTRL K</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        aria-label="Terminal settings"
-                        onClick={() => setActiveWorkspace('SETTINGS')}
-                        className="rounded p-1.5 text-[#8390A0] hover:bg-white/5 hover:text-[#D8DEE8]"
-                    >
-                        <Settings className="size-3.5" />
-                    </button>
-                </header>
-
-                {/* Toolbar */}
-                <div
-                    className="flex h-10 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[#18212C] bg-[#0C1118] px-2 font-mono"
-                    role="toolbar"
-                    aria-label="Chart navigation and workspace actions"
-                    data-testid="chart-upper-toolbar"
-                >
-                    <Popover.Root>
-                        <Popover.Trigger asChild>
-                            <button type="button" className="flex h-7 shrink-0 items-center gap-1.5 rounded px-2 text-[10px] text-[#8390A0] hover:bg-white/5 hover:text-[#D8DEE8]">
-                                <Activity className="size-3.5 text-[#39A9F5]" />Indicators
-                            </button>
-                        </Popover.Trigger>
-                        <Popover.Portal>
-                            <Popover.Content sideOffset={6} className="z-50 w-56 rounded border border-[#18212C] bg-[#0C1118] p-2 shadow-xl">
-                                <div className="px-2 py-1 text-[9px] font-bold text-[#8390A0]">ORDER FLOW STUDIES</div>
-                                {ORDER_FLOW_TABS.map((study) => {
-                                    const state = study === 'CVD'
-                                        ? (activeTrueFlow && activeTrueFlow.cvdSegments.length > 0 ? 'TRADE_BASED' : 'BAR_PRECISION')
-                                        : study === 'DELTA'
-                                            ? 'BAR_PRECISION'
-                                            : dataMode === 'DEMO' ? 'UNAVAILABLE' : liquidityFeed.sequence.state;
-                                    return (
+                            <Popover.Content sideOffset={6} className="z-50 w-72 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5 shadow-2xl space-y-1.5 text-xs">
+                                <div className="px-1.5 py-1 text-[10px] font-mono font-bold text-[var(--text-muted)] uppercase">TradingView Studies &amp; Settings</div>
+                                {[
+                                    { label: 'Volume & Delta Profile', active: chartLayers.volumeProfile, onToggle: () => { toggleChartLayer('volumeProfile'); setShowDeltaProfile(!showDeltaProfile); }, settingsKey: 'VP' as const },
+                                    { label: 'TPO Market Profile (30m)', active: showTpoProfile, onToggle: () => setShowTpoProfile(!showTpoProfile), settingsKey: 'TPO' as const },
+                                    { label: 'Anchored VWAP (1σ/2σ/3σ)', active: chartLayers.avwap, onToggle: () => toggleChartLayer('avwap'), settingsKey: 'AVWAP' as const },
+                                    { label: 'Position Simulator & Risk', active: true, onToggle: () => setActiveSettingsModal('POSITION'), settingsKey: 'POSITION' as const },
+                                ].map((item) => (
+                                    <div key={item.label} className="flex items-center justify-between px-2 py-1.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+                                        <label className="flex items-center gap-2 cursor-pointer text-[var(--text-primary)]">
+                                            <input type="checkbox" checked={item.active} onChange={item.onToggle} />
+                                            <span>{item.label}</span>
+                                        </label>
                                         <button
-                                            key={study}
                                             type="button"
-                                            onClick={() => { setStudyPaneOpen(true); setActiveOrderFlowStudy(study); }}
-                                            className="flex w-full items-center justify-between rounded px-2 py-2 text-left text-[10px] text-[#D8DEE8] hover:bg-white/5"
+                                            onClick={() => setActiveSettingsModal(item.settingsKey)}
+                                            className="p-1 rounded hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                                            title={`${item.label} settings`}
                                         >
-                                            <span>{study}</span>
-                                            <span className={state === 'LIVE' || state === 'TRADE_BASED' ? 'text-[#2CC7A0]' : state === 'BAR_PRECISION' || state === 'BUFFERING' ? 'text-[#E6B450]' : 'text-[#5C697A]'}>{state}</span>
+                                            <Settings className="size-3.5" />
                                         </button>
-                                    );
-                                })}
+                                    </div>
+                                ))}
+                                <div className="flex items-center justify-between px-2 py-1.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+                                    <label className="flex items-center gap-2 cursor-pointer text-[var(--text-primary)]">
+                                        <input type="checkbox" checked={showHistoricalIvWalls} onChange={(e) => setShowHistoricalIvWalls(e.target.checked)} />
+                                        <span>Historical IV Walls Overlay</span>
+                                    </label>
+                                </div>
                             </Popover.Content>
                         </Popover.Portal>
                     </Popover.Root>
 
                     <Popover.Root>
                         <Popover.Trigger asChild>
-                            <button type="button" className="flex h-7 shrink-0 items-center gap-1.5 rounded px-2 text-[10px] text-[#8390A0] hover:bg-white/5 hover:text-[#D8DEE8]">
-                                <Layers3 className="size-3.5 text-[#39A9F5]" />Layers
+                            <button type="button" className="flex h-7 shrink-0 items-center gap-1.5 rounded px-2 text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]">
+                                <Layers3 className="size-3.5 text-[var(--accent)]" />Layers
                             </button>
                         </Popover.Trigger>
                         <Popover.Portal>
-                            <Popover.Content sideOffset={6} className="z-50 w-64 rounded border border-[#18212C] bg-[#0C1118] p-3 shadow-xl">
+                            <Popover.Content sideOffset={6} className="z-50 w-64 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 shadow-2xl">
                                 <div className="mb-2 flex items-center justify-between">
-                                    <span className="text-[9px] font-bold text-[#8390A0]">CHART OVERLAYS</span>
+                                    <span className="text-[9px] font-bold text-[var(--text-secondary)]">CHART OVERLAYS</span>
                                     <button type="button" aria-label="Reset layers" onClick={resetWorkspaceUi}>
-                                        <RotateCcw className="size-3.5 text-[#8390A0] hover:text-[#D8DEE8]" />
+                                        <RotateCcw className="size-3.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]" />
                                     </button>
                                 </div>
                                 <LayerToggle label="Primary walls" checked={chartLayers.walls} onCheckedChange={() => toggleChartLayer('walls')} />
@@ -757,7 +861,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                 <LayerToggle label="Gamma regime" checked={chartLayers.gammaRegime} onCheckedChange={() => toggleChartLayer('gammaRegime')} />
                                 <LayerToggle label="Gamma Flip" checked={chartLayers.gammaFlip} onCheckedChange={() => toggleChartLayer('gammaFlip')} />
                                 <LayerToggle label="Max Pain" checked={chartLayers.maxPain} onCheckedChange={() => toggleChartLayer('maxPain')} />
-                                <LayerToggle label="Left Skeleton Footprint Pane" checked={chartLayers.leftExecutionPane !== false} onCheckedChange={() => toggleChartLayer('leftExecutionPane')} />
+                                <LayerToggle label="Left Footprint Split" checked={chartLayers.leftExecutionPane !== false} onCheckedChange={() => toggleChartLayer('leftExecutionPane')} />
                                 <LayerToggle label="Liquidity heatmap" checked={chartLayers.liquidityHeatmap !== false} onCheckedChange={() => toggleChartLayer('liquidityHeatmap')} />
                                 <LayerToggle label="Footprint clusters" checked={Boolean(chartLayers.footprint)} onCheckedChange={() => toggleChartLayer('footprint')} />
                                 <LayerToggle label="Fixed Range VP" checked={chartLayers.volumeProfile} onCheckedChange={() => toggleChartLayer('volumeProfile')} />
@@ -770,9 +874,9 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                         type="button"
                         aria-pressed={replayActive}
                         onClick={() => setReplayActive((active) => !active)}
-                        className={cn('flex h-7 shrink-0 items-center gap-1.5 rounded px-2 text-[10px] text-[#8390A0] hover:bg-white/5 hover:text-[#D8DEE8]', replayActive && 'bg-[#E6B450]/15 text-[#E6B450]')}
+                        className={cn('flex h-7 shrink-0 items-center gap-1 rounded px-2 text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]', replayActive && 'bg-[var(--gold-soft)] text-[var(--gold)]')}
                     >
-                        {replayActive ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}Replay
+                        {replayActive ? <Pause className="size-3" /> : <Play className="size-3" />}Replay
                     </button>
 
                     <button
@@ -781,64 +885,44 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                         aria-expanded={toolsDrawerOpen}
                         onClick={() => setToolsDrawerOpen((prev) => !prev)}
                         className={cn(
-                            'flex h-7 shrink-0 items-center gap-1.5 rounded border px-2.5 text-[9.5px] font-bold transition-colors',
+                            'flex h-7 shrink-0 items-center gap-1 rounded border px-2 text-[10px] font-bold transition-colors',
                             toolsDrawerOpen
-                                ? 'border-[#39A9F5]/60 bg-[#39A9F5]/15 text-[#39A9F5]'
-                                : 'border-[#18212C] bg-[#070A0F] text-[#D8DEE8] hover:border-[#39A9F5]/40',
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-primary)]',
                         )}
                     >
-                        <SlidersHorizontal className="size-3 text-[#39A9F5]" />
-                        <span>Tools &amp; Presets</span>
+                        <SlidersHorizontal className="size-3 text-[var(--accent)]" />
+                        <span>Tools</span>
                     </button>
 
                     <button
                         type="button"
                         data-testid="price-scale-fit-toggle"
-                        title="Toggle Price Scale Fit: Candle Fit (85% viewport height) vs Include Distant Option Walls"
                         onClick={() => setPriceScaleFit((prev) => prev === 'CANDLE_FIT' ? 'INCLUDE_WALLS' : 'CANDLE_FIT')}
                         className={cn(
-                            'hidden h-7 shrink-0 items-center gap-1 rounded border px-2 text-[9px] font-bold transition-colors lg:flex',
+                            'hidden h-7 shrink-0 items-center gap-1 rounded border px-2 text-[9px] font-bold lg:flex',
                             priceScaleFit === 'CANDLE_FIT'
-                                ? 'border-[#2CC7A0]/40 bg-[#2CC7A0]/10 text-[#2CC7A0]'
-                                : 'border-[#18212C] bg-[#070A0F] text-[#8390A0] hover:text-[#D8DEE8]',
+                                ? 'border-[var(--bull)]/40 bg-[var(--bull-soft)] text-[var(--bull)]'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]',
                         )}
                     >
                         <span>SCALE: {priceScaleFit === 'CANDLE_FIT' ? 'CANDLE FIT' : 'ALL WALLS'}</span>
                     </button>
 
                     <div className="ml-auto flex items-center gap-1">
-                        <button
-                            type="button"
-                            onClick={() => {
-                                if (isDesktop) {
-                                    if (inspectorOpen && useTerminalStore.getState().inspectorTab === 'OPTIONS') {
-                                        setInspectorOpen(false);
-                                    } else {
-                                        setInspectorTab('OPTIONS');
-                                        setInspectorOpen(true);
-                                    }
-                                } else {
-                                    setInspectorTab('OPTIONS');
-                                    setMobileInspectorOpen(true);
-                                }
-                            }}
-                            aria-label="OPTIONS METRICS"
-                            className={cn('flex h-7 shrink-0 items-center gap-1.5 rounded border border-[#39A9F5]/40 px-3 text-[9px] font-bold text-[#39A9F5] transition-colors', inspectorOpen && 'bg-[#39A9F5]/10')}
-                        >
-                            <SlidersHorizontal className="size-3" />OPTIONS METRICS
-                        </button>
                         {DTE_FILTERS.map((filter) => (
                             <button
                                 key={filter}
                                 type="button"
                                 onClick={() => setDteFilter(filter)}
-                                className={cn('h-7 min-w-10 shrink-0 rounded border px-2 text-[9px] font-bold transition-colors', dteFilter === filter ? 'border-[#39A9F5]/50 bg-[#39A9F5]/15 text-[#39A9F5]' : 'border-[#18212C] text-[#8390A0] hover:text-[#D8DEE8]')}
+                                className={cn('h-6 min-w-9 shrink-0 rounded border px-1.5 text-[9px] font-bold transition-colors', dteFilter === filter ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]')}
                             >
                                 {filter}
                             </button>
                         ))}
                     </div>
                 </div>
+                )}
 
                 {isError && dataMode === 'LIVE' && (
                     <div className="flex h-7 shrink-0 items-center justify-between border-b border-[#E06379]/30 bg-[#E06379]/10 px-3 text-[9px] font-mono text-[#E06379]">
@@ -847,53 +931,41 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                     </div>
                 )}
 
-                {/* Main Work Area: Left Drawing Rail + Chart + Decision Dock */}
-                <main className="min-h-0 flex-1">
-                    <Group
-                        orientation="horizontal"
-                        id="market-layout"
-                        defaultLayout={{ chart: 78, inspector: 22 }}
-                        onLayoutChanged={(layout) => localStorage.setItem('btc-terminal-panels-v2', JSON.stringify(layout))}
-                    >
-                        <Panel id="chart" minSize="58%" defaultSize="78%">
-                            <div className="flex h-full min-h-0 flex-col">
-                                {/* Minimalist Active Studies Bar (Collapsible) */}
-                                {showStudyChipsStrip && (
-                                <div className="flex h-8 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[#18212C] bg-[#090D14] px-2" data-testid="study-chips-strip">
-                                    <StudyChip label="Left Footprint Pane" visible={chartLayers.leftExecutionPane !== false} onToggle={() => toggleChartLayer('leftExecutionPane')} description="Synchronized left execution pane with Skeleton Candles, Bid×Ask Footprint, Colored Delta Ladder, and Heatmap + Imbalance." />
-                                    <StudyChip label={chartLayers.volumeProfile ? `Fixed Range VP (${vpApproachMode === 'PREV_SESSION' ? 'PREV' : vpApproachMode === 'FREE_HOLD' ? 'FREE' : vpApproachMode})` : 'Fixed Range VP'} visible={chartLayers.volumeProfile} onToggle={() => toggleChartLayer('volumeProfile')} description="Multi-approach volume profile (Daily, Weekly, Prev Session, Free Hold) with POC, VAH, VAL, opacity slider, and Left/Right placement." />
-                                      {chartLayers.volumeProfile && (
-                                          <div className="flex items-center gap-0.5 rounded border border-[#18212C] bg-[#0C1118] p-0.5" data-testid="header-vp-approach-buttons">
-                                              {(['DAILY', 'WEEKLY', 'PREV_SESSION', 'FREE_HOLD'] as const).map((mode) => (
-                                                  <button
-                                                      key={mode}
-                                                      type="button"
-                                                      onClick={() => setVpApproachMode(mode)}
-                                                      title={`Switch to ${mode} Volume Profile`}
-                                                      className={cn(
-                                                          'rounded px-1.5 py-0.5 font-mono text-[8px] font-bold transition-colors',
-                                                          vpApproachMode === mode
-                                                              ? 'bg-[#39A9F5]/20 text-[#39A9F5] ring-1 ring-[#39A9F5]/40'
-                                                              : 'text-[#8390A0] hover:text-[#D8DEE8]'
-                                                      )}
-                                                  >
-                                                      {mode === 'PREV_SESSION' ? 'PREV' : mode === 'FREE_HOLD' ? 'FREE' : mode}
-                                                  </button>
-                                              ))}
-                                          </div>
-                                      )}
-                                    <StudyChip label="AVWAP · Swing Low" visible={chartLayers.avwap} onToggle={() => toggleChartLayer('avwap')} description="Anchored VWAP with draggable candle anchor and standard-deviation bands." />
-                                    <StudyChip label="Gamma Regime" visible={chartLayers.gammaRegime} onToggle={() => toggleChartLayer('gammaRegime')} description="Positive and negative gamma behavior zones separated by the Gamma Flip." />
-                                    <StudyChip label="Walls" visible={chartLayers.walls} onToggle={() => toggleChartLayer('walls')} description="Primary call and put walls plus optional secondary GEX levels." />
-                                    <StudyChip label="Liquidity Heatmap" visible={chartLayers.liquidityHeatmap !== false} onToggle={() => toggleChartLayer('liquidityHeatmap')} description="Sequence-validated Binance Spot depth history. Session-local only; no synthetic liquidity." />
-                                    <StudyChip label="On-Candle Footprint" visible={Boolean(chartLayers.footprint)} onToggle={() => toggleChartLayer('footprint')} description="Optional ATAS/NinjaTrader-style bid/ask cluster cells rendered directly on the right candlestick chart." />
-                                </div>
-                                )}
-
-                                <div className="flex min-h-0 flex-1">
+                {/* Main Work Area: Dynamic 4-Workspace Router (CHART | OPTIONS_3D | MACRO | FOOTPRINT) */}
+                <main className="min-h-0 flex-1 flex flex-col overflow-hidden">
+                    {topWorkspace === 'OPTIONS_3D' ? (
+                        <div className="flex-1 overflow-y-auto p-3 lg:p-4 space-y-4">
+                            <IntegratedDealerTerrain data={effectiveOptionsData} />
+                            <OptionsStrikeExpiryMatrix
+                                contract={effectiveOptionsData}
+                                spotPrice={displayedSpot}
+                                callWall={metrics.callWall}
+                                putWall={metrics.putWall}
+                                gammaFlip={metrics.gammaFlip}
+                            />
+                        </div>
+                    ) : topWorkspace === 'MACRO' ? (
+                        <div className="flex-1 min-h-0 overflow-hidden">
+                            <MacroSvafWorkspace />
+                        </div>
+                    ) : topWorkspace === 'FOOTPRINT' ? (
+                        <div className="flex-1 min-h-0 overflow-hidden">
+                            <DenseFootprintWorkspace
+                                spotPrice={displayedSpot}
+                                marketFeed={marketFeed}
+                                liquidityFeed={liquidityFeed}
+                                trueFlowSnapshot={activeTrueFlow}
+                                dataMode={dataMode}
+                            />
+                        </div>
+                    ) : (
+                        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                            <div className="flex-1 min-h-0 flex overflow-hidden">
+                                {/* Left Drawing Tools Rail + Main Chart Canvas */}
+                                <div className="flex-1 min-w-0 flex overflow-hidden">
                                     {/* Left Drawing Tools Rail */}
                                     <nav
-                                        className="flex w-10 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-[#18212C] bg-[#070A0F] py-2 md:w-12"
+                                        className="flex w-10 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] py-2 md:w-11"
                                         aria-label="Chart drawing tools"
                                         data-testid="drawing-tools-rail"
                                     >
@@ -907,92 +979,48 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                                         title={label}
                                                         onClick={() => setActiveTool(id)}
                                                         className={cn(
-                                                            'flex size-8 shrink-0 items-center justify-center rounded text-[#8390A0] hover:bg-white/5 hover:text-[#D8DEE8] transition-colors',
-                                                            tone === 'long' && 'text-[#2CC7A0]/80 hover:text-[#2CC7A0]',
-                                                            tone === 'short' && 'text-[#E06379]/80 hover:text-[#E06379]',
-                                                            activeTool === id && 'bg-[#39A9F5]/15 text-[#39A9F5] ring-1 ring-[#39A9F5]/40',
+                                                            'flex size-8 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors',
+                                                            tone === 'long' && 'text-[var(--bull)]',
+                                                            tone === 'short' && 'text-[var(--bear)]',
+                                                            activeTool === id && 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]/40',
                                                         )}
                                                     >
                                                         <Icon className="size-3.5" />
                                                     </button>
                                                 </Tooltip.Trigger>
                                                 <Tooltip.Portal>
-                                                    <Tooltip.Content side="right" sideOffset={8} className="z-50 rounded bg-[#D8DEE8] px-2 py-1 text-[10px] font-medium text-[#070A0F]">
+                                                    <Tooltip.Content side="right" sideOffset={8} className="z-50 rounded bg-[var(--text-primary)] px-2 py-1 text-[10px] font-medium text-[var(--bg-canvas)]">
                                                         {label}
                                                     </Tooltip.Content>
                                                 </Tooltip.Portal>
                                             </Tooltip.Root>
                                         ))}
-
-                                        <div className="my-1 h-px w-6 shrink-0 bg-[#18212C]" />
-
-                                        <Tooltip.Root>
-                                            <Tooltip.Trigger asChild>
-                                                <button
-                                                    type="button"
-                                                    aria-label="Keep drawing mode"
-                                                    aria-pressed={keepDrawing}
-                                                    title="Keep drawing mode"
-                                                    onClick={() => setKeepDrawing((current) => !current)}
-                                                    className={cn(
-                                                        'flex size-8 shrink-0 items-center justify-center rounded text-[#8390A0] hover:bg-white/5 hover:text-[#D8DEE8] transition-colors',
-                                                        keepDrawing && 'bg-[#39A9F5]/15 text-[#39A9F5] ring-1 ring-[#39A9F5]/40',
-                                                    )}
-                                                >
-                                                    <Pin className="size-3" />
-                                                </button>
-                                            </Tooltip.Trigger>
-                                            <Tooltip.Portal>
-                                                <Tooltip.Content side="right" sideOffset={8} className="z-50 rounded bg-[#D8DEE8] px-2 py-1 text-[10px] font-medium text-[#070A0F]">
-                                                    Keep drawing mode
-                                                </Tooltip.Content>
-                                            </Tooltip.Portal>
-                                        </Tooltip.Root>
-
-                                        <Tooltip.Root>
-                                            <Tooltip.Trigger asChild>
-                                                <button
-                                                    type="button"
-                                                    aria-label="Lock chart objects"
-                                                    title="Lock chart objects"
-                                                    className="flex size-8 shrink-0 items-center justify-center rounded text-[#8390A0] hover:bg-white/5"
-                                                >
-                                                    <Lock className="size-3.5" />
-                                                </button>
-                                            </Tooltip.Trigger>
-                                            <Tooltip.Portal>
-                                                <Tooltip.Content side="right" className="z-50 rounded bg-[#D8DEE8] px-2 py-1 text-[10px] text-[#070A0F]">
-                                                    Object locking is available on selected studies
-                                                </Tooltip.Content>
-                                            </Tooltip.Portal>
-                                        </Tooltip.Root>
-
-                                        <div className="mt-auto">
-                                            <Popover.Root>
-                                                <Popover.Trigger asChild>
-                                                    <button
-                                                        type="button"
-                                                        aria-label="Switch workspace"
-                                                        title="Switch workspace"
-                                                        className="flex size-8 shrink-0 items-center justify-center rounded text-[#8390A0] hover:bg-white/5"
-                                                    >
-                                                        <LayoutDashboard className="size-3.5" />
-                                                    </button>
-                                                </Popover.Trigger>
-                                                <Popover.Portal>
-                                                    <Popover.Content side="right" sideOffset={7} className="z-50 w-48 rounded border border-[#18212C] bg-[#0C1118] p-1 shadow-xl">
-                                                        {WORKSPACES.map(({ id, label, icon: Icon }) => (
-                                                            <button key={id} onSelect={() => setActiveWorkspace(id)} className="flex cursor-default items-center gap-2 rounded px-2 py-2 text-[10px] text-[#D8DEE8] outline-none data-[highlighted]:bg-[#39A9F5]/10">
-                                                                <Icon className="size-3.5 text-[#39A9F5]" />{label}
-                                                            </button>
-                                                        ))}
-                                                    </Popover.Content>
-                                                </Popover.Portal>
-                                            </Popover.Root>
-                                        </div>
+                                        <div className="my-1 h-px w-6 shrink-0 bg-[var(--border-subtle)]" />
+                                        <button
+                                            type="button"
+                                            aria-label="Keep drawing mode"
+                                            aria-pressed={keepDrawing}
+                                            title="Keep drawing mode"
+                                            onClick={() => setKeepDrawing((current) => !current)}
+                                            className={cn(
+                                                'flex size-8 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]',
+                                                keepDrawing && 'bg-[var(--accent-soft)] text-[var(--accent)]',
+                                            )}
+                                        >
+                                            <Pin className="size-3" />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            aria-label="Chart Object Settings"
+                                            title="Indicator Settings (3-Tab Modal)"
+                                            onClick={() => setActiveSettingsModal('VP')}
+                                            className="flex size-8 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                                        >
+                                            <Settings className="size-3.5" />
+                                        </button>
                                     </nav>
 
-                                    {/* Chart Center Area */}
+                                    {/* Chart Surface */}
                                     <div className="relative min-w-0 flex-1">
                                         <ToolsDrawer
                                             open={toolsDrawerOpen}
@@ -1069,48 +1097,30 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                         />
                                     </div>
                                 </div>
-                            </div>
-                        </Panel>
 
-                        {/* Right Dock / Inspector Panel */}
-                        {inspectorOpen && isDesktop && (
-                            <>
-                                <Separator
-                                    aria-label="Resize options inspector"
-                                    aria-valuemin={58}
-                                    aria-valuemax={90}
-                                    aria-valuenow={78}
-                                    className="group relative w-1 bg-[#18212C] outline-none hover:bg-[#39A9F5]/40 focus-visible:bg-[#39A9F5]/60"
-                                >
-                                    <span className="absolute inset-y-0 -left-1 -right-1" />
-                                </Separator>
-                                <Panel id="inspector" minSize="320px" maxSize="36%" defaultSize="22%" groupResizeBehavior="preserve-pixel-size">
-                                    <DecisionDock
-                                        metrics={metrics}
-                                        data={data}
+                                {/* Right Collapsible Jev Trading Analysis Assistant & Paper Risk Dock */}
+                                {jevDrawerOpen && isDesktop && (
+                                    <JevAssistantInspector
+                                        data={effectiveOptionsData}
                                         marketFeed={marketFeed}
-                                        liquidityFeed={liquidityFeed}
-                                        isError={isError}
-                                        onClose={() => setInspectorOpen(false)}
-                                        selectedDrawing={selectedDrawing}
-                                        onUpdatePositionPrices={handleUpdatePositionPrices}
-                                        onSelectDrawingType={(type) => setActiveTool(type)}
-                                        riskSettings={riskSettings}
-                                        onSettingsChange={handleRiskSettingsChange}
-                                        optionsContent={<OptionsContent metrics={metrics} data={data} isError={isError} />}
                                         trueFlowSnapshot={activeTrueFlow}
+                                        dataMode={dataMode}
+                                        onClose={() => setJevDrawerOpen(false)}
                                     />
-                                </Panel>
-                            </>
-                        )}
-                    </Group>
+                                )}
+                            </div>
+
+                            {/* Bottom Collapsible Strategy Tester Dock (Pine Script + Python + Unified 4-Pillar) */}
+                            {strategyDrawerOpen && <StrategyTesterDock />}
+                        </div>
+                    )}
                 </main>
 
                 {/* Data Integrity Strip */}
                 <DataIntegrityStrip domains={integrityDomains} />
 
                 {/* Footer Status Bar */}
-                <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[#18212C] bg-[#070A0F] px-2.5 text-[9px] font-mono text-[#8390A0]">
+                <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-[9px] font-mono text-[var(--text-secondary)]">
                     <div className="flex min-w-0 items-center gap-4">
                         <span className="font-bold text-[#E06379]">NO LIVE EXECUTION</span>
                         <span className="hidden items-center gap-1 sm:flex">
@@ -1219,6 +1229,10 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                         </Dialog.Content>
                     </Dialog.Portal>
                 </Dialog.Root>
+                <IndicatorSettingsModal
+                    riskSettings={riskSettings}
+                    onRiskSettingsChange={handleRiskSettingsChange}
+                />
             </div>
         </Tooltip.Provider>
     );

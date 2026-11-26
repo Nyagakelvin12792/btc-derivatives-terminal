@@ -3,7 +3,9 @@ import {
     computeBootstrapLower95ExpectancyR,
     evaluateStrategyResearchGate,
     runChronologicalStrategyBacktest,
+    runUnifiedStrategyBacktest,
 } from './backtest-runner';
+import { generateSyntheticBacktestBars } from './history-loader';
 import type { NyValueRetestBar5m } from './ny-value-retest';
 
 describe('UX20.6-STRAT-02 Chronological Backtest Runner & Ablation Suite', () => {
@@ -80,5 +82,37 @@ describe('UX20.6-STRAT-02 Chronological Backtest Runner & Ablation Suite', () =>
         );
         expect(verdict.passed).toBe(true);
         expect(verdict.reasons).toHaveLength(0);
+    });
+});
+
+describe('UX21 M-3 Causal Backtester, Block Bootstrap & Unified 4-Pillar Ablation', () => {
+    it('runs AMT-GEX-SVAF Unified v1 causally with 5-row ablation matrix, DSR/PBO, and chart markers', () => {
+        const bars = generateSyntheticBacktestBars(300, 61_000, 3_600);
+        const report = runUnifiedStrategyBacktest({
+            bars,
+            startingCapitalUsdt: 10_000,
+        });
+
+        expect(report.strategyName).toBe('AMT-GEX-SVAF Unified v1');
+        expect(report.ablationMatrix).toHaveLength(5);
+        expect(report.ablationMatrix.map((a) => a.ablationId)).toEqual([
+            'FULL_AMT_GEX_SVAF_V1',
+            'PRICE_ONLY',
+            'PLUS_AMT',
+            'PLUS_OPTIONS',
+            'FRICTION_2X_STRESS',
+        ]);
+        expect(report.equityCurve).toHaveLength(300);
+        expect(report.quantMetrics.monteCarlo.meanExpectedBlockLen).toBeGreaterThanOrEqual(2);
+        expect(Number.isFinite(report.quantMetrics.deflatedSharpeRatio)).toBe(true);
+        expect(Number.isFinite(report.quantMetrics.pboProbability)).toBe(true);
+    });
+
+    it('uses geometric stationary block bootstrap rather than i.i.d. resampling on autocorrelated streaks', () => {
+        const alternating = Array.from({ length: 40 }, (_, i) => (i < 20 ? 1.0 : -0.6));
+        const lower95 = computeBootstrapLower95ExpectancyR(alternating, 300, 12345, 5);
+        expect(Number.isFinite(lower95)).toBe(true);
+        // Autocorrelated blocks produce meaningfully wider downside uncertainty than constant returns
+        expect(lower95).toBeLessThan(0.2);
     });
 });

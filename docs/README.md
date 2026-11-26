@@ -1,11 +1,28 @@
-# Project documentation
+# Beatcoin Derivatives Terminal — Documentation Hub (`UX21`)
 
-## Start here
+Welcome to the clean, unified documentation tree for the **Beatcoin BTC Institutional Terminal**.
 
-- [Independent UX16–UX17 audit](./audit/UX16_UX17_INDEPENDENT_AUDIT_2026-11-06.md) — verified defects, test evidence, limits and remediation order.
-- [File-organization plan](./audit/FILE_ORGANIZATION_PLAN.md) — current inventory, target layout and safe migration gates.
-- [UX16 institutional activity implementation plan](./ui-ux/UX16_INSTITUTIONAL_ACTIVITY_MAP_IMPLEMENTATION_PLAN.md) — intended analytical delivery sequence.
-- [UX17 design-system research](./ui-ux/UX17_AUDIT_AND_DESIGN_SYSTEM.md) — workspace visual and interaction rationale.
-- [UI feature source record](./ui-ux/UI_FEATURES.md) — external design and tool references.
+## Core Documentation
 
-The root [`STATE.md`](../STATE.md) currently predates UX16–UX17 and should be reconciled against reviewed evidence before it is treated as a current status ledger. The Project Control page is a progress view, not an independent audit result.
+1. **[System Architecture](./architecture/system-architecture.md)**
+   - Four-workspace Apple × Binance Pro × TradingView UI (`Chart`, `Options & 3D`, `Macro`, `Footprint`)
+   - Dark / Light CSS design token architecture, `useShallow` + `useUx21Store` + `hover-bus` 60 FPS pipeline
+   - WebGL2 GLSL Dealer Surface, Supabase persistence (`iv_wall_snapshots`, `macro_observations`, `jev_decisions_and_paper_ledger`), and hourly Vercel cron (`/api/cron/snapshot-market`)
+2. **[Math, Indicators & Conventions](./math-and-indicators/formulas-and-conventions.md)**
+   - Units, UTC / `America/New_York` evaluation conventions
+   - Shifted-Origin Prefix-Sum AVWAP (`1σ / 2σ / 3σ`)
+   - Inclusive 70% Volume Profile & Delta Profile
+   - Complete Steidlmayer / Dalton TPO Engine (`IB`, `Single Prints`, `Poor H/L`, `nPOC`)
+   - Deribit Black-76 Greeks (`GEX`, `Vanna`, `Charm`, OI-weighted `IV`) & Historical IV Walls
+   - Causal Next-Bar Backtester, Politis-Romano Stationary Block Bootstrap, Deflated Sharpe Ratio (DSR), and PBO
+3. **[Unified Strategy (`AMT-GEX-SVAF Unified v1`)](./strategy/amt-gex-svaf-unified.md)**
+   - Shared `CognitivePacketV1` contract across Jev Trading Assistant & Pine/Python Backtester
+   - Four observable gates (`GATE_1_MACRO`, `GATE_2_OPTIONS`, `GATE_3_AMT`, `GATE_4_ORDERFLOW`)
+   - Watch Zones, Expected Reactions, clean native chart trade markers, and `LOCKED OFF` Auto-Paper safety guardrails
+4. **[Deployment & Verification Operations](./operations/deployment-and-verification.md)**
+   - Typecheck, Vitest suite, Next.js production build, Chromium CDP 60 FPS benchmark protocol, Supabase schema & Vercel cron operations
+
+## Historical Archive
+
+- **[UX15–UX20 Historical Archive](./archive/ux15-ux20/README.md)** — Archived planning documents, audit findings, UX15–UX20 acceptance records, and superseded root docs.
+- **[Project State Ledger](../STATE.md)** — Top-level milestone and verification status ledger.

@@ -69,6 +69,51 @@ export function calculateGreeks(
     return { delta, gamma, vanna, charm };
 }
 
+/**
+ * Deribit Forward / Inverse Black-76 Option Greeks (M-6):
+ * Uses each expiry's futures forward price `F` (`underlying_price`) with zero cost-of-carry (`q = r`),
+ * discounted by `e^(-r * T)`. Eliminates spot-forward basis skew on 14D–365D options.
+ */
+export function calculateBlack76Greeks(
+    forward: number,
+    strike: number,
+    tte: number,
+    iv: number,
+    rate: number,
+    type: OptionType
+): GreeksResult {
+    if (
+        !Number.isFinite(forward) ||
+        !Number.isFinite(strike) ||
+        !Number.isFinite(tte) ||
+        !Number.isFinite(iv) ||
+        !Number.isFinite(rate) ||
+        tte <= 0 ||
+        iv <= 0 ||
+        forward <= 0 ||
+        strike <= 0
+    ) {
+        return { delta: 0, gamma: 0, vanna: 0, charm: 0 };
+    }
+
+    const sqrtT = Math.sqrt(tte);
+    const disc = Math.exp(-rate * tte);
+    const d1 = (Math.log(forward / strike) + 0.5 * iv * iv * tte) / (iv * sqrtT);
+    const d2 = d1 - iv * sqrtT;
+
+    const nd1 = normalCDF(d1);
+    const npd1 = normalPDF(d1);
+
+    const delta = disc * (type === 'call' ? nd1 : nd1 - 1);
+    const gamma = (disc * npd1) / (forward * iv * sqrtT);
+    const vanna = (-disc * npd1 * d2) / iv;
+    // Black-76 Charm = -d(Delta)/d(T) = r * Delta_raw + disc * npd1 * d2 / (2 * T)
+    const rawDelta = type === 'call' ? nd1 : nd1 - 1;
+    const charm = disc * (rate * rawDelta + (npd1 * d2) / (2 * tte));
+
+    return { delta, gamma, vanna, charm };
+}
+
 export function calculateNetGEX(
     gamma: number,
     openInterest: number,

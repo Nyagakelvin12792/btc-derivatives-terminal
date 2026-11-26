@@ -16,6 +16,8 @@
  */
 
 import { z } from 'zod';
+import { evaluateAmtGexSvafUnified, type AmtGexSvafEvaluationV1 } from '../strategy/amt-gex-svaf';
+import type { CognitivePacketV1 } from '../strategy/cognitive-packet';
 
 export const JevOperationalModeSchema = z.enum([
     'DISABLED',
@@ -55,6 +57,7 @@ export interface DeterministicMarketState {
     putWall: number;
     dataQualityOk: boolean;
     spreadBps: number;
+    cognitivePacket?: CognitivePacketV1;
 }
 
 export interface JevAdvisoryOutput {
@@ -79,6 +82,7 @@ export interface JevAdvisoryOutput {
         noTradeReason?: string;
     };
     gatePassed: boolean;
+    unifiedStrategy?: AmtGexSvafEvaluationV1;
 }
 
 export const JEV_MODE_STORAGE_KEY = 'btc-terminal-jev-mode-v1';
@@ -182,84 +186,129 @@ export function evaluateJevDecision(
         regime = 'COMPRESSION';
     }
 
-    // 3. Confluence Evaluation
-    const confluences: string[] = [];
+    // 3. Directional Confluence Evaluation (M-8 fix: never mix opposing signals into one score)
+    const bullishConfluences: string[] = [];
+    const bearishConfluences: string[] = [];
     const cautions: string[] = [];
 
-    // Confluence 1: Value Area positioning
     if (isAbovePoc && market.currentPrice >= market.vpVal) {
-        confluences.push('Price accepted above Volume Profile POC ($' + Math.round(market.vpPoc) + ')');
+        bullishConfluences.push('Price accepted above Volume Profile POC ($' + Math.round(market.vpPoc) + ')');
     } else if (!isAbovePoc && market.currentPrice <= market.vpVah) {
-        confluences.push('Price rejected below Volume Profile POC ($' + Math.round(market.vpPoc) + ')');
+        bearishConfluences.push('Price accepted below Volume Profile POC ($' + Math.round(market.vpPoc) + ')');
     }
 
-    // Confluence 2: VWAP / AVWAP alignment
     if (isAboveVwap) {
-        confluences.push('Bullish VWAP posture (trading above center VWAP)');
+        bullishConfluences.push('Bullish VWAP posture (trading above center VWAP)');
     } else {
-        confluences.push('Bearish VWAP posture (trading below center VWAP)');
+        bearishConfluences.push('Bearish VWAP posture (trading below center VWAP)');
     }
 
-    // Confluence 3: Order flow / CVD delta
     if (market.cvdSlope === 'RISING' && market.netDelta > 0) {
-        confluences.push('Aggressive taker buying volume (positive CVD expansion)');
+        bullishConfluences.push('Aggressive taker buying volume (positive CVD expansion)');
     } else if (market.cvdSlope === 'FALLING' && market.netDelta < 0) {
-        confluences.push('Aggressive taker selling pressure (negative CVD absorption)');
+        bearishConfluences.push('Aggressive taker selling pressure (negative CVD absorption)');
     } else {
         cautions.push('CVD delta divergence: price and aggressor volume lack directional consensus');
     }
 
-    // Confluence 4: Options gamma regime
-    if (market.gammaRegime === 'LONG_GAMMA_MEAN_REVERTING') {
-        confluences.push('Long gamma environment: dealer hedging dampens volatility towards POC');
+    if (market.gammaRegime === 'SHORT_GAMMA_EXPANSION') {
+        if (isAboveVwap) bullishConfluences.push('Short gamma expansion aligned with upside momentum');
+        else bearishConfluences.push('Short gamma expansion aligned with downside momentum');
+    } else if (market.currentPrice <= market.vpPoc) {
+        bullishConfluences.push('Long gamma discount reversion zone toward POC');
     } else {
-        confluences.push('Short gamma regime: dealer hedging accelerates directional moves');
+        bearishConfluences.push('Long gamma premium reversion zone toward POC');
     }
 
-    // Confluence 5: Proximity to key walls
     const distToCall = Math.abs(market.callWall - market.currentPrice);
     const distToPut = Math.abs(market.currentPrice - market.putWall);
     if (distToCall < distToPut && distToCall < market.currentPrice * 0.015) {
         cautions.push('Approaching major Call Wall ($' + Math.round(market.callWall) + ') - high overhead dealer resistance');
     } else if (distToPut < distToCall && distToPut < market.currentPrice * 0.015) {
-        confluences.push('Strong structural support near Put Wall ($' + Math.round(market.putWall) + ')');
+        bullishConfluences.push('Strong structural support near Put Wall ($' + Math.round(market.putWall) + ')');
     }
 
-    // 4. Bias & Stance Determination
+    // 4. Bias & Net Directional Stance Determination
     let bias: 'BULLISH' | 'BEARISH' | 'NEUTRAL' = 'NEUTRAL';
-    const bullishPoints = (isAboveVwap ? 1 : 0) + (isAbovePoc ? 1 : 0) + (market.cvdSlope === 'RISING' ? 1 : 0);
-    const bearishPoints = (!isAboveVwap ? 1 : 0) + (!isAbovePoc ? 1 : 0) + (market.cvdSlope === 'FALLING' ? 1 : 0);
-
-    if (bullishPoints >= 2 && bullishPoints > bearishPoints) {
+    if (bullishConfluences.length >= bearishConfluences.length + 2) {
         bias = 'BULLISH';
-    } else if (bearishPoints >= 2 && bearishPoints > bullishPoints) {
+    } else if (bearishConfluences.length >= bullishConfluences.length + 2) {
         bias = 'BEARISH';
     }
 
-    // Setup Grade
-    const count = confluences.length;
-    let setupGrade: JevSetupGrade = 'A';
-    if (count >= 4 && cautions.length === 0) {
-        setupGrade = 'AAA';
-    } else if (count >= 3) {
-        setupGrade = 'AA';
-    } else if (count < 2) {
-        setupGrade = 'NONE';
+    const confluences = bias === 'BULLISH'
+        ? bullishConfluences
+        : bias === 'BEARISH'
+          ? bearishConfluences
+          : [];
+    const opposingCount = bias === 'BULLISH'
+        ? bearishConfluences.length
+        : bias === 'BEARISH'
+          ? bullishConfluences.length
+          : bullishConfluences.length + bearishConfluences.length;
+
+    if (opposingCount > 0 && bias !== 'NEUTRAL') {
+        cautions.push(`${opposingCount} opposing directional signal(s) subtracted from conviction`);
     }
 
-    const confidenceScore = Math.min(0.95, Math.max(0.2, 0.4 + count * 0.12 - cautions.length * 0.1));
-    const stance: JevStance = setupGrade === 'AAA' ? 'AGREE' : setupGrade === 'NONE' ? 'DISAGREE' : cautions.length > 0 ? 'CAUTION' : 'AGREE';
+    const count = confluences.length;
+    let setupGrade: JevSetupGrade = 'NONE';
+    if (bias !== 'NEUTRAL') {
+        if (count >= 4 && cautions.length === 0) {
+            setupGrade = 'AAA';
+        } else if (count >= 3) {
+            setupGrade = 'AA';
+        } else if (count >= 2) {
+            setupGrade = 'A';
+        }
+    } else {
+        cautions.push('Conflicting bullish/bearish signals — waiting for aligned breakout or sweep');
+    }
 
-    // Levels
-    const invalidationPrice = bias === 'BULLISH' ? Math.min(market.vpVal, market.vwapPrice * 0.995) : Math.max(market.vpVah, market.vwapPrice * 1.005);
+    const unifiedStrategy = market.cognitivePacket
+        ? evaluateAmtGexSvafUnified(market.cognitivePacket)
+        : undefined;
+
+    if (unifiedStrategy?.verdict === 'STAND_DOWN') {
+        cautions.unshift('Layer 0 macro/credit circuit breaker halted trading');
+    }
+
+    const rawConfidence = bias === 'NEUTRAL'
+        ? 0.25
+        : Math.min(0.95, Math.max(0.2, 0.38 + count * 0.14 - cautions.length * 0.08));
+    const stance: JevStance =
+        unifiedStrategy?.verdict === 'STAND_DOWN'
+            ? 'ABSTAIN'
+            : setupGrade === 'AAA'
+              ? 'AGREE'
+              : setupGrade === 'NONE'
+                ? 'DISAGREE'
+                : cautions.length > 0
+                  ? 'CAUTION'
+                  : 'AGREE';
+
+    const invalidationPrice =
+        bias === 'BULLISH'
+            ? Math.min(market.vpVal, market.vwapPrice * 0.995)
+            : Math.max(market.vpVah, market.vwapPrice * 1.005);
     const triggerPrice = market.currentPrice;
     const targetPrice = bias === 'BULLISH' ? market.callWall : market.putWall;
 
-    const setupName = bias === 'BULLISH'
-        ? (isInsideVa ? 'Value Area Mean-Reversion Long' : 'Volume Expansion Breakout Long')
-        : (isInsideVa ? 'Value Area Mean-Reversion Short' : 'Breakdown Extension Short');
+    const setupName =
+        bias === 'NEUTRAL'
+            ? 'NO TRADE - CONFLICTED REGIME'
+            : bias === 'BULLISH'
+              ? isInsideVa
+                  ? 'Value Area Mean-Reversion Long'
+                  : 'Volume Expansion Breakout Long'
+              : isInsideVa
+                ? 'Value Area Mean-Reversion Short'
+                : 'Breakdown Extension Short';
 
-    const advisorySummary = `${bias} bias (${setupGrade} setup). ${confluences.slice(0, 2).join('; ')}.` + (cautions.length > 0 ? ` Caution: ${cautions[0]}` : '');
+    const advisorySummary =
+        unifiedStrategy?.assistantNarrative ??
+        (`${bias} bias (${setupGrade} setup). ${confluences.slice(0, 2).join('; ')}.` +
+            (cautions.length > 0 ? ` Caution: ${cautions[0]}` : ''));
 
     return {
         mode,
@@ -270,18 +319,19 @@ export function evaluateJevDecision(
         confluenceCount: count,
         confluences,
         stance,
-        confidenceScore: Number(confidenceScore.toFixed(2)),
+        confidenceScore: Number(rawConfidence.toFixed(2)),
         invalidationPrice: Math.round(invalidationPrice),
         triggerPrice: Math.round(triggerPrice),
         targetPrice: Math.round(targetPrice),
         advisorySummary,
         tradeScenario: {
             setupName,
-            recommendedRiskR: setupGrade === 'AAA' ? 2.5 : setupGrade === 'AA' ? 1.5 : 1.0,
+            recommendedRiskR: setupGrade === 'AAA' ? 2.5 : setupGrade === 'AA' ? 1.5 : setupGrade === 'A' ? 1.0 : 0,
             conditionsMet: confluences,
             cautions,
         },
-        gatePassed: true,
+        gatePassed: bias !== 'NEUTRAL' && unifiedStrategy?.verdict !== 'STAND_DOWN',
+        unifiedStrategy,
     };
 }
 

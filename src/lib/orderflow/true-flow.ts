@@ -1,23 +1,22 @@
 import { calculateDiagonalImbalance } from './microstructure';
 import type { ImbalanceConfigV1 } from './microstructure-contracts';
 import {
-    FootprintBarV1Schema,
-    FootprintCellV1Schema,
     ORDERFLOW_SCHEMA_VERSION,
     type AggregateTradeCaptureSnapshotV1,
     type CaptureCoverageV1,
     type ClassifiedTradeV1,
+    type FootprintBarV1,
+    type FootprintCellV1,
     type TradeCaptureBoundaryV1,
 } from './contracts';
 import {
-    CvdBarV1Schema,
-    CvdSegmentV1Schema,
-    SegmentedFootprintBarV1Schema,
-    TradeVolumeProfileRowV1Schema,
-    TradeVolumeProfileV1Schema,
     TrueFlowIntervalSchema,
     TrueFlowSnapshotV1Schema,
-    TrueFlowTotalsV1Schema,
+    type CvdBarV1,
+    type CvdSegmentV1,
+    type SegmentedFootprintBarV1,
+    type TradeVolumeProfileRowV1,
+    type TradeVolumeProfileV1,
     type TrueFlowInterval,
     type TrueFlowSnapshotV1,
     type TrueFlowTotalsV1,
@@ -75,11 +74,11 @@ function addTrade(totals: MutableTotals, trade: ClassifiedTradeV1): void {
 }
 
 function finalizeTotals(totals: MutableTotals): TrueFlowTotalsV1 {
-    return TrueFlowTotalsV1Schema.parse({
+    return {
         ...totals,
         totalNotionalUsd: totals.buyNotionalUsd + totals.sellNotionalUsd,
         deltaNotionalUsd: totals.buyNotionalUsd - totals.sellNotionalUsd,
-    });
+    };
 }
 
 function normalize(value: number): number {
@@ -100,12 +99,19 @@ function intervalOpen(tradeTime: number, intervalMs: number): number {
 
 function coverageForTrades(base: CaptureCoverageV1, trades: readonly ClassifiedTradeV1[]): CaptureCoverageV1 {
     if (trades.length === 0) return base;
-    const eventTime = Math.max(...trades.map((trade) => trade.eventTime));
+    let eventTime = Number.NEGATIVE_INFINITY;
+    let coverageStart = Number.POSITIVE_INFINITY;
+    let coverageEnd = Number.NEGATIVE_INFINITY;
+    for (const trade of trades) {
+        if (trade.eventTime > eventTime) eventTime = trade.eventTime;
+        if (trade.tradeTime < coverageStart) coverageStart = trade.tradeTime;
+        if (trade.tradeTime > coverageEnd) coverageEnd = trade.tradeTime;
+    }
     return {
         ...base,
         eventTime,
-        coverageStart: Math.min(...trades.map((trade) => trade.tradeTime)),
-        coverageEnd: Math.max(...trades.map((trade) => trade.tradeTime)),
+        coverageStart,
+        coverageEnd,
         freshnessMs: Math.max(0, base.capturedAt - eventTime),
     };
 }
@@ -182,16 +188,17 @@ function buildCvdSegments(
                 for (const trade of trades) addTrade(mutable, trade);
                 const totals = finalizeTotals(mutable);
                 cumulativeDelta += totals.deltaNotionalUsd;
-                return CvdBarV1Schema.parse({
+                const bar: CvdBarV1 = {
                     ...totals,
                     schemaVersion: ORDERFLOW_SCHEMA_VERSION,
                     openTime,
                     closeTime: openTime + intervalMs,
                     interval,
                     cumulativeDeltaNotionalUsd: cumulativeDelta,
-                });
+                };
+                return bar;
             });
-        return CvdSegmentV1Schema.parse({
+        const cvdSegment: CvdSegmentV1 = {
             schemaVersion: ORDERFLOW_SCHEMA_VERSION,
             segmentId: segment.segmentId,
             startBoundaryIds: segment.startBoundaries.map((boundary) => boundary.boundaryId),
@@ -199,7 +206,8 @@ function buildCvdSegments(
             bars,
             finalCumulativeDeltaNotionalUsd: cumulativeDelta,
             coverage: coverageForTrades(baseCoverage, segment.trades),
-        });
+        };
+        return cvdSegment;
     });
 }
 
@@ -242,7 +250,7 @@ function buildFootprintBars(
                         const mutable = emptyTotals();
                         for (const trade of cellTrades) addTrade(mutable, trade);
                         const totals = finalizeTotals(mutable);
-                        return FootprintCellV1Schema.parse({
+                        const cell: FootprintCellV1 = {
                             priceLow,
                             priceHigh: normalize(priceLow + priceBucket),
                             priceMid: normalize(priceLow + priceBucket / 2),
@@ -250,7 +258,8 @@ function buildFootprintBars(
                             buyImbalance: false,
                             sellImbalance: false,
                             imbalanceRatio: null,
-                        });
+                        };
+                        return cell;
                     });
                 const cells = imbalanceConfig
                     ? calculateDiagonalImbalance(rawCells, imbalanceConfig)
@@ -260,7 +269,7 @@ function buildFootprintBars(
                 const poc = [...cells].sort((left, right) =>
                     right.totalNotionalUsd - left.totalNotionalUsd || left.priceMid - right.priceMid
                 )[0];
-                const footprint = FootprintBarV1Schema.parse({
+                const footprint: FootprintBarV1 = {
                     schemaVersion: ORDERFLOW_SCHEMA_VERSION,
                     openTime,
                     closeTime: openTime + intervalMs,
@@ -273,15 +282,16 @@ function buildFootprintBars(
                     minRunningDeltaUsd: minRunningDelta,
                     maxRunningDeltaUsd: maxRunningDelta,
                     coverage: coverageForTrades(baseCoverage, trades),
-                });
-                return SegmentedFootprintBarV1Schema.parse({
+                };
+                const segmentedBar: SegmentedFootprintBarV1 = {
                     schemaVersion: ORDERFLOW_SCHEMA_VERSION,
                     segmentId: segment.segmentId,
                     startBoundaryIds: barIndex === 0
                         ? segment.startBoundaries.map((boundary) => boundary.boundaryId)
                         : [],
                     footprint,
-                });
+                };
+                return segmentedBar;
             });
     });
 }
@@ -308,13 +318,14 @@ function buildTradeVolumeProfile(
             const priceLow = bucketLow(bucketIndex, priceBucket);
             const rowTotals = emptyTotals();
             for (const trade of rowTrades) addTrade(rowTotals, trade);
-            return TradeVolumeProfileRowV1Schema.parse({
+            const row: TradeVolumeProfileRowV1 = {
                 ...finalizeTotals(rowTotals),
                 bucketIndex,
                 priceLow,
                 priceHigh: normalize(priceLow + priceBucket),
                 priceMid: normalize(priceLow + priceBucket / 2),
-            });
+            };
+            return row;
         });
     const poc = [...rows].sort((left, right) =>
         right.totalNotionalUsd - left.totalNotionalUsd || left.priceMid - right.priceMid
@@ -335,7 +346,7 @@ function buildTradeVolumeProfile(
             selectedNotional += upper.totalNotionalUsd;
         }
     }
-    return TradeVolumeProfileV1Schema.parse({
+    const profile: TradeVolumeProfileV1 = {
         schemaVersion: ORDERFLOW_SCHEMA_VERSION,
         priceBucket,
         coverageKind: coverage.gapCount > 0 || hasContinuityBreak ? 'CAPTURED_WITH_GAPS' : 'CAPTURED_EXACT',
@@ -346,7 +357,8 @@ function buildTradeVolumeProfile(
         vahPrice: valueAreaHighIndex >= 0 ? rows[valueAreaHighIndex].priceHigh : null,
         valPrice: valueAreaLowIndex >= 0 ? rows[valueAreaLowIndex].priceLow : null,
         coverage,
-    });
+    };
+    return profile;
 }
 
 /**

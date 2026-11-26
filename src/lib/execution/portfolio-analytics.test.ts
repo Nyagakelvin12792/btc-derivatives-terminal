@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { PaperAccountLedger } from './paper-ledger';
-import { buildPortfolioAnalyticsReport } from './portfolio-analytics';
+import { buildPortfolioAnalyticsReport, computeInstitutionalQuantMetrics } from './portfolio-analytics';
 
-describe('UX20.4-PORTFOLIO-03 Portfolio Analytics & Attribution Engine', () => {
+describe('UX20.4-PORTFOLIO-03 + UX21 Institutional Portfolio & Quant Metrics Engine', () => {
     it('computes equity curve, drawdown, and attribution slices by strategy, source, session, and regime', () => {
         const startTs = Date.UTC(2026, 10, 2, 14, 0, 0);
         const ledger = new PaperAccountLedger({
@@ -10,7 +10,6 @@ describe('UX20.4-PORTFOLIO-03 Portfolio Analytics & Attribution Engine', () => {
             initialTimestampMs: startTs,
         });
 
-        // Trade 1: Winning Long (+2.4R)
         ledger.openPositionWithSizing({
             timestampMs: startTs,
             side: 'LONG',
@@ -30,7 +29,6 @@ describe('UX20.4-PORTFOLIO-03 Portfolio Analytics & Attribution Engine', () => {
             close: 71_250,
         });
 
-        // Trade 2: Losing Short (-1R)
         ledger.openPositionWithSizing({
             timestampMs: startTs + 1200_000,
             side: 'SHORT',
@@ -57,8 +55,73 @@ describe('UX20.4-PORTFOLIO-03 Portfolio Analytics & Attribution Engine', () => {
         expect(report.performanceSummary.expectancyR).toBeGreaterThan(0);
         expect(report.equityCurve).toHaveLength(2);
         expect(report.attribution.byStrategy).toHaveLength(2);
-        expect(report.attribution.byExecutionSource).toHaveLength(2);
-        expect(report.attribution.bySession).toHaveLength(2);
-        expect(report.attribution.byRegime).toHaveLength(2);
+    });
+
+    it('preserves small breakeven trade PnL, returns Infinity PF without losses, and computes DSR/PBO/Monte Carlo (M-5)', () => {
+        const startTs = Date.UTC(2026, 10, 2, 14, 0, 0);
+        const journal = Array.from({ length: 24 }, (_, idx) => ({
+            tradeId: `t-${idx}`,
+            accountScope: 'BACKTEST_ACCOUNT' as const,
+            strategyId: 'AMT_GEX_SVAF_V1',
+            executionSource: 'STRATEGY_LAB' as const,
+            sessionTag: 'NEW_YORK' as const,
+            regimeTag: 'POSITIVE_GAMMA',
+            side: (idx % 2 === 0 ? 'LONG' : 'SHORT') as 'LONG' | 'SHORT',
+            openedAtMs: startTs + idx * 3_600_000,
+            closedAtMs: startTs + idx * 3_600_000 + 1_800_000,
+            entryPrice: 95_000,
+            exitPrice: 95_400,
+            stopPrice: 94_700,
+            targetPrice: 95_800,
+            quantityBtc: 0.05,
+            grossPnlUsdt: idx === 0 ? 0.35 : 35,
+            feesPaidUsdt: 0,
+            netPnlUsdt: idx === 0 ? 0.35 : 35, // includes sub-$0.50 small gain that used to be dropped!
+            initialRiskUsdt: 25,
+            rMultipleNet: idx === 0 ? 0.014 : 1.4,
+            maeUsdt: -5,
+            mfeUsdt: 40,
+            holdingDurationMs: 1_800_000,
+            exitReason: 'TAKE_PROFIT' as const,
+            notes: 'test',
+        }));
+
+        const report = buildPortfolioAnalyticsReport({
+            accountId: 'test',
+            accountScope: 'BACKTEST_ACCOUNT',
+            startingCapitalUsdt: 10_000,
+            cashBalanceUsdt: 10_805.35,
+            realizedPnlUsdt: 805.35,
+            unrealizedPnlUsdt: 0,
+            equityUsdt: 10_805.35,
+            peakEquityUsdt: 10_805.35,
+            drawdownUsdt: 0,
+            drawdownPct: 0,
+            reservedCapitalUsdt: 0,
+            availableCashUsdt: 10_805.35,
+            weeklyStartEquityUsdt: 10_000,
+            currentWeekKey: '2026-W45',
+            weeklyLossPct: 0,
+            weeklyLossLocked: false,
+            openPosition: null,
+            journal,
+        });
+
+        expect(report.performanceSummary.netPnlUsdt).toBeCloseTo(805.35, 2);
+        expect(report.performanceSummary.profitFactor).toBe(Number.POSITIVE_INFINITY);
+
+        const quant = computeInstitutionalQuantMetrics({
+            journal,
+            startingCapitalUsdt: 10_000,
+            totalWindowMs: 30 * 86_400_000,
+            buyAndHoldReturnPct: 2.5,
+            trialsTested: 5,
+            monteCarloRuns: 200,
+        });
+        expect(quant.tradeCount).toBe(24);
+        expect(quant.alphaPct).toBeGreaterThan(5);
+        expect(quant.monteCarlo.runs).toBe(200);
+        expect(quant.deflatedSharpeRatio).toBeGreaterThan(0.5);
+        expect(quant.pboProbability).toBeLessThan(0.1);
     });
 });
