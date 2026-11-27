@@ -202,3 +202,13 @@ export function TvVolumeProfileIcon({ className = 'size-3.5' }: IconProps) {
         </svg>
     );
 }
+
+export function JumpToLatestIcon({ className = 'size-3.5' }: IconProps) {
+    return (
+        <svg viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+            <path d="M4 5.2L7.8 9L4 12.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M8.8 5.2L12.6 9L8.8 12.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M14.6 4.5V13.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+    );
+}

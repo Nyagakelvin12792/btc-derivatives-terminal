@@ -1,13 +1,26 @@
+import {
+    TpoPeriodMinutes,
+    TpoProfileMode,
+    TpoRenderStyle,
+    TpoRowsLayout,
+    TpoSettings,
+    DEFAULT_TPO_SETTINGS,
+    TpoAnchorMode,
+    TpoSettingsSchema,
+    TPO_SETTINGS_STORAGE_KEY,
+    loadPersistedTpoSettings,
+    savePersistedTpoSettings,
+} from './tpo-settings';
+
 /**
- * Complete TPO (Time Price Opportunity / Market Profile) Engine (UX21).
+ * Complete TPO (Time Price Opportunity / Market Profile) Engine (UX21 / UX21.2).
  *
  * Implements institutional Steidlmayer / Jim Dalton Market Profile mechanics:
- * - 30-minute letter periods (A..Z, a..z) per UTC day session (or custom period/composite mode)
- * - Initial Balance (IB High / IB Low = first 2 periods A & B = first 60m)
- * - Inclusive 70% TPO Value Area (tpoPoc, tpoVah, tpoVal)
- * - Single Prints (interior fast-auction price bins with exactly 1 TPO surrounded above/below by >=2 TPOs)
- * - Poor High / Poor Low (>= 2 TPOs at session extreme without excess tail)
- * - Naked POCs (nPOC: prior session TPO POCs not yet revisited by later session price action)
+ * - Configurable period letters (15m / 30m / 60m / 240m -> A..Z, a..z) per fixed range or UTC day session
+ * - Supports NUMBER_OF_ROWS (up to 2,000 rows), TICKS_PER_ROW ($), and AUTO tick sizing
+ * - Initial Balance (IB High / IB Low = first 2 periods A & B)
+ * - Inclusive TPO Value Area (tpoPoc, tpoVah, tpoVal)
+ * - Single Prints, Poor High / Poor Low, and Naked POC tracking (nPOC)
  */
 
 export interface TpoBarInput {
@@ -19,34 +32,21 @@ export interface TpoBarInput {
     close: number;
 }
 
-export type TpoProfileMode = 'SPLIT' | 'MERGED';
-export type TpoRenderStyle = 'LETTERS' | 'BLOCKS';
-
-export interface TpoSettings {
-    enabled: boolean;
-    mode: TpoProfileMode;
-    renderStyle: TpoRenderStyle;
-    periodMinutes: 30 | 60;
-    tickStepUsd: number | 'AUTO';
-    valueAreaPercent: number;
-    showInitialBalance: boolean;
-    showSinglePrints: boolean;
-    showPoorExtremes: boolean;
-    showNakedPocs: boolean;
-}
-
-export const DEFAULT_TPO_SETTINGS: TpoSettings = {
-    enabled: false,
-    mode: 'SPLIT',
-    renderStyle: 'LETTERS',
-    periodMinutes: 30,
-    tickStepUsd: 'AUTO',
-    valueAreaPercent: 70,
-    showInitialBalance: true,
-    showSinglePrints: true,
-    showPoorExtremes: true,
-    showNakedPocs: true,
+export {
+    DEFAULT_TPO_SETTINGS,
+    TpoSettingsSchema,
+    TPO_SETTINGS_STORAGE_KEY,
+    loadPersistedTpoSettings,
+    savePersistedTpoSettings,
+    type TpoAnchorMode,
+    type TpoPeriodMinutes,
+    type TpoProfileMode,
+    type TpoRenderStyle,
+    type TpoRowsLayout,
+    type TpoSettings,
 };
+
+export const MAX_TPO_ROWS = 2000;
 
 export interface TpoRow {
     price: number;
@@ -100,12 +100,55 @@ function autoTickStep(low: number, high: number): number {
     return Math.max(10, 10 * magnitude);
 }
 
+function resolveTpoGrid(
+    sessionLow: number,
+    sessionHigh: number,
+    tickStepSetting: number | 'AUTO',
+    rowsLayout: TpoRowsLayout,
+    rowSize: number,
+): { low: number; step: number; rowCount: number; exactSpanMode: boolean } {
+    if (rowsLayout === 'NUMBER_OF_ROWS') {
+        const rowCount = Math.max(5, Math.min(MAX_TPO_ROWS, Math.round(rowSize)));
+        const step = Math.max((sessionHigh - sessionLow) / rowCount, Number.EPSILON);
+        return { low: sessionLow, step, rowCount, exactSpanMode: true };
+    }
+
+    let step =
+        rowsLayout === 'TICKS_PER_ROW'
+            ? Math.max(1, Math.round(rowSize))
+            : tickStepSetting === 'AUTO'
+              ? autoTickStep(sessionLow, sessionHigh)
+              : Math.max(1, tickStepSetting);
+
+    let baseBin = Math.floor(sessionLow / step);
+    let topBin = Math.max(baseBin, Math.ceil(sessionHigh / step));
+    let count = topBin - baseBin + 1;
+
+    if (count > MAX_TPO_ROWS) {
+        const mult = Math.ceil(count / MAX_TPO_ROWS);
+        step = step * mult;
+        baseBin = Math.floor(sessionLow / step);
+        topBin = Math.max(baseBin, Math.ceil(sessionHigh / step));
+        count = Math.min(MAX_TPO_ROWS, topBin - baseBin + 1);
+    }
+
+    return {
+        low: baseBin * step,
+        step,
+        rowCount: count,
+        exactSpanMode: false,
+    };
+}
+
 function buildSingleSessionProfile(
     sessionId: string,
     bars: readonly TpoBarInput[],
-    periodMinutes: 30 | 60,
+    periodMinutes: TpoPeriodMinutes,
     tickStepSetting: number | 'AUTO',
     valueAreaPercent: number,
+    rowsLayout: TpoRowsLayout = 'AUTO',
+    rowSize = 28,
+    anchorEpochToMinBar = false,
 ): TpoSessionProfile | null {
     if (bars.length === 0) return null;
 
@@ -124,24 +167,25 @@ function buildSingleSessionProfile(
     }
     if (!Number.isFinite(sessionLow) || !Number.isFinite(sessionHigh)) return null;
 
-    const tickStep =
-        tickStepSetting === 'AUTO'
-            ? autoTickStep(sessionLow, sessionHigh)
-            : Math.max(1, tickStepSetting);
+    const { low: gridLow, step: tickStep, rowCount, exactSpanMode } = resolveTpoGrid(
+        sessionLow,
+        sessionHigh,
+        tickStepSetting,
+        rowsLayout,
+        rowSize,
+    );
 
-    const baseBin = Math.floor(sessionLow / tickStep);
-    const topBin = Math.max(baseBin, Math.ceil(sessionHigh / tickStep));
     const periodSeconds = periodMinutes * 60;
-    const sessionDayStart = Math.floor(minSec / 86_400) * 86_400;
+    const sessionAnchorStart = anchorEpochToMinBar ? minSec : Math.floor(minSec / 86_400) * 86_400;
 
-    // Track ordered unique letters per price bin
-    const binLetters = new Map<number, string[]>();
+    // Track ordered unique letters per price row index [0 .. rowCount - 1]
+    const rowLetters: string[][] = Array.from({ length: rowCount }, () => []);
     let ibHigh = Number.NEGATIVE_INFINITY;
     let ibLow = Number.POSITIVE_INFINITY;
 
     for (const bar of bars) {
         const sec = toSeconds(bar.time);
-        const periodIdx = Math.max(0, Math.floor((sec - sessionDayStart) / periodSeconds));
+        const periodIdx = Math.max(0, Math.floor((sec - sessionAnchorStart) / periodSeconds));
         const letter = TPO_ALPHABET[periodIdx % TPO_ALPHABET.length];
 
         if (periodIdx < 2) {
@@ -149,12 +193,11 @@ function buildSingleSessionProfile(
             if (bar.low < ibLow) ibLow = bar.low;
         }
 
-        const startBin = Math.max(baseBin, Math.floor(bar.low / tickStep));
-        const endBin = Math.min(topBin, Math.floor(bar.high / tickStep));
+        const startBin = Math.max(0, Math.min(rowCount - 1, Math.floor((bar.low - gridLow) / tickStep)));
+        const endBin = Math.max(startBin, Math.min(rowCount - 1, Math.floor((bar.high - gridLow) / tickStep)));
         for (let bin = startBin; bin <= endBin; bin++) {
-            const arr = binLetters.get(bin) ?? [];
+            const arr = rowLetters[bin];
             if (!arr.includes(letter)) arr.push(letter);
-            binLetters.set(bin, arr);
         }
     }
 
@@ -164,12 +207,12 @@ function buildSingleSessionProfile(
     }
 
     const rawRows: Array<{ price: number; low: number; high: number; letters: string[]; tpoCount: number }> = [];
-    for (let bin = baseBin; bin <= topBin; bin++) {
-        const letters = binLetters.get(bin) ?? [];
-        const low = bin * tickStep;
-        const high = low + tickStep;
+    for (let idx = 0; idx < rowCount; idx++) {
+        const letters = rowLetters[idx];
+        const low = gridLow + idx * tickStep;
+        const high = exactSpanMode && idx === rowCount - 1 ? sessionHigh : low + tickStep;
         rawRows.push({
-            price: low + tickStep * 0.5,
+            price: (low + high) * 0.5,
             low,
             high,
             letters,
@@ -286,7 +329,7 @@ function buildSingleSessionProfile(
  */
 export function calculateCompleteTpoProfiles(
     bars: readonly TpoBarInput[],
-    options?: Partial<Pick<TpoSettings, 'periodMinutes' | 'tickStepUsd' | 'valueAreaPercent' | 'mode'>>,
+    options?: Partial<Pick<TpoSettings, 'periodMinutes' | 'tickStepUsd' | 'valueAreaPercent' | 'mode' | 'rowsLayout' | 'rowSize'>>,
 ): TpoCompositeSummary {
     if (bars.length === 0) {
         return { sessions: [], activeSession: null, mergedProfile: null, nakedPocs: [] };
@@ -295,6 +338,8 @@ export function calculateCompleteTpoProfiles(
     const periodMinutes = options?.periodMinutes ?? 30;
     const tickStepUsd = options?.tickStepUsd ?? 'AUTO';
     const valueAreaPercent = options?.valueAreaPercent ?? 70;
+    const rowsLayout = options?.rowsLayout ?? 'AUTO';
+    const rowSize = options?.rowSize ?? 28;
 
     const sorted = [...bars].sort((a, b) => toSeconds(a.time) - toSeconds(b.time));
     const byDay = new Map<string, TpoBarInput[]>();
@@ -309,7 +354,16 @@ export function calculateCompleteTpoProfiles(
     const dayKeys = Array.from(byDay.keys());
     for (const dayKey of dayKeys) {
         const dayBars = byDay.get(dayKey) ?? [];
-        const prof = buildSingleSessionProfile(dayKey, dayBars, periodMinutes, tickStepUsd, valueAreaPercent);
+        const prof = buildSingleSessionProfile(
+            dayKey,
+            dayBars,
+            periodMinutes,
+            tickStepUsd,
+            valueAreaPercent,
+            rowsLayout,
+            rowSize,
+            false,
+        );
         if (prof) sessions.push(prof);
     }
 
@@ -337,7 +391,16 @@ export function calculateCompleteTpoProfiles(
 
     const mergedProfile =
         sessions.length > 1
-            ? buildSingleSessionProfile('COMPOSITE', sorted, periodMinutes, tickStepUsd, valueAreaPercent)
+            ? buildSingleSessionProfile(
+                  'COMPOSITE',
+                  sorted,
+                  periodMinutes,
+                  tickStepUsd,
+                  valueAreaPercent,
+                  rowsLayout,
+                  rowSize,
+                  false,
+              )
             : sessions[0] ?? null;
 
     return {
@@ -346,4 +409,32 @@ export function calculateCompleteTpoProfiles(
         mergedProfile,
         nakedPocs,
     };
+}
+
+/**
+ * Computes an Independent Fixed-Range TPO Market Profile across `[startIndex, endIndex]` (UX21.2).
+ * Anchors period letter A to the first bar in the range and supports up to 2,000 rows.
+ */
+export function calculateFixedRangeTpoProfile(
+    bars: readonly TpoBarInput[],
+    startIndex: number,
+    endIndex: number,
+    options?: Partial<Pick<TpoSettings, 'periodMinutes' | 'tickStepUsd' | 'valueAreaPercent' | 'rowsLayout' | 'rowSize'>>,
+): TpoSessionProfile | null {
+    if (!bars.length) return null;
+    const loIdx = Math.max(0, Math.min(bars.length - 1, Math.min(startIndex, endIndex)));
+    const hiIdx = Math.max(loIdx, Math.min(bars.length - 1, Math.max(startIndex, endIndex)));
+    const sliced = bars.slice(loIdx, hiIdx + 1).sort((a, b) => toSeconds(a.time) - toSeconds(b.time));
+    if (!sliced.length) return null;
+
+    return buildSingleSessionProfile(
+        'FIXED_RANGE',
+        sliced,
+        options?.periodMinutes ?? 30,
+        options?.tickStepUsd ?? 'AUTO',
+        options?.valueAreaPercent ?? 70,
+        options?.rowsLayout ?? 'NUMBER_OF_ROWS',
+        options?.rowSize ?? 28,
+        true,
+    );
 }

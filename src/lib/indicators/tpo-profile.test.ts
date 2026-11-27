@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculateCompleteTpoProfiles, type TpoBarInput } from './tpo-profile';
+import { calculateCompleteTpoProfiles, calculateFixedRangeTpoProfile, type TpoBarInput } from './tpo-profile';
 
 describe('Complete TPO Market Profile Engine (UX21)', () => {
     it('computes Initial Balance (A & B), TPO POC/VAH/VAL, Single Prints, Poor High, and Naked POC', () => {
@@ -51,5 +51,35 @@ describe('Complete TPO Market Profile Engine (UX21)', () => {
         const summary = calculateCompleteTpoProfiles(bars, { tickStepUsd: 200 });
         expect(summary.sessions[0].isNakedPoc).toBe(false);
         expect(summary.nakedPocs).toHaveLength(0);
+    });
+
+    it('supports Independent Fixed Range TPO with 1,000+ rows and 15m/240m periods (UX21.2)', () => {
+        const base = Math.floor(Date.UTC(2026, 10, 20, 4, 0, 0) / 1000);
+        const bars: TpoBarInput[] = Array.from({ length: 48 }, (_, i) => ({
+            time: base + i * 900,
+            open: 90_000 + i * 40,
+            high: 90_400 + i * 40,
+            low: 89_800 + i * 40,
+            close: 90_200 + i * 40,
+        }));
+
+        const fixed1000 = calculateFixedRangeTpoProfile(bars, 4, 40, {
+            periodMinutes: 15,
+            rowsLayout: 'NUMBER_OF_ROWS',
+            rowSize: 1000,
+            valueAreaPercent: 70,
+        });
+        expect(fixed1000).not.toBeNull();
+        expect(fixed1000!.rows).toHaveLength(1000);
+        expect(fixed1000!.tpoVal).toBeLessThanOrEqual(fixed1000!.tpoPoc);
+        expect(fixed1000!.tpoVah).toBeGreaterThanOrEqual(fixed1000!.tpoPoc);
+
+        const fixed4h = calculateFixedRangeTpoProfile(bars, 0, bars.length - 1, {
+            periodMinutes: 240,
+            rowsLayout: 'NUMBER_OF_ROWS',
+            rowSize: 64,
+        });
+        expect(fixed4h).not.toBeNull();
+        expect(fixed4h!.rows).toHaveLength(64);
     });
 });

@@ -21,6 +21,8 @@ import {
 } from 'lightweight-charts';
 import { getChartThemeColors } from './terminal-theme';
 import TpoAndDeltaProfileCanvas, { type TpoAndDeltaHandle } from './TpoAndDeltaProfileCanvas';
+import DeltaProfileCanvas, { type DeltaProfileHandle } from './DeltaProfileCanvas';
+import { JumpToLatestIcon } from '../icons/TerminalIcons';
 import { computeMultiBandAvwapFromPrefixSums } from '../../lib/indicators/avwap-prefix-sums';
 import {
     buildIvWallSnapshotFromContract,
@@ -29,9 +31,22 @@ import {
 } from '../../lib/options/iv-walls';
 import {
     calculateBarApproximatedVolumeProfile,
+    calculateDeltaProfile,
     calculateDevelopingVolumeProfile,
     calculateVolumeProfileLevels as computeProfileLevels,
 } from '../../lib/indicators/volume-profile';
+import {
+    calculateCompleteTpoProfiles,
+    calculateFixedRangeTpoProfile,
+    type TpoBarInput,
+} from '../../lib/indicators/tpo-profile';
+import {
+    captureChartScaleSnapshot,
+    clearPersistedChartScale,
+    computeRestoredLogicalRange,
+    loadPersistedChartScale,
+    savePersistedChartScale,
+} from '../../lib/chart-coordination/chart-scale-persistence';
 import { Eye, EyeOff, Lock, Move, Settings, Trash2, Undo2, Unlock } from 'lucide-react';
 import type { TerrainDataContractV2 } from '../../lib/terrain/types';
 import { buildCvdBars, buildDeltaHistogram, selectLiquidityLevels, type CvdAnchor } from '../../lib/binance/analytics';
@@ -180,6 +195,10 @@ interface OverlayLayout {
     anchorY: number | null;
     profileLeftX: number | null;
     profileRightX: number | null;
+    deltaLeftX: number | null;
+    deltaRightX: number | null;
+    tpoLeftX: number | null;
+    tpoRightX: number | null;
     profileRows: OverlayLevel[];
     secondaryRows: Array<OverlayLevel & { dte: number }>;
     vahY: number | null;
@@ -332,6 +351,7 @@ export default function MarketStructureChart({
         left: 0, top: 0, width: 1000, height: 600,
     });
     const vpCanvasRef = useRef<FixedRangeVolumeProfileHandle | null>(null);
+    const deltaCanvasRef = useRef<DeltaProfileHandle | null>(null);
     const tpoDeltaCanvasRef = useRef<TpoAndDeltaHandle | null>(null);
     const sessionsCanvasRef = useRef<TradingSessionsOverlayHandle | null>(null);
     const gammaTopRef = useRef<HTMLDivElement | null>(null);
@@ -342,6 +362,10 @@ export default function MarketStructureChart({
     const avwapAnchorRef = useRef<HTMLDivElement | null>(null);
     const vpHandlesBoxRef = useRef<HTMLDivElement | null>(null);
     const vpHudRef = useRef<HTMLDivElement | null>(null);
+    const deltaHandlesBoxRef = useRef<HTMLDivElement | null>(null);
+    const deltaHudRef = useRef<HTMLDivElement | null>(null);
+    const tpoHandlesBoxRef = useRef<HTMLDivElement | null>(null);
+    const tpoHudRef = useRef<HTMLDivElement | null>(null);
     const ohlcOpenRef = useRef<HTMLElement | null>(null);
     const ohlcHighRef = useRef<HTMLElement | null>(null);
     const ohlcLowRef = useRef<HTMLElement | null>(null);
@@ -350,6 +374,12 @@ export default function MarketStructureChart({
     const imperativeRafRef = useRef<number | null>(null);
     const wheelSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const showLeftExecutionPaneRef = useRef<boolean>(false);
+    const isManualPriceScaleRef = useRef<boolean>(false);
+    const isAwayFromLatestRef = useRef<boolean>(false);
+    const firstBarTimeRef = useRef<number>(0);
+    const userInteractedScaleRef = useRef<boolean>(false);
+    const scaleContextKeyRef = useRef<string>('LIVE:1H');
+    const persistScaleRef = useRef<() => void>(() => undefined);
     const latestPaintDataRef = useRef<{
         bars: DemoMarketBar[];
         gammaFlip: number;
@@ -361,6 +391,14 @@ export default function MarketStructureChart({
         profileEndIndex: number;
         extendLeft: boolean;
         extendRight: boolean;
+        deltaStartIndex: number;
+        deltaEndIndex: number;
+        deltaExtendLeft: boolean;
+        deltaExtendRight: boolean;
+        tpoStartIndex: number;
+        tpoEndIndex: number;
+        tpoExtendLeft: boolean;
+        tpoExtendRight: boolean;
     }>({
         bars: [],
         gammaFlip: 0,
@@ -372,6 +410,14 @@ export default function MarketStructureChart({
         profileEndIndex: 0,
         extendLeft: false,
         extendRight: false,
+        deltaStartIndex: 0,
+        deltaEndIndex: 0,
+        deltaExtendLeft: false,
+        deltaExtendRight: false,
+        tpoStartIndex: 0,
+        tpoEndIndex: 0,
+        tpoExtendLeft: false,
+        tpoExtendRight: false,
     });
     const priceLinesRef = useRef<IPriceLine[]>([]);
     const profileRef = useRef<ReturnType<typeof createDemoVolumeProfile>>([]);
@@ -399,12 +445,17 @@ export default function MarketStructureChart({
     const updateCvdResetMarkersRef = useRef<() => void>(() => undefined);
     const [overlayLayout, setOverlayLayout] = useState<OverlayLayout>({
         width: 800, height: 460, flipY: 230, callY: null, putY: null, maxPainY: null, anchorX: null, anchorY: null,
-        profileLeftX: null, profileRightX: null,
+        profileLeftX: null, profileRightX: null, deltaLeftX: null, deltaRightX: null, tpoLeftX: null, tpoRightX: null,
         profileRows: [], secondaryRows: [], vahY: null, pocY: null, valY: null, heatmapCells: [],
         footprintBars: [], tradeVpLayout: null,
     });
     const [studyPaneHeight, setStudyPaneHeight] = useState<number>(() => readPersistedStudyPaneHeight());
     const [range, setRange] = useState<ProfileRange | null>(null);
+    const [deltaLocalRange, setDeltaLocalRange] = useState<ProfileRange | null>(null);
+    const [deltaApproachMode, setDeltaApproachMode] = useState<'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD'>('FREE_HOLD');
+    const [tpoLocalRange, setTpoLocalRange] = useState<ProfileRange | null>(null);
+    const [tpoApproachMode, setTpoApproachMode] = useState<'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD'>('DAILY');
+    const [isAwayFromLatest, setIsAwayFromLatest] = useState<boolean>(false);
     const [avwapConfig, setAvwapConfig] = useState<AvwapAnchorConfig>(() => {
         const persisted = loadPersistedAvwapAnchor();
         return {
@@ -433,16 +484,27 @@ export default function MarketStructureChart({
         ivWallsOnlyMode,
         showHistoricalIvWalls,
         showTpoProfile,
+        setShowTpoProfile,
         showDeltaProfile,
+        setShowDeltaProfile,
         showStrategyMarkers,
         strategyMarkers,
         tpoSettings,
+        setTpoSettings,
+        storeTpoRange,
+        setTpoRange,
+        tpoActionRequest,
         storeAvwapSettings,
         storeVpSettings,
         setVpSettings,
         storeVpRange,
         setVpRange,
         vpActionRequest,
+        deltaSettings,
+        setDeltaSettings,
+        storeDeltaRange,
+        setDeltaRange,
+        deltaActionRequest,
         setActiveSettingsModal,
     } = useUx21Store(
         useShallow((s) => ({
@@ -450,16 +512,27 @@ export default function MarketStructureChart({
             ivWallsOnlyMode: s.ivWallsOnlyMode,
             showHistoricalIvWalls: s.showHistoricalIvWalls,
             showTpoProfile: s.showTpoProfile,
+            setShowTpoProfile: s.setShowTpoProfile,
             showDeltaProfile: s.showDeltaProfile,
+            setShowDeltaProfile: s.setShowDeltaProfile,
             showStrategyMarkers: s.showStrategyMarkers,
             strategyMarkers: s.strategyMarkers,
             tpoSettings: s.tpoSettings,
+            setTpoSettings: s.setTpoSettings,
+            storeTpoRange: s.tpoRange,
+            setTpoRange: s.setTpoRange,
+            tpoActionRequest: s.tpoActionRequest,
             storeAvwapSettings: s.avwapSettings,
             storeVpSettings: s.vpSettings,
             setVpSettings: s.setVpSettings,
             storeVpRange: s.vpRange,
             setVpRange: s.setVpRange,
             vpActionRequest: s.vpActionRequest,
+            deltaSettings: s.deltaSettings,
+            setDeltaSettings: s.setDeltaSettings,
+            storeDeltaRange: s.deltaRange,
+            setDeltaRange: s.setDeltaRange,
+            deltaActionRequest: s.deltaActionRequest,
             setActiveSettingsModal: s.setActiveSettingsModal,
         })),
     );
@@ -469,10 +542,12 @@ export default function MarketStructureChart({
         setAvwapSettings(storeAvwapSettings);
     }, [storeAvwapSettings]);
     const [isAvwapHovered, setIsAvwapHovered] = useState<boolean>(false);
-    const [selectedObject, setSelectedObject] = useState<'VP' | 'AVWAP' | null>(null);
+    const [selectedObject, setSelectedObject] = useState<'VP' | 'DELTA' | 'TPO' | 'AVWAP' | null>(null);
     const [objectLocked, setObjectLocked] = useState(false);
     const [settingsOpen, setSettingsOpen] = useState(false);
-    const [dragTarget, setDragTarget] = useState<'range-start' | 'range-end' | 'range-body' | 'anchor' | null>(null);
+    const [dragTarget, setDragTarget] = useState<
+        'range-start' | 'range-end' | 'range-body' | 'delta-start' | 'delta-end' | 'delta-body' | 'tpo-start' | 'tpo-end' | 'tpo-body' | 'anchor' | null
+    >(null);
     const [drawings, setDrawings] = useState<DrawingObject[]>(() => {
         if (typeof window === 'undefined') return [];
         try {
@@ -705,6 +780,22 @@ export default function MarketStructureChart({
     const vpVisibleOnTimeframe = storeVpSettings.visibleTimeframes?.[tfVisibilityKey] ?? true;
     const vpVisible = chartLayers.volumeProfile && !ivWallsOnlyMode && vpVisibleOnTimeframe;
 
+    const deltaRangeStartRaw = deltaLocalRange ? nearestBarIndex(bars, deltaLocalRange.startTime) : profileStartIndex;
+    const deltaRangeEndRaw = deltaLocalRange ? nearestBarIndex(bars, deltaLocalRange.endTime) : profileEndIndex;
+    const deltaStartIndex = deltaSettings.extendLeft ? 0 : Math.min(deltaRangeStartRaw, deltaRangeEndRaw);
+    const deltaEndIndex = deltaSettings.extendRight ? Math.max(0, bars.length - 1) : Math.max(deltaRangeStartRaw, deltaRangeEndRaw);
+    const deltaSelectedBarCount = bars.length ? deltaEndIndex - deltaStartIndex + 1 : 0;
+    const deltaVisibleOnTf = deltaSettings.visibleTimeframes?.[tfVisibilityKey] ?? true;
+    const deltaVisible = showDeltaProfile && !ivWallsOnlyMode && deltaVisibleOnTf;
+
+    const tpoRangeStartRaw = tpoLocalRange ? nearestBarIndex(bars, tpoLocalRange.startTime) : Math.max(0, bars.length - 24);
+    const tpoRangeEndRaw = tpoLocalRange ? nearestBarIndex(bars, tpoLocalRange.endTime) : Math.max(0, bars.length - 1);
+    const tpoStartIndex = tpoSettings.extendLeft ? 0 : Math.min(tpoRangeStartRaw, tpoRangeEndRaw);
+    const tpoEndIndex = tpoSettings.extendRight ? Math.max(0, bars.length - 1) : Math.max(tpoRangeStartRaw, tpoRangeEndRaw);
+    const tpoSelectedBarCount = bars.length ? tpoEndIndex - tpoStartIndex + 1 : 0;
+    const tpoVisibleOnTf = tpoSettings.visibleTimeframes?.[tfVisibilityKey] ?? true;
+    const tpoVisible = showTpoProfile && !ivWallsOnlyMode && tpoVisibleOnTf;
+
     useEffect(() => {
         if (!range) return;
         if (!storeVpRange || storeVpRange.startTime !== range.startTime || storeVpRange.endTime !== range.endTime) {
@@ -720,6 +811,38 @@ export default function MarketStructureChart({
                 : { startTime: storeVpRange.startTime, endTime: storeVpRange.endTime },
         );
     }, [storeVpRange]);
+
+    useEffect(() => {
+        if (!deltaLocalRange) return;
+        if (!storeDeltaRange || storeDeltaRange.startTime !== deltaLocalRange.startTime || storeDeltaRange.endTime !== deltaLocalRange.endTime) {
+            setDeltaRange(deltaLocalRange);
+        }
+    }, [deltaLocalRange, setDeltaRange, storeDeltaRange]);
+
+    useEffect(() => {
+        if (!storeDeltaRange) return;
+        setDeltaLocalRange((prev) =>
+            prev && prev.startTime === storeDeltaRange.startTime && prev.endTime === storeDeltaRange.endTime
+                ? prev
+                : { startTime: storeDeltaRange.startTime, endTime: storeDeltaRange.endTime },
+        );
+    }, [storeDeltaRange]);
+
+    useEffect(() => {
+        if (!tpoLocalRange) return;
+        if (!storeTpoRange || storeTpoRange.startTime !== tpoLocalRange.startTime || storeTpoRange.endTime !== tpoLocalRange.endTime) {
+            setTpoRange(tpoLocalRange);
+        }
+    }, [tpoLocalRange, setTpoRange, storeTpoRange]);
+
+    useEffect(() => {
+        if (!storeTpoRange) return;
+        setTpoLocalRange((prev) =>
+            prev && prev.startTime === storeTpoRange.startTime && prev.endTime === storeTpoRange.endTime
+                ? prev
+                : { startTime: storeTpoRange.startTime, endTime: storeTpoRange.endTime },
+        );
+    }, [storeTpoRange]);
     const activeAnchorTime = avwapConfig.provisionalTime ?? avwapConfig.anchorTime;
     const anchorIndex = useMemo(() => {
         if (!bars.length) return 0;
@@ -856,6 +979,72 @@ export default function MarketStructureChart({
         () => computeProfileLevels(profile, storeVpSettings.valueAreaPercent / 100),
         [profile, storeVpSettings.valueAreaPercent],
     );
+    const deltaSummary = useMemo(() => {
+        if (!deltaVisible || !bars.length) return null;
+        if (deltaSettings.anchorMode !== 'INDEPENDENT' && deltaSettings.syncRowsWithVp) {
+            return calculateDeltaProfile(profile, profileLevels, {
+                imbalanceThresholdPct: deltaSettings.imbalanceThresholdPct,
+                valueAreaFraction: deltaSettings.valueAreaPercent / 100,
+            });
+        }
+        const sourceRows =
+            deltaSettings.anchorMode !== 'INDEPENDENT'
+                ? calculateBarApproximatedVolumeProfile(profileSourceBars, profileSourceStart, profileSourceEnd, {
+                      rowsLayout: deltaSettings.rowsLayout,
+                      rowSize: deltaSettings.rowSize,
+                  })
+                : calculateBarApproximatedVolumeProfile(bars, deltaStartIndex, deltaEndIndex, {
+                      rowsLayout: deltaSettings.rowsLayout,
+                      rowSize: deltaSettings.rowSize,
+                  });
+        const customLevels = computeProfileLevels(sourceRows, deltaSettings.valueAreaPercent / 100);
+        return calculateDeltaProfile(sourceRows, customLevels, {
+            imbalanceThresholdPct: deltaSettings.imbalanceThresholdPct,
+            valueAreaFraction: deltaSettings.valueAreaPercent / 100,
+        });
+    }, [
+        bars,
+        deltaEndIndex,
+        deltaSettings.anchorMode,
+        deltaSettings.imbalanceThresholdPct,
+        deltaSettings.rowSize,
+        deltaSettings.rowsLayout,
+        deltaSettings.syncRowsWithVp,
+        deltaSettings.valueAreaPercent,
+        deltaStartIndex,
+        deltaVisible,
+        profile,
+        profileLevels,
+        profileSourceBars,
+        profileSourceEnd,
+        profileSourceStart,
+    ]);
+
+    const tpoFixedProfile = useMemo(() => {
+        if (!tpoVisible || tpoSettings.anchorMode !== 'FIXED_RANGE' || bars.length < 2) return null;
+        const input: TpoBarInput[] = bars.map((b) => ({
+            time: Number(b.time),
+            open: b.open,
+            high: b.high,
+            low: b.low,
+            close: b.close,
+        }));
+        return calculateFixedRangeTpoProfile(input, tpoStartIndex, tpoEndIndex, tpoSettings);
+    }, [bars, tpoEndIndex, tpoSettings, tpoStartIndex, tpoVisible]);
+
+    const tpoComposite = useMemo(() => {
+        if (!tpoVisible || tpoSettings.anchorMode !== 'AUTO_SESSIONS' || bars.length < 4) return null;
+        const recent = bars.slice(-240);
+        const input: TpoBarInput[] = recent.map((b) => ({
+            time: Number(b.time),
+            open: b.open,
+            high: b.high,
+            low: b.low,
+            close: b.close,
+        }));
+        return calculateCompleteTpoProfiles(input, tpoSettings);
+    }, [bars, tpoSettings, tpoVisible]);
+
     const developingPoints = useMemo(() => {
         if (!storeVpSettings.showDevelopingPoc && !storeVpSettings.showDevelopingVa) return [];
         return calculateDevelopingVolumeProfile(
@@ -911,8 +1100,48 @@ export default function MarketStructureChart({
     const profileSourceLabel = dataMode === 'LIVE'
         ? intrabarProfile.state === 'LIVE' && intrabarProfile.interval ? `${intrabarProfile.interval}` : timeframe
         : timeframe;
+    const scaleContextKey = `${dataMode}:${timeframe}`;
+    scaleContextKeyRef.current = scaleContextKey;
     const chartContextKey = `${dataMode}:${timeframe}:${replayActive ? 'REPLAY' : 'LIVE'}`;
     const hasChartData = bars.length >= 2;
+
+    const persistCurrentChartScale = useCallback(() => {
+        if (replayActive) return;
+        const chart = priceChartRef.current;
+        const currentBars = barsRef.current;
+        const series = priceSeriesRef.current;
+        if (!chart || currentBars.length < 2) return;
+        const snap = captureChartScaleSnapshot(
+            chart,
+            currentBars,
+            chartHostRectRef.current.height,
+            series
+                ? (y) => {
+                      const p = series.coordinateToPrice(y);
+                      return p === null ? null : Number(p);
+                  }
+                : undefined,
+        );
+        if (snap) {
+            savePersistedChartScale(scaleContextKeyRef.current, snap);
+        }
+    }, [replayActive]);
+    persistScaleRef.current = persistCurrentChartScale;
+
+    useEffect(() => {
+        const handlePageHide = () => persistScaleRef.current();
+        const handleVisibility = () => {
+            if (document.visibilityState === 'hidden') persistScaleRef.current();
+        };
+        window.addEventListener('beforeunload', handlePageHide);
+        window.addEventListener('pagehide', handlePageHide);
+        document.addEventListener('visibilitychange', handleVisibility);
+        return () => {
+            window.removeEventListener('beforeunload', handlePageHide);
+            window.removeEventListener('pagehide', handlePageHide);
+            document.removeEventListener('visibilitychange', handleVisibility);
+        };
+    }, []);
 
     useEffect(() => {
         barsRef.current = bars;
@@ -933,6 +1162,14 @@ export default function MarketStructureChart({
         profileEndIndex,
         extendLeft: storeVpSettings.extendLeft,
         extendRight: storeVpSettings.extendRight,
+        deltaStartIndex,
+        deltaEndIndex,
+        deltaExtendLeft: deltaSettings.extendLeft,
+        deltaExtendRight: deltaSettings.extendRight,
+        tpoStartIndex,
+        tpoEndIndex,
+        tpoExtendLeft: tpoSettings.extendLeft,
+        tpoExtendRight: tpoSettings.extendRight,
     };
 
     const calculateRangeForApproach = useCallback((mode: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD', currentBars: DemoMarketBar[]): ProfileRange | null => {
@@ -960,49 +1197,50 @@ export default function MarketStructureChart({
         return { startTime: Number(currentBars[start].time), endTime: Number(currentBars[end].time) };
     }, []);
 
-    useEffect(() => {
-        if (!bars.length) return;
-        const nowSec = Number(bars[bars.length - 1].time);
-
-        if (vpApproachMode === 'DAILY') {
-            const startOfDaySec = Math.floor(nowSec / 86400) * 86400;
-            setRange((prev) => {
-                if (prev && prev.startTime === startOfDaySec && prev.endTime === nowSec) return prev;
-                return { startTime: startOfDaySec, endTime: nowSec };
-            });
-        } else if (vpApproachMode === 'WEEKLY') {
-            const d = new Date(nowSec * 1000);
-            const dayOfWeek = (d.getUTCDay() + 6) % 7;
-            const startOfWeekSec = Math.floor((nowSec - dayOfWeek * 86400) / 86400) * 86400;
-            setRange((prev) => {
-                if (prev && prev.startTime === startOfWeekSec && prev.endTime === nowSec) return prev;
-                return { startTime: startOfWeekSec, endTime: nowSec };
-            });
-        } else if (vpApproachMode === 'PREV_SESSION') {
-            const startOfTodaySec = Math.floor(nowSec / 86400) * 86400;
-            const startOfYesterdaySec = startOfTodaySec - 86400;
-            const endOfYesterdaySec = startOfTodaySec - 1;
-            setRange((prev) => {
-                if (prev && prev.startTime === startOfYesterdaySec && prev.endTime === endOfYesterdaySec) return prev;
-                return { startTime: startOfYesterdaySec, endTime: endOfYesterdaySec };
-            });
-        } else if (vpApproachMode === 'FREE_HOLD') {
+    const syncRangeState = useCallback(
+        (
+            mode: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD',
+            extendRight: boolean,
+            current: ProfileRange | null,
+            setter: React.Dispatch<React.SetStateAction<ProfileRange | null>>,
+            defaultBarsBack = 119,
+        ) => {
+            if (!bars.length) return;
+            const nowSec = Number(bars[bars.length - 1].time);
+            if (mode !== 'FREE_HOLD') {
+                const next = calculateRangeForApproach(mode, bars);
+                if (next) {
+                    setter((prev) => (prev && prev.startTime === next.startTime && prev.endTime === next.endTime ? prev : next));
+                }
+                return;
+            }
             if (bars.length < 2) return;
-            if (!range || (range.startTime === range.endTime && bars.length >= 24)) {
+            const firstSec = Number(bars[0].time);
+            const isOutOfBounds = !current || current.endTime < firstSec || current.startTime > nowSec;
+            if (isOutOfBounds || (current.startTime === current.endTime && bars.length >= 24)) {
                 const end = bars.length - 1;
-                const start = Math.max(0, end - 119);
+                const start = Math.max(0, end - defaultBarsBack);
                 const nextStart = Number(bars[start].time);
                 const nextEnd = Number(bars[end].time);
-                setRange((prev) =>
-                    prev && prev.startTime === nextStart && prev.endTime === nextEnd
-                        ? prev
-                        : { startTime: nextStart, endTime: nextEnd },
-                );
-            } else if (storeVpSettings.extendRight) {
-                setRange((prev) => (!prev || prev.endTime === nowSec ? prev : { ...prev, endTime: nowSec }));
+                setter((prev) => (prev && prev.startTime === nextStart && prev.endTime === nextEnd ? prev : { startTime: nextStart, endTime: nextEnd }));
+            } else if (extendRight) {
+                setter((prev) => (!prev || prev.endTime === nowSec ? prev : { ...prev, endTime: nowSec }));
             }
-        }
-    }, [bars, storeVpSettings.extendRight, vpApproachMode, range]);
+        },
+        [bars, calculateRangeForApproach],
+    );
+
+    useEffect(() => {
+        syncRangeState(vpApproachMode, storeVpSettings.extendRight, range, setRange, 119);
+    }, [syncRangeState, vpApproachMode, storeVpSettings.extendRight, range]);
+
+    useEffect(() => {
+        syncRangeState(deltaApproachMode, deltaSettings.extendRight, deltaLocalRange, setDeltaLocalRange, 72);
+    }, [syncRangeState, deltaApproachMode, deltaSettings.extendRight, deltaLocalRange]);
+
+    useEffect(() => {
+        syncRangeState(tpoApproachMode, tpoSettings.extendRight, tpoLocalRange, setTpoLocalRange, 48);
+    }, [syncRangeState, tpoApproachMode, tpoSettings.extendRight, tpoLocalRange]);
 
     useEffect(() => {
         const hostEl = chartHostRef.current;
@@ -1033,20 +1271,25 @@ export default function MarketStructureChart({
         };
         const onHostPointerDown = () => {
             isDraggingChartRef.current = true;
+            userInteractedScaleRef.current = true;
         };
         const onHostPointerMove = () => {
-            // Repaints FRVP, TPO, Sessions & option walls at 60-120 FPS during BOTH X-pan and Y-price-scale drags
+            // Repaints FRVP, Delta, TPO, Sessions & option walls at 60-120 FPS during BOTH X-pan and Y-price-scale drags
             if (isDraggingChartRef.current) {
                 scheduleImperativePaint();
             }
         };
         const onHostWheel = () => {
+            userInteractedScaleRef.current = true;
             scheduleImperativePaint();
             if (wheelSettleTimerRef.current !== null) clearTimeout(wheelSettleTimerRef.current);
             wheelSettleTimerRef.current = setTimeout(() => {
                 wheelSettleTimerRef.current = null;
+                const psAuto = Boolean(chart.priceScale('right').options().autoScale);
+                isManualPriceScaleRef.current = !psAuto;
                 updateOverlayRef.current();
                 updateCvdResetMarkersRef.current();
+                persistScaleRef.current();
             }, 120);
         };
         hostEl.addEventListener('pointerdown', onHostPointerDown, { capture: true });
@@ -1114,6 +1357,13 @@ export default function MarketStructureChart({
                 if (chartSurfaceRef.current) {
                     chartSurfaceRef.current.dataset.visibleFrom = rangeValue.from.toFixed(4);
                     chartSurfaceRef.current.dataset.visibleTo = rangeValue.to.toFixed(4);
+                }
+                const curLen = barsRef.current.length;
+                const psAuto = Boolean(chart.priceScale('right').options().autoScale);
+                const away = curLen > 2 && (rangeValue.to < curLen - 5 || !psAuto);
+                if (away !== isAwayFromLatestRef.current) {
+                    isAwayFromLatestRef.current = away;
+                    setIsAwayFromLatest(away);
                 }
             }
             // Always repaint canvas overlays & DOM banners during drag/zoom with ZERO React state churn
@@ -1207,6 +1457,7 @@ export default function MarketStructureChart({
         scheduleOverlayUpdate();
 
         return () => {
+            persistScaleRef.current();
             hostEl.removeEventListener('pointerdown', onHostPointerDown, { capture: true });
             hostEl.removeEventListener('pointermove', onHostPointerMove);
             hostEl.removeEventListener('wheel', onHostWheel);
@@ -1265,12 +1516,71 @@ export default function MarketStructureChart({
         if (!chart || !candles || bars.length < 2) return;
         const previousRange = chart.timeScale().getVisibleLogicalRange();
         const previousCount = previousBarCountRef.current;
+        const prevFirstSec = firstBarTimeRef.current;
+        const newFirstSec = Number(bars[0].time);
         const contextChanged = chartContextRef.current !== chartContextKey;
+        const didPrependHistory = !contextChanged && prevFirstSec > 0 && newFirstSec < prevFirstSec;
         const wasAtRealtimeEdge = previousRange !== null && previousRange.to >= previousCount - 1.5;
-        if (!contextChanged && previousCount === bars.length && bars.length > 0) { candles.update(bars[bars.length - 1]); } else { candles.setData(bars); }
-        if (contextChanged || previousRange === null) {
+
+        if (contextChanged) {
+            userInteractedScaleRef.current = false;
+        }
+
+        if (!contextChanged && previousCount === bars.length && bars.length > 0) {
+            candles.update(bars[bars.length - 1]);
+        } else {
+            candles.setData(bars);
+        }
+
+        const savedScale = !replayActive ? loadPersistedChartScale(scaleContextKey) : null;
+        if (contextChanged || previousRange === null || (didPrependHistory && !userInteractedScaleRef.current && savedScale)) {
             chartContextRef.current = chartContextKey;
-            showRecentBars(chart, bars.length);
+            if (savedScale) {
+                if (Number.isFinite(savedScale.barSpacing) && savedScale.barSpacing > 0) {
+                    chart.timeScale().applyOptions({ barSpacing: savedScale.barSpacing });
+                }
+                const restored = computeRestoredLogicalRange(savedScale, bars);
+                rangeSyncRef.current = true;
+                chart.timeScale().setVisibleLogicalRange(restored);
+                lastKnownLogicalRangeRef.current = restored;
+                const flowChart = cvdChartRef.current ?? deltaChartRef.current;
+                if (flowChart) flowChart.timeScale().setVisibleLogicalRange(restored);
+                queueMicrotask(() => { rangeSyncRef.current = false; });
+                if (
+                    !savedScale.autoScale &&
+                    savedScale.priceFrom !== null &&
+                    savedScale.priceTo !== null &&
+                    savedScale.priceTo > savedScale.priceFrom
+                ) {
+                    const pFrom = savedScale.priceFrom;
+                    const pTo = savedScale.priceTo;
+                    isManualPriceScaleRef.current = true;
+                    chart.priceScale('right').setAutoScale(false);
+                    chart.priceScale('right').setVisibleRange({ from: pFrom, to: pTo });
+                    requestAnimationFrame(() => {
+                        const c = priceChartRef.current;
+                        if (c && isManualPriceScaleRef.current) {
+                            c.priceScale('right').setAutoScale(false);
+                            c.priceScale('right').setVisibleRange({ from: pFrom, to: pTo });
+                        }
+                    });
+                } else {
+                    isManualPriceScaleRef.current = false;
+                    chart.priceScale('right').setAutoScale(true);
+                }
+            } else {
+                isManualPriceScaleRef.current = false;
+                chart.priceScale('right').setAutoScale(true);
+                showRecentBars(chart, bars.length);
+            }
+        } else if (didPrependHistory && bars.length > previousCount) {
+            const prependShift = nearestBarIndex(bars, prevFirstSec);
+            const appendedDelta = wasAtRealtimeEdge ? Math.max(0, bars.length - previousCount - prependShift) : 0;
+            const totalShift = prependShift + appendedDelta;
+            chart.timeScale().setVisibleLogicalRange({
+                from: previousRange.from + totalShift,
+                to: previousRange.to + totalShift,
+            });
         } else if (wasAtRealtimeEdge && bars.length > previousCount) {
             chart.timeScale().setVisibleLogicalRange({
                 from: previousRange.from + (bars.length - previousCount),
@@ -1279,13 +1589,18 @@ export default function MarketStructureChart({
         } else {
             chart.timeScale().setVisibleLogicalRange(previousRange);
         }
+        firstBarTimeRef.current = newFirstSec;
         previousBarCountRef.current = bars.length;
         requestAnimationFrame(() => updateOverlayRef.current());
-    }, [bars, chartContextKey]);
+    }, [bars, chartContextKey, replayActive, scaleContextKey]);
 
     useEffect(() => {
         const bounds = boundsSeriesRef.current;
-        if (!bounds || bars.length < 2) return;
+        const chart = priceChartRef.current;
+        if (!bounds || !chart || bars.length < 2) return;
+        if (isManualPriceScaleRef.current || !chart.priceScale('right').options().autoScale) {
+            return;
+        }
         const recentBars = bars.slice(-Math.min(INITIAL_VISIBLE_BAR_COUNT + 60, bars.length));
         const candleLow = Math.min(...recentBars.map((bar) => bar.low));
         const candleHigh = Math.max(...recentBars.map((bar) => bar.high));
@@ -1445,6 +1760,7 @@ export default function MarketStructureChart({
 
     const paintImperativeOverlays = useCallback(() => {
         vpCanvasRef.current?.draw();
+        deltaCanvasRef.current?.draw();
         tpoDeltaCanvasRef.current?.draw();
         sessionsCanvasRef.current?.draw();
 
@@ -1503,27 +1819,40 @@ export default function MarketStructureChart({
         }
 
         const ts = chart.timeScale();
-        const sIdx = Math.max(0, Math.min(d.bars.length - 1, d.profileStartIndex));
-        const eIdx = Math.max(sIdx, Math.min(d.bars.length - 1, d.profileEndIndex));
-        let sx = ts.logicalToCoordinate(sIdx as never);
-        let ex = ts.logicalToCoordinate(eIdx as never);
-        if (sx === null && d.bars[sIdx]) sx = ts.timeToCoordinate(d.bars[sIdx].time as never);
-        if (ex === null && d.bars[eIdx]) ex = ts.timeToCoordinate(d.bars[eIdx].time as never);
-        if (sx !== null && ex !== null) {
+        const projectBoxX = (startRaw: number, endRaw: number, extendLeft: boolean, extendRight: boolean) => {
+            const sIdx = Math.max(0, Math.min(d.bars.length - 1, startRaw));
+            const eIdx = Math.max(sIdx, Math.min(d.bars.length - 1, endRaw));
+            let sx = ts.logicalToCoordinate(sIdx as never);
+            let ex = ts.logicalToCoordinate(eIdx as never);
+            if (sx === null && d.bars[sIdx]) sx = ts.timeToCoordinate(d.bars[sIdx].time as never);
+            if (ex === null && d.bars[eIdx]) ex = ts.timeToCoordinate(d.bars[eIdx].time as never);
+            if (sx === null || ex === null) return null;
             const spacing = eIdx > sIdx ? Math.abs(Number(ex) - Number(sx)) / (eIdx - sIdx) : 6;
             const half = Math.max(1.5, Math.min(18, spacing * 0.5));
-            const leftPx = d.extendLeft ? 0 : Math.min(Number(sx), Number(ex)) - half;
-            const rightPx = d.extendRight ? hostW - 64 : Math.max(Number(sx), Number(ex)) + half;
-            const clampedW = Math.max(4, rightPx - leftPx);
-            if (vpHandlesBoxRef.current) {
-                vpHandlesBoxRef.current.style.left = `${leftPx}px`;
-                vpHandlesBoxRef.current.style.width = `${clampedW}px`;
+            const leftPx = extendLeft ? 0 : Math.min(Number(sx), Number(ex)) - half;
+            const rightPx = extendRight ? hostW - 64 : Math.max(Number(sx), Number(ex)) + half;
+            return { leftPx, rightPx, clampedW: Math.max(4, rightPx - leftPx) };
+        };
+
+        const syncBoxElements = (
+            boxEl: HTMLDivElement | null,
+            hudEl: HTMLDivElement | null,
+            proj: { leftPx: number; clampedW: number } | null,
+        ) => {
+            if (!proj) return;
+            if (boxEl) {
+                boxEl.style.left = `${proj.leftPx}px`;
+                boxEl.style.width = `${proj.clampedW}px`;
             }
-            if (vpHudRef.current) {
-                const hudLeft = Math.max(12, Math.min(Math.max(12, hostW - 390), leftPx));
-                vpHudRef.current.style.left = `${hudLeft}px`;
+            if (hudEl) {
+                const hudLeft = Math.max(12, Math.min(Math.max(12, hostW - 420), proj.leftPx));
+                hudEl.style.left = `${hudLeft}px`;
             }
-        }
+        };
+
+        syncBoxElements(vpHandlesBoxRef.current, vpHudRef.current, projectBoxX(d.profileStartIndex, d.profileEndIndex, d.extendLeft, d.extendRight));
+        syncBoxElements(deltaHandlesBoxRef.current, deltaHudRef.current, projectBoxX(d.deltaStartIndex, d.deltaEndIndex, d.deltaExtendLeft, d.deltaExtendRight));
+        syncBoxElements(tpoHandlesBoxRef.current, tpoHudRef.current, projectBoxX(d.tpoStartIndex, d.tpoEndIndex, d.tpoExtendLeft, d.tpoExtendRight));
     }, []);
 
     paintImperativeRef.current = paintImperativeOverlays;
@@ -1553,15 +1882,22 @@ export default function MarketStructureChart({
                 return direct === null ? null : Number(direct);
             };
             const anchorBar = bars[Math.min(anchorIndex, bars.length - 1)];
-            const startCenter = chart.timeScale().logicalToCoordinate(profileStartIndex as never)
-                ?? (bars[profileStartIndex] ? chart.timeScale().timeToCoordinate(bars[profileStartIndex].time) : null);
-            const endCenter = chart.timeScale().logicalToCoordinate(profileEndIndex as never)
-                ?? (bars[profileEndIndex] ? chart.timeScale().timeToCoordinate(bars[profileEndIndex].time) : null);
-            const observedSpacing = startCenter !== null && endCenter !== null && profileEndIndex > profileStartIndex
-                ? Math.abs(Number(endCenter) - Number(startCenter)) / (profileEndIndex - profileStartIndex)
-                : 5;
-            const left = startCenter === null ? null : Number(startCenter) - observedSpacing / 2;
-            const right = endCenter === null ? null : Number(endCenter) + observedSpacing / 2;
+            const projectRangeEnds = (sIdx: number, eIdx: number) => {
+                const sC = chart.timeScale().logicalToCoordinate(sIdx as never)
+                    ?? (bars[sIdx] ? chart.timeScale().timeToCoordinate(bars[sIdx].time) : null);
+                const eC = chart.timeScale().logicalToCoordinate(eIdx as never)
+                    ?? (bars[eIdx] ? chart.timeScale().timeToCoordinate(bars[eIdx].time) : null);
+                const sp = sC !== null && eC !== null && eIdx > sIdx
+                    ? Math.abs(Number(eC) - Number(sC)) / (eIdx - sIdx)
+                    : 5;
+                return {
+                    left: sC === null ? null : Number(sC) - sp / 2,
+                    right: eC === null ? null : Number(eC) + sp / 2,
+                };
+            };
+            const vpEnds = projectRangeEnds(profileStartIndex, profileEndIndex);
+            const deltaEnds = projectRangeEnds(deltaStartIndex, deltaEndIndex);
+            const tpoEnds = projectRangeEnds(tpoStartIndex, tpoEndIndex);
             const anchorX = anchorBar ? chart.timeScale().timeToCoordinate(anchorBar.time) : null;
             setOverlayLayout({
                 width: hostWidth,
@@ -1570,8 +1906,12 @@ export default function MarketStructureChart({
                 callY: coordinate(callWall), putY: coordinate(putWall), maxPainY: coordinate(maxPain),
                 anchorX: anchorX === null ? null : Number(anchorX),
                 anchorY: anchorBar ? coordinate(anchorBar.low) : null,
-                profileLeftX: left === null ? null : Number(left),
-                profileRightX: right === null ? null : Number(right),
+                profileLeftX: vpEnds.left,
+                profileRightX: vpEnds.right,
+                deltaLeftX: deltaEnds.left,
+                deltaRightX: deltaEnds.right,
+                tpoLeftX: tpoEnds.left,
+                tpoRightX: tpoEnds.right,
                 profileRows: profile.flatMap((row) => {
                     const y = coordinate(row.price); return y === null ? [] : [{ price: row.price, y }];
                 }),
@@ -1628,7 +1968,7 @@ export default function MarketStructureChart({
         return () => {
             cancelAnimationFrame(frame);
         };
-    }, [anchorIndex, barTimes, bars, callWall, chartLayers.footprint, chartLayers.liquidityHeatmap, chartLayers.tradeVolumeProfile, drawingDraft, drawings, gammaFlip, liquidityDensityMode, liquidityFeed.frames, maxPain, paintImperativeOverlays, profile, profileEndIndex, profileLevels, profileStartIndex, putWall, secondaryLevels, timeframe, trueFlowSnapshot]);
+    }, [anchorIndex, barTimes, bars, callWall, chartLayers.footprint, chartLayers.liquidityHeatmap, chartLayers.tradeVolumeProfile, deltaEndIndex, deltaStartIndex, drawingDraft, drawings, gammaFlip, liquidityDensityMode, liquidityFeed.frames, maxPain, paintImperativeOverlays, profile, profileEndIndex, profileLevels, profileStartIndex, putWall, secondaryLevels, timeframe, tpoEndIndex, tpoStartIndex, trueFlowSnapshot]);
 
     useEffect(() => {
         if (drawings.length === 0 && !drawingDraft) {
@@ -1723,7 +2063,11 @@ export default function MarketStructureChart({
             };
             updateCvdResetMarkersRef.current = updateResetMarkers;
             const mainRange = lastKnownLogicalRangeRef.current ?? priceChartRef.current?.timeScale().getVisibleLogicalRange();
-            if (mainRange) chart.timeScale().setVisibleLogicalRange(mainRange);
+            if (mainRange) {
+                rangeSyncRef.current = true;
+                chart.timeScale().setVisibleLogicalRange(mainRange);
+                queueMicrotask(() => { rangeSyncRef.current = false; });
+            }
             const handleCvdRange = (rangeValue: LogicalRange | null) => {
                 syncMainRange(rangeValue);
                 if (!isDraggingChartRef.current) {
@@ -1761,7 +2105,11 @@ export default function MarketStructureChart({
             deltaChartRef.current = chart;
             deltaSeriesRef.current = series;
             const mainRange = lastKnownLogicalRangeRef.current ?? priceChartRef.current?.timeScale().getVisibleLogicalRange();
-            if (mainRange) chart.timeScale().setVisibleLogicalRange(mainRange);
+            if (mainRange) {
+                rangeSyncRef.current = true;
+                chart.timeScale().setVisibleLogicalRange(mainRange);
+                queueMicrotask(() => { rangeSyncRef.current = false; });
+            }
             chart.timeScale().subscribeVisibleLogicalRangeChange(syncMainRange);
             chart.subscribeCrosshairMove(syncMainCrosshair);
             return () => {
@@ -1777,24 +2125,34 @@ export default function MarketStructureChart({
 
     useEffect(() => {
         const series = cvdSeriesRef.current;
-        if (!series) return;
+        const chart = cvdChartRef.current;
+        if (!series || !chart) return;
+        const mainRange = lastKnownLogicalRangeRef.current ?? priceChartRef.current?.timeScale().getVisibleLogicalRange();
         if (cvdBars.length > 0 && previousCvdCountRef.current === cvdBars.length) {
             series.update(cvdBars[cvdBars.length - 1] as any);
         } else {
+            rangeSyncRef.current = true;
             series.setData(cvdBars);
             previousCvdCountRef.current = cvdBars.length;
+            if (mainRange) chart.timeScale().setVisibleLogicalRange(mainRange);
+            queueMicrotask(() => { rangeSyncRef.current = false; });
         }
         requestAnimationFrame(() => updateCvdResetMarkersRef.current());
     }, [cvdBars]);
 
     useEffect(() => {
         const series = deltaSeriesRef.current;
-        if (!series) return;
+        const chart = deltaChartRef.current;
+        if (!series || !chart) return;
+        const mainRange = lastKnownLogicalRangeRef.current ?? priceChartRef.current?.timeScale().getVisibleLogicalRange();
         if (deltaBars.length > 0 && previousDeltaCountRef.current === deltaBars.length) {
             series.update(deltaBars[deltaBars.length - 1]);
         } else {
+            rangeSyncRef.current = true;
             series.setData(deltaBars);
             previousDeltaCountRef.current = deltaBars.length;
+            if (mainRange) chart.timeScale().setVisibleLogicalRange(mainRange);
+            queueMicrotask(() => { rangeSyncRef.current = false; });
         }
     }, [deltaBars]);
 
@@ -1844,15 +2202,43 @@ export default function MarketStructureChart({
                 const next = Math.max(index, profileStartIndex + 1);
                 setRange((current) => current && ({ ...current, endTime: Number(bars[Math.min(bars.length - 1, next)].time) }));
             }
-            if (dragTarget === 'anchor') {
-                const nextAnchorTime = Number(bars[index].time);
-                setAvwapConfig((prev) => avwapReducer(prev, { type: 'DRAG_MOVE', timestamp: nextAnchorTime }));
-            }
             if (dragTarget === 'range-body' && dragOriginRef.current) {
                 const delta = Math.round(logical - dragOriginRef.current.logical);
                 const width = dragOriginRef.current.end - dragOriginRef.current.start;
                 const start = Math.max(0, Math.min(bars.length - 1 - width, dragOriginRef.current.start + delta));
                 setRange({ startTime: Number(bars[start].time), endTime: Number(bars[start + width].time) });
+            }
+            if (dragTarget === 'delta-start' && !deltaSettings.extendLeft) {
+                const next = Math.min(index, deltaEndIndex - 1);
+                setDeltaLocalRange((current) => current && ({ ...current, startTime: Number(bars[Math.max(0, next)].time) }));
+            }
+            if (dragTarget === 'delta-end' && !deltaSettings.extendRight) {
+                const next = Math.max(index, deltaStartIndex + 1);
+                setDeltaLocalRange((current) => current && ({ ...current, endTime: Number(bars[Math.min(bars.length - 1, next)].time) }));
+            }
+            if (dragTarget === 'delta-body' && dragOriginRef.current) {
+                const delta = Math.round(logical - dragOriginRef.current.logical);
+                const width = dragOriginRef.current.end - dragOriginRef.current.start;
+                const start = Math.max(0, Math.min(bars.length - 1 - width, dragOriginRef.current.start + delta));
+                setDeltaLocalRange({ startTime: Number(bars[start].time), endTime: Number(bars[start + width].time) });
+            }
+            if (dragTarget === 'tpo-start' && !tpoSettings.extendLeft) {
+                const next = Math.min(index, tpoEndIndex - 1);
+                setTpoLocalRange((current) => current && ({ ...current, startTime: Number(bars[Math.max(0, next)].time) }));
+            }
+            if (dragTarget === 'tpo-end' && !tpoSettings.extendRight) {
+                const next = Math.max(index, tpoStartIndex + 1);
+                setTpoLocalRange((current) => current && ({ ...current, endTime: Number(bars[Math.min(bars.length - 1, next)].time) }));
+            }
+            if (dragTarget === 'tpo-body' && dragOriginRef.current) {
+                const delta = Math.round(logical - dragOriginRef.current.logical);
+                const width = dragOriginRef.current.end - dragOriginRef.current.start;
+                const start = Math.max(0, Math.min(bars.length - 1 - width, dragOriginRef.current.start + delta));
+                setTpoLocalRange({ startTime: Number(bars[start].time), endTime: Number(bars[start + width].time) });
+            }
+            if (dragTarget === 'anchor') {
+                const nextAnchorTime = Number(bars[index].time);
+                setAvwapConfig((prev) => avwapReducer(prev, { type: 'DRAG_MOVE', timestamp: nextAnchorTime }));
             }
         };
         const move = (event: PointerEvent) => {
@@ -1899,7 +2285,23 @@ export default function MarketStructureChart({
             window.removeEventListener('pointerup', up);
             window.removeEventListener('pointercancel', up);
         };
-    }, [bars, dragTarget, objectLocked, profileEndIndex, profileStartIndex, storeVpSettings.extendLeft, storeVpSettings.extendRight]);
+    }, [
+        bars,
+        deltaEndIndex,
+        deltaSettings.extendLeft,
+        deltaSettings.extendRight,
+        deltaStartIndex,
+        dragTarget,
+        objectLocked,
+        profileEndIndex,
+        profileStartIndex,
+        storeVpSettings.extendLeft,
+        storeVpSettings.extendRight,
+        tpoEndIndex,
+        tpoSettings.extendLeft,
+        tpoSettings.extendRight,
+        tpoStartIndex,
+    ]);
 
     function beginAvwapDrag(event: React.PointerEvent<HTMLElement>) {
         event.preventDefault();
@@ -1931,6 +2333,55 @@ export default function MarketStructureChart({
         setDragTarget(target);
     }
 
+    function beginDeltaDrag(event: React.PointerEvent<HTMLElement>, target: 'delta-start' | 'delta-end' | 'delta-body') {
+        event.stopPropagation();
+        setDeltaApproachMode('FREE_HOLD');
+        setSelectedObject('DELTA');
+        setSelectedDrawingId(null);
+        if (objectLocked || !chartHostRef.current || !priceChartRef.current) return;
+        const rect = chartHostRectRef.current;
+        const logical = priceChartRef.current.timeScale().coordinateToLogical(event.clientX - rect.left);
+        if (logical === null) return;
+        dragOriginRef.current = { logical, start: deltaStartIndex, end: deltaEndIndex };
+        setDragTarget(target);
+    }
+
+    function beginTpoDrag(event: React.PointerEvent<HTMLElement>, target: 'tpo-start' | 'tpo-end' | 'tpo-body') {
+        event.stopPropagation();
+        setTpoApproachMode('FREE_HOLD');
+        setSelectedObject('TPO');
+        setSelectedDrawingId(null);
+        if (objectLocked || !chartHostRef.current || !priceChartRef.current) return;
+        const rect = chartHostRectRef.current;
+        const logical = priceChartRef.current.timeScale().coordinateToLogical(event.clientX - rect.left);
+        if (logical === null) return;
+        dragOriginRef.current = { logical, start: tpoStartIndex, end: tpoEndIndex };
+        setDragTarget(target);
+    }
+
+    const handleJumpToLatestCandle = useCallback(() => {
+        const chart = priceChartRef.current;
+        if (!chart || !bars.length) return;
+        isManualPriceScaleRef.current = false;
+        chart.priceScale('right').setAutoScale(true);
+        const cur = chart.timeScale().getVisibleLogicalRange();
+        const span = cur && Number.isFinite(cur.to - cur.from)
+            ? Math.max(20, Math.min(Math.max(bars.length + 20, 400), cur.to - cur.from))
+            : INITIAL_VISIBLE_BAR_COUNT;
+        const nextTo = bars.length - 1 + 5;
+        chart.timeScale().setVisibleLogicalRange({
+            from: nextTo - span,
+            to: nextTo,
+        });
+        isAwayFromLatestRef.current = false;
+        setIsAwayFromLatest(false);
+        requestAnimationFrame(() => {
+            paintImperativeRef.current();
+            updateOverlayRef.current();
+            persistScaleRef.current();
+        });
+    }, [bars.length]);
+
     function resetChartViewAndObjects() {
         const end = bars.length - 1;
         const start = Math.max(0, end - 999);
@@ -1952,7 +2403,14 @@ export default function MarketStructureChart({
         setLastDeletedDrawing(null);
         setStudyPaneHeight(STUDY_PANE_DEFAULT_HEIGHT);
         writePersistedStudyPaneHeight(STUDY_PANE_DEFAULT_HEIGHT);
-        if (priceChartRef.current) showRecentBars(priceChartRef.current, bars.length);
+        clearPersistedChartScale(scaleContextKey);
+        isManualPriceScaleRef.current = false;
+        isAwayFromLatestRef.current = false;
+        setIsAwayFromLatest(false);
+        if (priceChartRef.current) {
+            priceChartRef.current.priceScale('right').setAutoScale(true);
+            showRecentBars(priceChartRef.current, bars.length);
+        }
         requestAnimationFrame(() => updateOverlayRef.current());
     }
 
@@ -2086,6 +2544,72 @@ export default function MarketStructureChart({
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [vpActionRequest?.nonce]);
+
+    const handleSelectDeltaApproach = useCallback((mode: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD') => {
+        setDeltaApproachMode(mode);
+        if (deltaSettings.extendLeft || deltaSettings.extendRight) {
+            setDeltaSettings({ ...deltaSettings, extendLeft: false, extendRight: false });
+        }
+        if (!bars.length) return;
+        const newRange = calculateRangeForApproach(mode, bars);
+        if (newRange) setDeltaLocalRange(newRange);
+    }, [bars, calculateRangeForApproach, deltaSettings, setDeltaSettings]);
+
+    const handleFitDeltaToVisibleViewport = useCallback(() => {
+        if (!bars.length || !priceChartRef.current) return;
+        const logicalRange = priceChartRef.current.timeScale().getVisibleLogicalRange();
+        if (!logicalRange) return;
+        const startIdx = Math.max(0, Math.min(bars.length - 1, Math.floor(logicalRange.from)));
+        const endIdx = Math.max(startIdx + 1, Math.min(bars.length - 1, Math.ceil(logicalRange.to)));
+        if (deltaSettings.extendLeft || deltaSettings.extendRight) {
+            setDeltaSettings({ ...deltaSettings, extendLeft: false, extendRight: false });
+        }
+        setDeltaLocalRange({ startTime: Number(bars[startIdx].time), endTime: Number(bars[endIdx].time) });
+        setDeltaApproachMode('FREE_HOLD');
+    }, [bars, deltaSettings, setDeltaSettings]);
+
+    useEffect(() => {
+        if (!deltaActionRequest) return;
+        if (deltaActionRequest.type === 'FIT_VISIBLE') {
+            handleFitDeltaToVisibleViewport();
+        } else if (deltaActionRequest.type === 'PRESET' && deltaActionRequest.preset) {
+            handleSelectDeltaApproach(deltaActionRequest.preset);
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [deltaActionRequest?.nonce]);
+
+    const handleSelectTpoApproach = useCallback((mode: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD') => {
+        setTpoApproachMode(mode);
+        if (tpoSettings.extendLeft || tpoSettings.extendRight) {
+            setTpoSettings({ ...tpoSettings, extendLeft: false, extendRight: false });
+        }
+        if (!bars.length) return;
+        const newRange = calculateRangeForApproach(mode, bars);
+        if (newRange) setTpoLocalRange(newRange);
+    }, [bars, calculateRangeForApproach, setTpoSettings, tpoSettings]);
+
+    const handleFitTpoToVisibleViewport = useCallback(() => {
+        if (!bars.length || !priceChartRef.current) return;
+        const logicalRange = priceChartRef.current.timeScale().getVisibleLogicalRange();
+        if (!logicalRange) return;
+        const startIdx = Math.max(0, Math.min(bars.length - 1, Math.floor(logicalRange.from)));
+        const endIdx = Math.max(startIdx + 1, Math.min(bars.length - 1, Math.ceil(logicalRange.to)));
+        if (tpoSettings.extendLeft || tpoSettings.extendRight) {
+            setTpoSettings({ ...tpoSettings, extendLeft: false, extendRight: false });
+        }
+        setTpoLocalRange({ startTime: Number(bars[startIdx].time), endTime: Number(bars[endIdx].time) });
+        setTpoApproachMode('FREE_HOLD');
+    }, [bars, setTpoSettings, tpoSettings]);
+
+    useEffect(() => {
+        if (!tpoActionRequest) return;
+        if (tpoActionRequest.type === 'FIT_VISIBLE') {
+            handleFitTpoToVisibleViewport();
+        } else if (tpoActionRequest.type === 'PRESET' && tpoActionRequest.preset) {
+            handleSelectTpoApproach(tpoActionRequest.preset);
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [tpoActionRequest?.nonce]);
 
     const sessionTimeToX = useCallback((time: number): number | null => {
         const chart = priceChartRef.current;
@@ -2232,6 +2756,19 @@ export default function MarketStructureChart({
         const endDrag = () => {
             if (!isDraggingChartRef.current) return;
             isDraggingChartRef.current = false;
+            const chart = priceChartRef.current;
+            if (chart) {
+                const psAuto = Boolean(chart.priceScale('right').options().autoScale);
+                isManualPriceScaleRef.current = !psAuto;
+                const lr = lastKnownLogicalRangeRef.current;
+                const curLen = barsRef.current.length;
+                const away = curLen > 2 && ((lr !== null && lr.to < curLen - 5) || !psAuto);
+                if (away !== isAwayFromLatestRef.current) {
+                    isAwayFromLatestRef.current = away;
+                    setIsAwayFromLatest(away);
+                }
+            }
+            persistScaleRef.current();
             requestAnimationFrame(() => {
                 paintImperativeRef.current();
                 updateOverlayRef.current();
@@ -2408,6 +2945,18 @@ export default function MarketStructureChart({
     const profileWidth = overlayLayout.profileLeftX === null || overlayLayout.profileRightX === null
         ? 0
         : Math.max(4, Math.abs(overlayLayout.profileRightX - overlayLayout.profileLeftX));
+    const deltaLeft = overlayLayout.deltaLeftX === null || overlayLayout.deltaRightX === null
+        ? null
+        : Math.min(overlayLayout.deltaLeftX, overlayLayout.deltaRightX);
+    const deltaWidth = overlayLayout.deltaLeftX === null || overlayLayout.deltaRightX === null
+        ? 0
+        : Math.max(4, Math.abs(overlayLayout.deltaRightX - overlayLayout.deltaLeftX));
+    const tpoLeft = overlayLayout.tpoLeftX === null || overlayLayout.tpoRightX === null
+        ? null
+        : Math.min(overlayLayout.tpoLeftX, overlayLayout.tpoRightX);
+    const tpoWidth = overlayLayout.tpoLeftX === null || overlayLayout.tpoRightX === null
+        ? 0
+        : Math.max(4, Math.abs(overlayLayout.tpoRightX - overlayLayout.tpoLeftX));
     const selectedDrawingAnchor = selectedDrawingView
         ? selectedDrawingView.points.length >= 2
             ? {
@@ -2518,11 +3067,31 @@ export default function MarketStructureChart({
 
                 <TpoAndDeltaProfileCanvas
                     ref={tpoDeltaCanvasRef}
-                    bars={bars}
+                    chartRef={priceChartRef}
                     priceSeriesRef={priceSeriesRef}
+                    bars={bars}
                     tpoSettings={tpoSettings}
-                    showTpo={!ivWallsOnlyMode && showTpoProfile}
-                    showDeltaProfile={!ivWallsOnlyMode && showDeltaProfile}
+                    tpoProfile={tpoFixedProfile}
+                    tpoComposite={tpoComposite}
+                    tpoRangeStartIndex={tpoStartIndex}
+                    tpoRangeEndIndex={tpoEndIndex}
+                    showTpo={tpoVisible}
+                    theme={theme}
+                />
+
+                <DeltaProfileCanvas
+                    ref={deltaCanvasRef}
+                    chartRef={priceChartRef}
+                    priceSeriesRef={priceSeriesRef}
+                    bars={bars}
+                    deltaSummary={deltaSummary}
+                    vpRangeStartIndex={profileStartIndex}
+                    vpRangeEndIndex={profileEndIndex}
+                    vpSettings={storeVpSettings}
+                    deltaRangeStartIndex={deltaStartIndex}
+                    deltaRangeEndIndex={deltaEndIndex}
+                    settings={deltaSettings}
+                    visible={deltaVisible}
                     theme={theme}
                 />
 
@@ -2735,6 +3304,267 @@ export default function MarketStructureChart({
                             <Settings className="size-3 text-[var(--accent)]" />
                             <span>{storeVpSettings.valueAreaUpOpacity}%</span>
                         </button>
+                        {deltaVisible && deltaSettings.anchorMode !== 'INDEPENDENT' && (
+                            <button
+                                type="button"
+                                data-testid="vp-hud-delta-settings-btn"
+                                title="Configure Side-by-Side Delta Profile Settings"
+                                onClick={(event) => {
+                                    event.stopPropagation();
+                                    setSelectedObject('DELTA');
+                                    setSelectedDrawingId(null);
+                                    setActiveSettingsModal('DELTA');
+                                }}
+                                className="flex items-center gap-1 rounded border border-[var(--bull)]/45 bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] font-semibold text-[var(--bull)] hover:bg-[var(--bull-soft)] shadow-md"
+                            >
+                                <span>±Δ {(deltaSettings.syncRowsWithVp ? storeVpSettings.rowSize : deltaSettings.rowSize)}R</span>
+                            </button>
+                        )}
+                    </div>
+                )}
+
+                {deltaVisible && deltaSettings.anchorMode === 'INDEPENDENT' && deltaLeft !== null && (
+                    <div
+                        ref={deltaHandlesBoxRef}
+                        className={cn('pointer-events-none absolute bottom-7 top-0 z-[19]', selectedObject === 'DELTA' && 'ring-1 ring-inset ring-[#0ECB81]/50')}
+                        style={{ left: deltaLeft, width: deltaWidth }}
+                        data-testid="independent-delta-profile"
+                        data-selected-bars={deltaSelectedBarCount}
+                        data-row-count={deltaSettings.rowSize}
+                        data-start-index={deltaStartIndex}
+                        data-end-index={deltaEndIndex}
+                    >
+                        {!objectLocked && (
+                            <>
+                                {!deltaSettings.extendLeft && (
+                                    <div
+                                        role="separator"
+                                        aria-label="Adjust delta profile start"
+                                        title="Drag to adjust Delta Profile start anchor"
+                                        onPointerDown={(event) => beginDeltaDrag(event, 'delta-start')}
+                                        className="pointer-events-auto absolute inset-y-0 -left-2 z-30 w-4 cursor-ew-resize transition-colors hover:bg-[#0ECB81]/20"
+                                    />
+                                )}
+                                {!deltaSettings.extendRight && (
+                                    <div
+                                        role="separator"
+                                        aria-label="Adjust delta profile end"
+                                        title="Drag to adjust Delta Profile end anchor"
+                                        onPointerDown={(event) => beginDeltaDrag(event, 'delta-end')}
+                                        className="pointer-events-auto absolute inset-y-0 -right-2 z-30 w-4 cursor-ew-resize transition-colors hover:bg-[#0ECB81]/20"
+                                    />
+                                )}
+                                <div
+                                    role="button"
+                                    tabIndex={0}
+                                    aria-label="Drag delta profile range"
+                                    title="Drag to slide Delta Profile range (double-click for Settings)"
+                                    onClick={(event) => { event.stopPropagation(); setSelectedObject('DELTA'); setSelectedDrawingId(null); }}
+                                    onDoubleClick={(event) => { event.stopPropagation(); setSelectedObject('DELTA'); setActiveSettingsModal('DELTA'); }}
+                                    onPointerDown={(event) => beginDeltaDrag(event, 'delta-body')}
+                                    className="pointer-events-auto absolute inset-x-2 top-0 z-20 h-6 cursor-move transition-colors hover:bg-[#0ECB81]/10"
+                                />
+                            </>
+                        )}
+                    </div>
+                )}
+
+                {deltaVisible && deltaSettings.anchorMode === 'INDEPENDENT' && (
+                    <div
+                        ref={deltaHudRef}
+                        className="pointer-events-auto absolute top-[68px] z-30 flex items-center gap-1"
+                        style={{
+                            left: deltaLeft !== null
+                                ? Math.max(12, Math.min((overlayLayout.width || 800) - 420, deltaLeft))
+                                : 12,
+                        }}
+                        data-testid="delta-floating-hud"
+                    >
+                        <div className="flex items-center gap-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 p-0.5 shadow-md backdrop-blur-sm">
+                            {(['DAILY', 'WEEKLY', 'PREV_SESSION', 'FREE_HOLD'] as const).map((mode) => (
+                                <button
+                                    key={mode}
+                                    type="button"
+                                    onClick={(e) => { e.stopPropagation(); handleSelectDeltaApproach(mode); }}
+                                    className={cn(
+                                        'rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold transition-colors',
+                                        deltaApproachMode === mode
+                                            ? 'bg-[var(--bull-soft)] text-[var(--bull)] ring-1 ring-[var(--bull)]/40'
+                                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                                    )}
+                                >
+                                    {mode === 'PREV_SESSION' ? 'PREV' : mode === 'FREE_HOLD' ? 'FREE' : mode}
+                                </button>
+                            ))}
+                        </div>
+                        <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); handleFitDeltaToVisibleViewport(); }}
+                            className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] font-semibold text-[var(--bull)] hover:bg-[var(--bg-hover)] shadow-md"
+                        >
+                            FIT VIEW
+                        </button>
+                        <button
+                            type="button"
+                            onClick={(event) => { event.stopPropagation(); setSelectedObject('DELTA'); setSelectedDrawingId(null); }}
+                            onDoubleClick={(event) => { event.stopPropagation(); setActiveSettingsModal('DELTA'); }}
+                            onPointerDown={(event) => beginDeltaDrag(event, 'delta-body')}
+                            className="flex cursor-move items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-2 py-1 font-mono text-[9px] font-medium text-[var(--text-primary)] shadow-md"
+                        >
+                            DP · {deltaSettings.rowsLayout === 'TICKS_PER_ROW' ? `$${deltaSettings.rowSize}T` : `${deltaSettings.rowSize}R`} · {deltaSelectedBarCount}B
+                        </button>
+                        <button
+                            type="button"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                setDeltaSettings({
+                                    ...deltaSettings,
+                                    placement: deltaSettings.placement === 'RIGHT' ? 'LEFT' : 'RIGHT',
+                                });
+                            }}
+                            className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] shadow-md"
+                        >
+                            {deltaSettings.placement}
+                        </button>
+                        <button
+                            type="button"
+                            data-testid="delta-quick-settings-trigger"
+                            title="Open TradingView Delta Profile Settings"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                setSelectedObject('DELTA');
+                                setSelectedDrawingId(null);
+                                setActiveSettingsModal('DELTA');
+                            }}
+                            className="flex items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] text-[var(--bull)] hover:text-[var(--text-primary)] shadow-md"
+                        >
+                            <Settings className="size-3" />
+                        </button>
+                    </div>
+                )}
+
+                {tpoVisible && tpoSettings.anchorMode === 'FIXED_RANGE' && tpoLeft !== null && (
+                    <div
+                        ref={tpoHandlesBoxRef}
+                        className={cn('pointer-events-none absolute bottom-7 top-0 z-[15]', selectedObject === 'TPO' && 'ring-1 ring-inset ring-sky-400/50')}
+                        style={{ left: tpoLeft, width: tpoWidth }}
+                        data-testid="independent-tpo-profile"
+                        data-selected-bars={tpoSelectedBarCount}
+                        data-row-count={tpoSettings.rowSize}
+                        data-start-index={tpoStartIndex}
+                        data-end-index={tpoEndIndex}
+                    >
+                        {!objectLocked && (
+                            <>
+                                {!tpoSettings.extendLeft && (
+                                    <div
+                                        role="separator"
+                                        aria-label="Adjust TPO start"
+                                        title="Drag to adjust TPO start anchor"
+                                        onPointerDown={(event) => beginTpoDrag(event, 'tpo-start')}
+                                        className="pointer-events-auto absolute inset-y-0 -left-2 z-30 w-4 cursor-ew-resize transition-colors hover:bg-sky-400/20"
+                                    />
+                                )}
+                                {!tpoSettings.extendRight && (
+                                    <div
+                                        role="separator"
+                                        aria-label="Adjust TPO end"
+                                        title="Drag to adjust TPO end anchor"
+                                        onPointerDown={(event) => beginTpoDrag(event, 'tpo-end')}
+                                        className="pointer-events-auto absolute inset-y-0 -right-2 z-30 w-4 cursor-ew-resize transition-colors hover:bg-sky-400/20"
+                                    />
+                                )}
+                                <div
+                                    role="button"
+                                    tabIndex={0}
+                                    aria-label="Drag TPO range"
+                                    title="Drag to slide TPO Market Profile range (double-click for Settings)"
+                                    onClick={(event) => { event.stopPropagation(); setSelectedObject('TPO'); setSelectedDrawingId(null); }}
+                                    onDoubleClick={(event) => { event.stopPropagation(); setSelectedObject('TPO'); setActiveSettingsModal('TPO'); }}
+                                    onPointerDown={(event) => beginTpoDrag(event, 'tpo-body')}
+                                    className="pointer-events-auto absolute inset-x-2 top-0 z-20 h-6 cursor-move transition-colors hover:bg-sky-400/10"
+                                />
+                            </>
+                        )}
+                    </div>
+                )}
+
+                {tpoVisible && tpoSettings.anchorMode === 'FIXED_RANGE' && (
+                    <div
+                        ref={tpoHudRef}
+                        className={cn(
+                            'pointer-events-auto absolute z-30 flex items-center gap-1',
+                            deltaVisible && deltaSettings.anchorMode === 'INDEPENDENT' ? 'top-[96px]' : 'top-[68px]',
+                        )}
+                        style={{
+                            left: tpoLeft !== null
+                                ? Math.max(12, Math.min((overlayLayout.width || 800) - 420, tpoLeft))
+                                : 12,
+                        }}
+                        data-testid="tpo-floating-hud"
+                    >
+                        <div className="flex items-center gap-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 p-0.5 shadow-md backdrop-blur-sm">
+                            {(['DAILY', 'WEEKLY', 'PREV_SESSION', 'FREE_HOLD'] as const).map((mode) => (
+                                <button
+                                    key={mode}
+                                    type="button"
+                                    data-testid={`tpo-mode-${mode.toLowerCase()}`}
+                                    onClick={(e) => { e.stopPropagation(); handleSelectTpoApproach(mode); }}
+                                    className={cn(
+                                        'rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold transition-colors',
+                                        tpoApproachMode === mode
+                                            ? 'bg-sky-500/20 text-sky-400 ring-1 ring-sky-400/40'
+                                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                                    )}
+                                >
+                                    {mode === 'PREV_SESSION' ? 'PREV' : mode === 'FREE_HOLD' ? 'FREE' : mode}
+                                </button>
+                            ))}
+                        </div>
+                        <button
+                            type="button"
+                            data-testid="tpo-fit-viewport-btn"
+                            onClick={(e) => { e.stopPropagation(); handleFitTpoToVisibleViewport(); }}
+                            className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] font-semibold text-sky-400 hover:bg-[var(--bg-hover)] shadow-md"
+                        >
+                            FIT VIEW
+                        </button>
+                        <button
+                            type="button"
+                            onClick={(event) => { event.stopPropagation(); setSelectedObject('TPO'); setSelectedDrawingId(null); }}
+                            onDoubleClick={(event) => { event.stopPropagation(); setActiveSettingsModal('TPO'); }}
+                            onPointerDown={(event) => beginTpoDrag(event, 'tpo-body')}
+                            className="flex cursor-move items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-2 py-1 font-mono text-[9px] font-medium text-[var(--text-primary)] shadow-md"
+                        >
+                            TPO · {tpoSettings.periodMinutes}m · {tpoSettings.rowsLayout === 'TICKS_PER_ROW' ? `$${tpoSettings.rowSize}T` : tpoSettings.rowsLayout === 'AUTO' ? 'AUTO' : `${tpoSettings.rowSize}R`}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                setTpoSettings({
+                                    ...tpoSettings,
+                                    placement: tpoSettings.placement === 'RIGHT' ? 'LEFT' : 'RIGHT',
+                                });
+                            }}
+                            className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] shadow-md"
+                        >
+                            {tpoSettings.placement}
+                        </button>
+                        <button
+                            type="button"
+                            data-testid="tpo-quick-settings-trigger"
+                            title="Open TradingView TPO Market Profile Settings"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                setSelectedObject('TPO');
+                                setSelectedDrawingId(null);
+                                setActiveSettingsModal('TPO');
+                            }}
+                            className="flex items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] text-sky-400 hover:text-[var(--text-primary)] shadow-md"
+                        >
+                            <Settings className="size-3" />
+                        </button>
                     </div>
                 )}
 
@@ -2770,19 +3600,36 @@ export default function MarketStructureChart({
                     </div>
                 )}
 
-                {selectedObject && ((selectedObject === 'VP' && chartLayers.volumeProfile) || (selectedObject === 'AVWAP' && chartLayers.avwap)) && <div
-                    className="absolute left-1/2 top-11 z-50 flex -translate-x-1/2 items-center gap-0.5 rounded-md border border-[#33445a] bg-[#0b121c] p-1 shadow-lg"
+                {selectedObject && (
+                    (selectedObject === 'VP' && chartLayers.volumeProfile) ||
+                    (selectedObject === 'DELTA' && deltaVisible) ||
+                    (selectedObject === 'TPO' && tpoVisible) ||
+                    (selectedObject === 'AVWAP' && chartLayers.avwap)
+                ) && <div
+                    className="absolute bottom-9 left-1/2 z-50 flex -translate-x-1/2 items-center gap-0.5 rounded-md border border-[#33445a] bg-[#0b121c] p-1 shadow-lg"
                     role="toolbar"
                     aria-label={`${selectedObject} controls`}
                     onPointerDown={(event) => event.stopPropagation()}
                 >
-                    <button type="button" aria-label={`Move ${selectedObject}`} onPointerDown={(event) => selectedObject === 'VP' ? beginProfileDrag(event, 'range-body') : beginAvwapDrag(event)} className="rounded p-1.5 text-zinc-400 hover:bg-white/5 hover:text-zinc-100"><Move className="size-3.5" /></button>
+                    <button
+                        type="button"
+                        aria-label={`Move ${selectedObject}`}
+                        onPointerDown={(event) => {
+                            if (selectedObject === 'VP') beginProfileDrag(event, 'range-body');
+                            else if (selectedObject === 'DELTA' && deltaSettings.anchorMode === 'INDEPENDENT') beginDeltaDrag(event, 'delta-body');
+                            else if (selectedObject === 'TPO' && tpoSettings.anchorMode === 'FIXED_RANGE') beginTpoDrag(event, 'tpo-body');
+                            else if (selectedObject === 'AVWAP') beginAvwapDrag(event);
+                        }}
+                        className="rounded p-1.5 text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
+                    >
+                        <Move className="size-3.5" />
+                    </button>
                     <button type="button" aria-label={objectLocked ? `Unlock ${selectedObject}` : `Lock ${selectedObject}`} onClick={() => setObjectLocked((locked) => !locked)} className="rounded p-1.5 text-zinc-400 hover:bg-white/5 hover:text-zinc-100">{objectLocked ? <Lock className="size-3.5" /> : <Unlock className="size-3.5" />}</button>
-                    {selectedObject === 'VP' ? (
+                    {selectedObject === 'VP' || selectedObject === 'DELTA' || selectedObject === 'TPO' ? (
                         <button
                             type="button"
-                            aria-label="VP settings"
-                            onClick={() => setActiveSettingsModal('VP')}
+                            aria-label={`${selectedObject} settings`}
+                            onClick={() => setActiveSettingsModal(selectedObject)}
                             className="rounded p-1.5 text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
                         >
                             <Settings className="size-3.5" />
@@ -2914,8 +3761,33 @@ export default function MarketStructureChart({
                         </Popover.Content></Popover.Portal>
                     </Popover.Root>
                     )}
-                    <button type="button" aria-label={`Hide ${selectedObject}`} onClick={() => toggleChartLayer(selectedObject === 'VP' ? 'volumeProfile' : 'avwap')} className="rounded p-1.5 text-zinc-400 hover:bg-white/5 hover:text-zinc-100"><Eye className="size-3.5" /></button>
-                    <button type="button" aria-label={`Remove ${selectedObject}`} onClick={() => { toggleChartLayer(selectedObject === 'VP' ? 'volumeProfile' : 'avwap'); setSelectedObject(null); }} className="rounded p-1.5 text-rose-300 hover:bg-rose-400/10"><Trash2 className="size-3.5" /></button>
+                    <button
+                        type="button"
+                        aria-label={`Hide ${selectedObject}`}
+                        onClick={() => {
+                            if (selectedObject === 'VP') toggleChartLayer('volumeProfile');
+                            else if (selectedObject === 'DELTA') setShowDeltaProfile(false);
+                            else if (selectedObject === 'TPO') setShowTpoProfile(false);
+                            else toggleChartLayer('avwap');
+                        }}
+                        className="rounded p-1.5 text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
+                    >
+                        <Eye className="size-3.5" />
+                    </button>
+                    <button
+                        type="button"
+                        aria-label={`Remove ${selectedObject}`}
+                        onClick={() => {
+                            if (selectedObject === 'VP') toggleChartLayer('volumeProfile');
+                            else if (selectedObject === 'DELTA') setShowDeltaProfile(false);
+                            else if (selectedObject === 'TPO') setShowTpoProfile(false);
+                            else toggleChartLayer('avwap');
+                            setSelectedObject(null);
+                        }}
+                        className="rounded p-1.5 text-rose-300 hover:bg-rose-400/10"
+                    >
+                        <Trash2 className="size-3.5" />
+                    </button>
                 </div>}
 
                 <ChartDrawingLayer
@@ -3107,6 +3979,24 @@ export default function MarketStructureChart({
                 />
                 <span className="sr-only" aria-live="polite">{drawingStatus}</span>
                 <FootprintCandleInspector bar={inspectedFootprintBar} onClose={() => setInspectedFootprintBar(null)} />
+                <button
+                    type="button"
+                    data-testid="jump-to-latest-candle-btn"
+                    onClick={(event) => {
+                        event.stopPropagation();
+                        handleJumpToLatestCandle();
+                    }}
+                    title={isAwayFromLatest ? 'Jump to latest candle & restore price auto-scale' : 'Snap to latest candle'}
+                    className={cn(
+                        'absolute bottom-9 right-[76px] z-40 flex h-7 items-center gap-1 rounded-md border px-2 font-mono text-[10px] font-semibold shadow-md backdrop-blur-sm transition-all',
+                        isAwayFromLatest
+                            ? 'border-[var(--accent)] bg-[var(--accent)] text-white hover:opacity-95'
+                            : 'border-[var(--border-strong)] bg-[var(--bg-surface)]/90 text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                    )}
+                >
+                    <JumpToLatestIcon className="size-3.5" />
+                    {isAwayFromLatest && <span>Latest</span>}
+                </button>
                 {replayActive && <div className="absolute bottom-10 left-3 z-40 rounded border border-amber-400/35 bg-[#181307]/90 px-2 py-1 text-[9px] font-bold text-amber-300">REPLAY PAUSED · HISTORICAL {dataMode}</div>}
             </div>
             </div>

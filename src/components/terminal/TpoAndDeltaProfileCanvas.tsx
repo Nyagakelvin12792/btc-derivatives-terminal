@@ -1,98 +1,156 @@
 'use client';
 
-import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
-import type { ISeriesApi, SeriesType } from 'lightweight-charts';
-import { calculateCompleteTpoProfiles, type TpoBarInput, type TpoSettings } from '../../lib/indicators/tpo-profile';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from 'react';
+import type { IChartApi, ISeriesApi, SeriesType } from 'lightweight-charts';
+import type { TpoCompositeSummary, TpoSessionProfile, TpoSettings } from '../../lib/indicators/tpo-profile';
 import {
-    calculateBarApproximatedVolumeProfile,
-    calculateDeltaProfile,
-    type VolumeProfileBarInput,
-} from '../../lib/indicators/volume-profile';
+    drawHorizontalLevelLine,
+    drawRangeBoxBackground,
+    hexToRgba,
+    resolveBarBoxCoordinates,
+} from './profile-canvas-utils';
 
 export interface TpoAndDeltaHandle {
     draw: () => void;
 }
 
 export interface TpoAndDeltaProfileCanvasProps {
-    bars: readonly VolumeProfileBarInput[];
+    chartRef?: React.MutableRefObject<IChartApi | null>;
     priceSeries?: ISeriesApi<SeriesType> | null;
     priceSeriesRef?: React.MutableRefObject<ISeriesApi<SeriesType> | null>;
+    bars: readonly { time: unknown; low?: number; high?: number }[];
     viewportVersion?: number;
     tpoSettings: TpoSettings;
+    tpoProfile?: TpoSessionProfile | null;
+    tpoComposite?: TpoCompositeSummary | null;
+    tpoRangeStartIndex?: number;
+    tpoRangeEndIndex?: number;
     showTpo: boolean;
-    showDeltaProfile: boolean;
     theme: 'dark' | 'light';
 }
 
+function drawTpoSessionRows(
+    ctx: CanvasRenderingContext2D,
+    series: ISeriesApi<SeriesType>,
+    session: TpoSessionProfile,
+    anchorX: number,
+    growDir: 1 | -1,
+    maxWidthPx: number,
+    height: number,
+    width: number,
+    settings: TpoSettings,
+) {
+    const pocFill = hexToRgba(settings.pocColor, 92);
+    const vaFill = hexToRgba(settings.vaColor, settings.vaOpacity);
+    const outFill = hexToRgba(settings.outsideVaColor, settings.outsideVaOpacity);
+    const singlePrintFill = hexToRgba(settings.singlePrintColor, settings.singlePrintOpacity);
+
+    // 1. Initial Balance vertical bracket
+    if (settings.showInitialBalance) {
+        const yIbHigh = series.priceToCoordinate(session.initialBalanceHigh);
+        const yIbLow = series.priceToCoordinate(session.initialBalanceLow);
+        if (yIbHigh !== null && yIbLow !== null) {
+            ctx.strokeStyle = hexToRgba(settings.ibColor, 88);
+            ctx.lineWidth = settings.ibWidth;
+            ctx.beginPath();
+            const bx = Math.round(anchorX - growDir * 5) + 0.5;
+            ctx.moveTo(bx, Number(yIbHigh));
+            ctx.lineTo(bx, Number(yIbLow));
+            ctx.stroke();
+        }
+    }
+
+    const colWidth = settings.renderStyle === 'LETTERS' ? 7.5 : 6.2;
+    const maxColsCap = Math.max(4, Math.floor(maxWidthPx / colWidth));
+    let maxRowTpos = 1;
+    for (let i = 0; i < session.rows.length; i++) {
+        if (session.rows[i].tpoCount > maxRowTpos) maxRowTpos = session.rows[i].tpoCount;
+    }
+
+    ctx.font = '600 9px "IBM Plex Mono", ui-monospace, monospace';
+    ctx.textBaseline = 'middle';
+
+    for (let rIdx = 0; rIdx < session.rows.length; rIdx++) {
+        const row = session.rows[rIdx];
+        const yHi = series.priceToCoordinate(row.high);
+        const yLo = series.priceToCoordinate(row.low);
+        const yMid = series.priceToCoordinate(row.price);
+        if (yMid === null) continue;
+        const yCenter = Number(yMid);
+        if (yCenter < -4 || yCenter > height + 4) continue;
+
+        const rawH = yHi !== null && yLo !== null ? Math.max(1, Math.abs(Number(yLo) - Number(yHi))) : 10;
+        const rowTop = yHi !== null && yLo !== null ? Math.min(Number(yHi), Number(yLo)) : yCenter - 5;
+        const blockH = rawH >= 6 ? Math.max(1, Math.round(rawH - 1)) : Math.max(1, rawH);
+
+        if (row.isSinglePrint && settings.showSinglePrints) {
+            ctx.fillStyle = singlePrintFill;
+            const spX = growDir === 1 ? anchorX : Math.max(0, anchorX - maxWidthPx);
+            ctx.fillRect(spX, rowTop, Math.min(maxWidthPx, width - spX), Math.max(2, blockH));
+        }
+
+        if (row.tpoCount === 0) continue;
+
+        ctx.fillStyle = row.isPoc ? pocFill : row.inValueArea ? vaFill : outFill;
+
+        // Dense mode (> ~200 rows where row height < 8.5px) OR explicit BLOCKS mode:
+        // render fast solid TPO block strip for 60 FPS even at 1,000-2,000 rows!
+        if (settings.renderStyle === 'BLOCKS' || rawH < 8.5) {
+            const cols = Math.min(row.tpoCount, maxColsCap);
+            const barW = rawH < 5
+                ? Math.max(2, (row.tpoCount / maxRowTpos) * maxWidthPx)
+                : Math.max(3, cols * colWidth - 1);
+            const x = growDir === 1 ? anchorX : anchorX - barW;
+            ctx.fillRect(x, rowTop, barW, blockH);
+        } else {
+            const maxLetters = Math.min(row.letters.length, maxColsCap);
+            for (let idx = 0; idx < maxLetters; idx++) {
+                const x = growDir === 1 ? anchorX + idx * colWidth : anchorX - (idx + 1) * colWidth;
+                ctx.fillText(row.letters[idx], x, yCenter);
+            }
+        }
+    }
+
+    if (settings.showPoorExtremes) {
+        ctx.font = '700 8px "IBM Plex Mono", ui-monospace, monospace';
+        if (session.poorHigh !== null) {
+            const y = series.priceToCoordinate(session.poorHigh);
+            if (y !== null) {
+                ctx.fillStyle = settings.poorHighColor;
+                const lx = growDir === 1 ? anchorX + 4 : Math.max(4, anchorX - 58);
+                ctx.fillText('POOR HIGH', lx, Math.max(12, Number(y) - 9));
+            }
+        }
+        if (session.poorLow !== null) {
+            const y = series.priceToCoordinate(session.poorLow);
+            if (y !== null) {
+                ctx.fillStyle = settings.poorLowColor;
+                const lx = growDir === 1 ? anchorX + 4 : Math.max(4, anchorX - 54);
+                ctx.fillText('POOR LOW', lx, Math.min(height - 10, Number(y) + 10));
+            }
+        }
+    }
+}
+
 /**
- * Single HiDPI <canvas> overlay rendering:
- * 1) Left-session TPO Market Profile letters/blocks + IB bracket + Single Prints + Poor H/L + nPOC rays
- * 2) Right-rail Net Delta Profile histogram + trapped-trader highlights
- * Synchronized imperatively via `ref.current.draw()` on drag/zoom at 60-120 FPS with zero React re-renders.
+ * Single HiDPI <canvas> overlay rendering Independent Anchorable TPO Market Profile (UX21.2).
+ * Supports both Independent FIXED_RANGE (draggable & 4-tab editable like VP/DP) and AUTO_SESSIONS
+ * anchored to actual session candle coordinates on the chart timeline, up to 2,000 rows at 60 FPS.
  */
 const TpoAndDeltaProfileCanvas = forwardRef<TpoAndDeltaHandle, TpoAndDeltaProfileCanvasProps>(
     function TpoAndDeltaProfileCanvas(props, ref) {
-        const {
-            bars,
-            priceSeries,
-            priceSeriesRef,
-            viewportVersion,
-            tpoSettings,
-            showTpo,
-            showDeltaProfile,
-            theme,
-        } = props;
-
         const canvasRef = useRef<HTMLCanvasElement | null>(null);
         const sizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
-
-        const tpoComposite = useMemo(() => {
-            if (!showTpo || bars.length < 4) return null;
-            const recentBars = bars.slice(-240);
-            const input: TpoBarInput[] = recentBars.map((b) => ({
-                time: Number(b.time),
-                open: b.open,
-                high: b.high,
-                low: b.low,
-                close: b.close,
-            }));
-            return calculateCompleteTpoProfiles(input, tpoSettings);
-        }, [bars, showTpo, tpoSettings]);
-
-        const deltaSummary = useMemo(() => {
-            if (!showDeltaProfile || bars.length < 4) return null;
-            const start = Math.max(0, bars.length - 120);
-            const vpRows = calculateBarApproximatedVolumeProfile(bars, start, bars.length - 1, 28);
-            return calculateDeltaProfile(vpRows);
-        }, [bars, showDeltaProfile]);
-
-        const latestRef = useRef({
-            priceSeries,
-            priceSeriesRef,
-            tpoComposite,
-            deltaSummary,
-            showTpo,
-            showDeltaProfile,
-            tpoSettings,
-            theme,
-        });
-        latestRef.current = {
-            priceSeries,
-            priceSeriesRef,
-            tpoComposite,
-            deltaSummary,
-            showTpo,
-            showDeltaProfile,
-            tpoSettings,
-            theme,
-        };
+        const latestRef = useRef(props);
+        latestRef.current = props;
 
         const draw = useCallback(() => {
             const canvas = canvasRef.current;
             if (!canvas) return;
             const st = latestRef.current;
             const activeSeries = st.priceSeriesRef?.current ?? st.priceSeries ?? null;
-            if (!activeSeries) return;
+            const chart = st.chartRef?.current ?? null;
+            if (!st.showTpo || !activeSeries) return;
 
             const width = sizeRef.current.width || canvas.clientWidth;
             const height = sizeRef.current.height || canvas.clientHeight;
@@ -111,133 +169,164 @@ const TpoAndDeltaProfileCanvas = forwardRef<TpoAndDeltaHandle, TpoAndDeltaProfil
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             ctx.clearRect(0, 0, width, height);
 
-            const isLight = st.theme === 'light';
+            const settings = st.tpoSettings;
 
-            // 1. TPO Market Profile on left edge of latest session
-            if (st.showTpo && st.tpoComposite?.activeSession) {
-                const session = st.tpoComposite.activeSession;
-                const leftAnchorX = 16;
-                const rowHalfPx = 6;
-                const colWidth = st.tpoSettings.renderStyle === 'LETTERS' ? 7.5 : 6.5;
+            // Mode 1: Independent Fixed-Range TPO (draggable start/end anchors + 4-tab settings parity)
+            if (settings.anchorMode === 'FIXED_RANGE' && st.tpoProfile && chart && st.bars.length) {
+                const startIdx = st.tpoRangeStartIndex ?? 0;
+                const endIdx = st.tpoRangeEndIndex ?? Math.max(0, st.bars.length - 1);
+                const box = resolveBarBoxCoordinates(
+                    chart,
+                    st.bars,
+                    startIdx,
+                    endIdx,
+                    width,
+                    settings.extendLeft,
+                    settings.extendRight,
+                );
+                if (!box || !box.boxVisible) return;
 
-                if (st.tpoSettings.showInitialBalance) {
-                    const yIbHigh = activeSeries.priceToCoordinate(session.initialBalanceHigh);
-                    const yIbLow = activeSeries.priceToCoordinate(session.initialBalanceLow);
-                    if (yIbHigh !== null && yIbLow !== null) {
-                        ctx.strokeStyle = isLight ? 'rgba(217,119,6,0.85)' : 'rgba(240,185,11,0.85)';
-                        ctx.lineWidth = 2;
-                        ctx.beginPath();
-                        ctx.moveTo(leftAnchorX - 6, yIbHigh);
-                        ctx.lineTo(leftAnchorX - 6, yIbLow);
-                        ctx.stroke();
-                    }
+                const lowPrice = st.tpoProfile.rows[0]?.low ?? st.tpoProfile.tpoVal;
+                const highPrice = st.tpoProfile.rows[st.tpoProfile.rows.length - 1]?.high ?? st.tpoProfile.tpoVah;
+
+                if (settings.showHistogramBox) {
+                    drawRangeBoxBackground(
+                        ctx,
+                        activeSeries,
+                        box,
+                        lowPrice,
+                        highPrice,
+                        height,
+                        settings.histogramBoxColor,
+                        settings.histogramBoxOpacity,
+                        settings.extendLeft,
+                        settings.extendRight,
+                    );
                 }
 
-                ctx.font = '600 9px "IBM Plex Mono", ui-monospace, monospace';
-                ctx.textBaseline = 'middle';
+                const maxW = Math.max(
+                    36,
+                    box.rawBoxWidth * (Math.max(10, Math.min(100, settings.widthPercent)) / 100),
+                );
+                const isRight = settings.placement === 'RIGHT';
+                const anchorX = isRight ? box.boxRight : box.boxLeft;
+                const growDir = isRight ? -1 : 1;
 
-                for (const row of session.rows) {
-                    const y = activeSeries.priceToCoordinate(row.price);
-                    if (y === null || y < 8 || y > height - 8) continue;
+                drawTpoSessionRows(ctx, activeSeries, st.tpoProfile, anchorX, growDir, maxW, height, width, settings);
 
-                    if (row.isSinglePrint && st.tpoSettings.showSinglePrints) {
-                        ctx.fillStyle = isLight ? 'rgba(124,58,237,0.12)' : 'rgba(168,85,247,0.16)';
-                        ctx.fillRect(leftAnchorX - 2, y - rowHalfPx, 110, rowHalfPx * 2);
-                    }
-
-                    const maxLetters = Math.min(row.letters.length, 16);
-                    for (let idx = 0; idx < maxLetters; idx++) {
-                        const x = leftAnchorX + idx * colWidth;
-                        const fill = row.isPoc
-                            ? isLight
-                                ? '#D97706'
-                                : '#F0B90B'
-                            : row.inValueArea
-                              ? isLight
-                                  ? 'rgba(2,132,199,0.85)'
-                                  : 'rgba(56,189,248,0.88)'
-                              : isLight
-                                ? 'rgba(100,116,139,0.58)'
-                                : 'rgba(148,163,184,0.55)';
-                        ctx.fillStyle = fill;
-                        if (st.tpoSettings.renderStyle === 'LETTERS') {
-                            ctx.fillText(row.letters[idx], x, y);
-                        } else {
-                            ctx.fillRect(x, y - 4, colWidth - 1.5, 8);
-                        }
-                    }
-                }
-
-                if (st.tpoSettings.showPoorExtremes) {
-                    ctx.font = '700 8px "IBM Plex Mono", ui-monospace, monospace';
-                    if (session.poorHigh !== null) {
-                        const y = activeSeries.priceToCoordinate(session.poorHigh);
-                        if (y !== null) {
-                            ctx.fillStyle = isLight ? '#F23645' : '#F6465D';
-                            ctx.fillText('POOR HIGH', leftAnchorX + 2, Math.max(12, y - 9));
-                        }
-                    }
-                    if (session.poorLow !== null) {
-                        const y = activeSeries.priceToCoordinate(session.poorLow);
-                        if (y !== null) {
-                            ctx.fillStyle = isLight ? '#089981' : '#0ECB81';
-                            ctx.fillText('POOR LOW', leftAnchorX + 2, Math.min(height - 10, y + 10));
-                        }
-                    }
-                }
-
-                if (st.tpoSettings.showNakedPocs) {
-                    ctx.save();
-                    ctx.setLineDash([4, 4]);
-                    ctx.strokeStyle = isLight ? 'rgba(217,119,6,0.6)' : 'rgba(240,185,11,0.55)';
-                    ctx.lineWidth = 1;
-                    for (const npoc of st.tpoComposite.nakedPocs.slice(-3)) {
-                        const y = activeSeries.priceToCoordinate(npoc.price);
-                        if (y === null || y < 10 || y > height - 10) continue;
-                        ctx.beginPath();
-                        ctx.moveTo(leftAnchorX, y);
-                        ctx.lineTo(width - 96, y);
-                        ctx.stroke();
-                        ctx.fillStyle = isLight ? '#D97706' : '#F0B90B';
-                        ctx.font = '700 8px "IBM Plex Mono", ui-monospace, monospace';
-                        ctx.fillText('nPOC', leftAnchorX + 122, y - 4);
-                    }
-                    ctx.restore();
-                }
+                const common = {
+                    spanStartX: box.boxLeft,
+                    spanEndX: box.boxRight,
+                    showPriceLabel: settings.showPriceLabels,
+                    pillAlign: isRight ? ('LEFT' as const) : ('RIGHT' as const),
+                    width,
+                    height,
+                    theme: st.theme,
+                };
+                drawHorizontalLevelLine(ctx, activeSeries, {
+                    ...common,
+                    enabled: settings.showVah,
+                    price: st.tpoProfile.tpoVah,
+                    color: settings.vahColor,
+                    lineWidth: settings.vahWidth,
+                    style: settings.vahStyle,
+                    extendLeft: settings.extendLeft,
+                    extendRight: settings.extendRight || settings.extendVaRight,
+                    label: 'tVAH',
+                });
+                drawHorizontalLevelLine(ctx, activeSeries, {
+                    ...common,
+                    enabled: settings.showVal,
+                    price: st.tpoProfile.tpoVal,
+                    color: settings.valColor,
+                    lineWidth: settings.valWidth,
+                    style: settings.valStyle,
+                    extendLeft: settings.extendLeft,
+                    extendRight: settings.extendRight || settings.extendVaRight,
+                    label: 'tVAL',
+                });
+                drawHorizontalLevelLine(ctx, activeSeries, {
+                    ...common,
+                    enabled: settings.showPoc,
+                    price: st.tpoProfile.tpoPoc,
+                    color: settings.pocColor,
+                    lineWidth: settings.pocWidth,
+                    style: settings.pocStyle,
+                    extendLeft: settings.extendLeft || settings.extendPocLeft,
+                    extendRight: settings.extendRight || settings.extendPocRight,
+                    label: 'tPOC',
+                });
+                return;
             }
 
-            // 2. Right-Rail Net Delta Profile Histogram
-            if (st.showDeltaProfile && st.deltaSummary && st.deltaSummary.maxAbsDelta > 0) {
-                const maxBarW = 72;
-                const rightAxisPad = 72;
-                const barRight = width - rightAxisPad;
-                ctx.font = '600 8px "IBM Plex Mono", ui-monospace, monospace';
-
-                for (const row of st.deltaSummary.rows) {
-                    const yTop = activeSeries.priceToCoordinate(row.high);
-                    const yBot = activeSeries.priceToCoordinate(row.low);
-                    if (yTop === null || yBot === null) continue;
-                    const barH = Math.max(3, Math.abs(yBot - yTop) - 1);
-                    const y = Math.min(yTop, yBot);
-                    const norm = Math.abs(row.netDelta) / st.deltaSummary.maxAbsDelta;
-                    const barW = Math.max(2, norm * maxBarW);
-                    const isPos = row.netDelta >= 0;
-
-                    ctx.fillStyle = isPos
-                        ? isLight
-                            ? 'rgba(8,153,129,0.68)'
-                            : 'rgba(14,203,129,0.62)'
-                        : isLight
-                          ? 'rgba(242,54,69,0.68)'
-                          : 'rgba(246,70,93,0.62)';
-                    ctx.fillRect(barRight - barW, y, barW, barH);
-
-                    if (row.isSignificantImbalance && barH >= 7) {
-                        ctx.fillStyle = isPos ? '#0ECB81' : '#F6465D';
-                        const label = `${isPos ? '+' : ''}${Math.round(row.netDelta)}`;
-                        ctx.fillText(label, barRight - barW - 34, y + barH * 0.65);
-                    }
+            // Mode 2: Auto Daily Sessions anchored directly to each session's start candle time
+            const comp = st.tpoComposite;
+            if (!comp || !comp.activeSession) return;
+            const ts = chart?.timeScale();
+            const mapTimeToX = (sec: number): number | null => {
+                if (!ts || !st.bars.length) return 16;
+                const direct = ts.timeToCoordinate(sec as never);
+                if (direct !== null) return Number(direct);
+                // Find first bar at or after session start
+                let lo = 0;
+                let hi = st.bars.length - 1;
+                while (lo < hi) {
+                    const mid = (lo + hi) >> 1;
+                    if (Number(st.bars[mid].time) < sec) lo = mid + 1;
+                    else hi = mid;
                 }
+                const c = ts.logicalToCoordinate(lo as never);
+                return c === null ? null : Number(c);
+            };
+
+            const sessionsToRender = settings.mode === 'MERGED' && comp.mergedProfile
+                ? [comp.mergedProfile]
+                : comp.sessions.slice(-3);
+
+            for (const sess of sessionsToRender) {
+                const startX = mapTimeToX(sess.startTimeSec);
+                if (startX === null || startX > width - 48) continue;
+                const clampedX = Math.max(12, startX);
+                drawTpoSessionRows(ctx, activeSeries, sess, clampedX, 1, 130, height, width, settings);
+            }
+
+            const activeX = Math.max(16, mapTimeToX(comp.activeSession.startTimeSec) ?? 16);
+            drawHorizontalLevelLine(ctx, activeSeries, {
+                enabled: settings.showPoc,
+                price: comp.activeSession.tpoPoc,
+                color: settings.pocColor,
+                lineWidth: settings.pocWidth,
+                style: settings.pocStyle,
+                spanStartX: activeX,
+                spanEndX: Math.min(width - 64, activeX + 160),
+                extendLeft: false,
+                extendRight: settings.extendPocRight,
+                label: 'tPOC',
+                showPriceLabel: settings.showPriceLabels,
+                width,
+                height,
+                theme: st.theme,
+            });
+
+            if (settings.showNakedPocs) {
+                ctx.save();
+                ctx.setLineDash([4, 4]);
+                ctx.strokeStyle = hexToRgba(settings.nakedPocColor, 65);
+                ctx.lineWidth = 1;
+                for (const npoc of comp.nakedPocs.slice(-3)) {
+                    const y = activeSeries.priceToCoordinate(npoc.price);
+                    if (y === null || Number(y) < 10 || Number(y) > height - 10) continue;
+                    const sx = Math.max(12, mapTimeToX(npoc.startTimeSec) ?? 16);
+                    if (sx >= width - 70) continue;
+                    ctx.beginPath();
+                    ctx.moveTo(sx, Number(y));
+                    ctx.lineTo(width - 70, Number(y));
+                    ctx.stroke();
+                    ctx.fillStyle = settings.nakedPocColor;
+                    ctx.font = '700 8px "IBM Plex Mono", ui-monospace, monospace';
+                    ctx.fillText('nPOC', Math.min(width - 105, sx + 100), Number(y) - 4);
+                }
+                ctx.restore();
             }
         }, []);
 
@@ -257,20 +346,32 @@ const TpoAndDeltaProfileCanvas = forwardRef<TpoAndDeltaHandle, TpoAndDeltaProfil
             const observer = new ResizeObserver(updateSize);
             if (canvas.parentElement) observer.observe(canvas.parentElement);
             return () => observer.disconnect();
-        }, [draw, showTpo, showDeltaProfile]);
+        }, [draw, props.showTpo]);
 
         useEffect(() => {
             const frame = requestAnimationFrame(draw);
             return () => cancelAnimationFrame(frame);
-        }, [draw, bars, viewportVersion, tpoComposite, deltaSummary, showTpo, showDeltaProfile, tpoSettings, theme]);
+        }, [
+            draw,
+            props.bars,
+            props.viewportVersion,
+            props.tpoProfile,
+            props.tpoComposite,
+            props.tpoRangeStartIndex,
+            props.tpoRangeEndIndex,
+            props.tpoSettings,
+            props.showTpo,
+            props.theme,
+        ]);
 
-        if (!showTpo && !showDeltaProfile) return null;
+        if (!props.showTpo) return null;
 
         return (
             <canvas
                 ref={canvasRef}
                 className="pointer-events-none absolute inset-0 z-[14] h-full w-full"
-                aria-label="TPO Market Profile and Delta Profile overlay"
+                data-testid="tpo-profile-canvas"
+                aria-label="TPO Market Profile overlay"
             />
         );
     },

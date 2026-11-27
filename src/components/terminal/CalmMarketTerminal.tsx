@@ -825,11 +825,11 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                             <Popover.Content sideOffset={6} className="z-50 w-72 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5 shadow-2xl space-y-1.5 text-xs">
                                 <div className="px-1.5 py-1 text-[10px] font-mono font-bold text-[var(--text-muted)] uppercase">TradingView Studies &amp; Settings</div>
                                 {[
-                                    { label: 'Fixed Range Volume Profile', active: chartLayers.volumeProfile, onToggle: () => toggleChartLayer('volumeProfile'), settingsKey: 'VP' as const },
-                                    { label: 'Right-Rail Delta Profile', active: showDeltaProfile, onToggle: () => setShowDeltaProfile(!showDeltaProfile), settingsKey: 'VP' as const },
-                                    { label: 'TPO Market Profile (30m)', active: showTpoProfile, onToggle: () => setShowTpoProfile(!showTpoProfile), settingsKey: 'TPO' as const },
-                                    { label: 'Anchored VWAP (1σ/2σ/3σ)', active: chartLayers.avwap, onToggle: () => toggleChartLayer('avwap'), settingsKey: 'AVWAP' as const },
-                                    { label: 'Position Simulator & Risk', active: true, onToggle: () => setActiveSettingsModal('POSITION'), settingsKey: 'POSITION' as const },
+                                    { id: 'vp', label: 'Fixed Range Volume Profile', active: chartLayers.volumeProfile, onToggle: () => toggleChartLayer('volumeProfile'), settingsKey: 'VP' as const },
+                                    { id: 'delta', label: 'Delta Profile (Side-by-Side / Free)', active: showDeltaProfile, onToggle: () => setShowDeltaProfile(!showDeltaProfile), settingsKey: 'DELTA' as const },
+                                    { id: 'tpo', label: 'TPO Market Profile', active: showTpoProfile, onToggle: () => setShowTpoProfile(!showTpoProfile), settingsKey: 'TPO' as const },
+                                    { id: 'avwap', label: 'Anchored VWAP (1σ/2σ/3σ)', active: chartLayers.avwap, onToggle: () => toggleChartLayer('avwap'), settingsKey: 'AVWAP' as const },
+                                    { id: 'position', label: 'Position Simulator & Risk', active: true, onToggle: () => setActiveSettingsModal('POSITION'), settingsKey: 'POSITION' as const },
                                 ].map((item) => (
                                     <div key={item.label} className="flex items-center justify-between px-2 py-1.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
                                         <label className="flex items-center gap-2 cursor-pointer text-[var(--text-primary)]">
@@ -838,6 +838,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                         </label>
                                         <button
                                             type="button"
+                                            data-testid={`indicator-settings-btn-${item.id}`}
                                             onClick={() => setActiveSettingsModal(item.settingsKey)}
                                             className="p-1 rounded hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                                             title={`${item.label} settings`}

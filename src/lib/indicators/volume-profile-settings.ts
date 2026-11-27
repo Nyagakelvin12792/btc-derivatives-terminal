@@ -21,7 +21,7 @@ export type VolumeProfileLineStyle = z.infer<typeof VolumeProfileLineStyleSchema
 export const VolumeProfileSettingsSchema = z.object({
     // Inputs tab (TradingView parity)
     rowsLayout: VolumeProfileRowsLayoutSchema.default('NUMBER_OF_ROWS'),
-    rowSize: z.number().min(5).max(500).default(24),
+    rowSize: z.number().min(5).max(2000).default(24),
     volumeMode: VolumeProfileVolumeModeSchema.default('UP_DOWN'),
     valueAreaPercent: z.number().min(10).max(99).default(70),
     extendRight: z.boolean().default(false),

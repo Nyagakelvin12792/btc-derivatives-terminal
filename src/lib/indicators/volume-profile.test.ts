@@ -130,4 +130,36 @@ describe('UX20.3-MATH-02 Volume Profile, AVWAP Zero-Volume, and Options Exposure
         expect(dev[2].vah).toBeGreaterThanOrEqual(dev[2].poc);
         expect(dev[2].val).toBeLessThanOrEqual(dev[2].poc);
     });
+
+    it('supports 1,000+ horizontal rows for VP/Delta, Developing VP, and custom Delta imbalance thresholds (UX21.2)', () => {
+        const bars = Array.from({ length: 120 }, (_, i) => ({
+            time: (1_700_000_000 + i * 3600) as UTCTimestamp,
+            open: 68_000 + Math.sin(i / 6) * 1200,
+            high: 68_600 + Math.sin(i / 6) * 1200,
+            low: 67_400 + Math.sin(i / 6) * 1200,
+            close: 68_200 + Math.sin(i / 6) * 1200,
+            volume: 150 + (i % 7) * 25,
+            takerBuyVolume: (150 + (i % 7) * 25) * (i % 2 === 0 ? 0.65 : 0.35),
+        }));
+
+        const rows1000 = calculateBarApproximatedVolumeProfile(bars, 0, bars.length - 1, {
+            rowsLayout: 'NUMBER_OF_ROWS',
+            rowSize: 1000,
+        });
+        expect(rows1000).toHaveLength(1000);
+        const totalExpectedVol = bars.reduce((s, b) => s + b.volume, 0);
+        expect(rows1000.reduce((s, r) => s + r.volume, 0)).toBeCloseTo(totalExpectedVol, 4);
+
+        const delta = calculateDeltaProfile(rows1000, null, { imbalanceThresholdPct: 60, valueAreaFraction: 0.7 });
+        expect(delta.rows).toHaveLength(1000);
+        expect(delta.deltaPocPrice).not.toBeNull();
+        expect(delta.vahPrice).not.toBeNull();
+        expect(delta.valPrice).not.toBeNull();
+
+        const dev1000 = calculateDevelopingVolumeProfile(bars, 0, bars.length - 1, {
+            rowsLayout: 'NUMBER_OF_ROWS',
+            rowSize: 1000,
+        }, 0.7);
+        expect(dev1000.length).toBeGreaterThan(2);
+    });
 });

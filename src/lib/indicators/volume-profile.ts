@@ -53,6 +53,9 @@ export interface DeltaProfileSummary {
     maxAbsDelta: number;
     totalNetDelta: number;
     pocPrice: number | null;
+    deltaPocPrice: number | null;
+    vahPrice: number | null;
+    valPrice: number | null;
     strongestPositivePrice: number | null;
     strongestNegativePrice: number | null;
     trappedShortLevels: number[];
@@ -63,6 +66,13 @@ export interface VolumeProfileCalcOptions {
     rowsLayout?: 'NUMBER_OF_ROWS' | 'TICKS_PER_ROW';
     rowSize?: number;
 }
+
+export interface DeltaProfileCalcOptions {
+    imbalanceThresholdPct?: number;
+    valueAreaFraction?: number;
+}
+
+export const MAX_PROFILE_ROWS = 2000;
 
 export interface DevelopingVolumeProfilePoint {
     time: number;
@@ -83,13 +93,13 @@ function resolveProfileGrid(
         let high = Math.ceil(maxHigh / step) * step;
         if (high <= low) high = low + step;
         let count = Math.max(1, Math.round((high - low) / step));
-        if (count > 500) {
-            const mult = Math.ceil(count / 500);
+        if (count > MAX_PROFILE_ROWS) {
+            const mult = Math.ceil(count / MAX_PROFILE_ROWS);
             step = rawStep * mult;
             low = Math.floor(minLow / step) * step;
             high = Math.ceil(maxHigh / step) * step;
             if (high <= low) high = low + step;
-            count = Math.max(1, Math.min(500, Math.round((high - low) / step)));
+            count = Math.max(1, Math.min(MAX_PROFILE_ROWS, Math.round((high - low) / step)));
         }
         return { low, high, step, rowCount: count };
     }
@@ -97,7 +107,7 @@ function resolveProfileGrid(
     const requested = typeof rowCountOrOptions === 'number'
         ? rowCountOrOptions
         : (rowCountOrOptions.rowSize ?? 24);
-    const safeRowCount = Math.max(1, Math.min(500, Math.round(requested)));
+    const safeRowCount = Math.max(1, Math.min(MAX_PROFILE_ROWS, Math.round(requested)));
     const step = Math.max((maxHigh - minLow) / safeRowCount, Number.EPSILON);
     return { low: minLow, high: maxHigh, step, rowCount: safeRowCount };
 }
@@ -226,7 +236,8 @@ export function calculateDevelopingVolumeProfile(
     }));
 
     const span = hiIdx - loIdx + 1;
-    const sampleStride = Math.max(1, Math.ceil(span / 100));
+    const maxSamples = safeRowCount > 250 ? 45 : 100;
+    const sampleStride = Math.max(1, Math.ceil(span / maxSamples));
     const points: DevelopingVolumeProfilePoint[] = [];
 
     for (let i = loIdx; i <= hiIdx; i++) {
@@ -394,12 +405,13 @@ export function calculateVolumeProfileLevels(
 }
 
 /**
- * Computes institutional Delta Profile side-by-side metrics from Volume Profile rows (UX21).
- * Surfaces trapped short / trapped long zones near Value Area extremes & POC.
+ * Computes institutional Delta Profile side-by-side metrics from Volume Profile rows (UX21 / UX21.2).
+ * Surfaces trapped short / trapped long zones near Value Area extremes, dPOC, and VAH/VAL.
  */
 export function calculateDeltaProfile(
     rows: readonly VolumeProfileRow[],
     levels?: VolumeProfileLevels | null,
+    options?: DeltaProfileCalcOptions,
 ): DeltaProfileSummary {
     if (!rows.length) {
         return {
@@ -407,6 +419,9 @@ export function calculateDeltaProfile(
             maxAbsDelta: 0,
             totalNetDelta: 0,
             pocPrice: null,
+            deltaPocPrice: null,
+            vahPrice: null,
+            valPrice: null,
             strongestPositivePrice: null,
             strongestNegativePrice: null,
             trappedShortLevels: [],
@@ -420,12 +435,16 @@ export function calculateDeltaProfile(
     let bestNegDelta = Number.POSITIVE_INFINITY;
     let strongestPositivePrice: number | null = null;
     let strongestNegativePrice: number | null = null;
+    let deltaPocPrice: number | null = null;
 
     for (const row of rows) {
         const d = row.delta;
         totalNetDelta += d;
         const absD = Math.abs(d);
-        if (absD > maxAbsDelta) maxAbsDelta = absD;
+        if (absD > maxAbsDelta) {
+            maxAbsDelta = absD;
+            deltaPocPrice = row.price;
+        }
         if (d > bestPosDelta) {
             bestPosDelta = d;
             strongestPositivePrice = row.price;
@@ -436,8 +455,10 @@ export function calculateDeltaProfile(
         }
     }
 
-    const significanceCutoff = maxAbsDelta * 0.45;
-    const computedLevels = levels ?? calculateVolumeProfileLevels(rows, 0.7);
+    const thresholdFrac = Math.max(0.05, Math.min(0.99, (options?.imbalanceThresholdPct ?? 45) / 100));
+    const valueAreaFrac = Math.max(0.1, Math.min(0.99, options?.valueAreaFraction ?? 0.7));
+    const significanceCutoff = maxAbsDelta * thresholdFrac;
+    const computedLevels = levels ?? calculateVolumeProfileLevels(rows, valueAreaFrac);
     const val = computedLevels?.val ?? rows[0].price;
     const vah = computedLevels?.vah ?? rows[rows.length - 1].price;
 
@@ -469,6 +490,9 @@ export function calculateDeltaProfile(
         maxAbsDelta,
         totalNetDelta,
         pocPrice: computedLevels?.poc ?? null,
+        deltaPocPrice: maxAbsDelta > 0 ? deltaPocPrice : computedLevels?.poc ?? null,
+        vahPrice: computedLevels?.vah ?? null,
+        valPrice: computedLevels?.val ?? null,
         strongestPositivePrice: bestPosDelta > 0 ? strongestPositivePrice : null,
         strongestNegativePrice: bestNegDelta < 0 ? strongestNegativePrice : null,
         trappedShortLevels,

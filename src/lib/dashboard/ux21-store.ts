@@ -6,7 +6,20 @@ import {
     savePersistedAvwapSettings,
     type AvwapSettings,
 } from '../indicators/avwap-settings';
-import { DEFAULT_TPO_SETTINGS, type TpoSettings } from '../indicators/tpo-profile';
+import {
+    DEFAULT_DELTA_PROFILE_SETTINGS,
+    DeltaProfileSettingsSchema,
+    loadPersistedDeltaProfileSettings,
+    savePersistedDeltaProfileSettings,
+    type DeltaProfileSettings,
+} from '../indicators/delta-profile-settings';
+import {
+    DEFAULT_TPO_SETTINGS,
+    TpoSettingsSchema,
+    loadPersistedTpoSettings,
+    savePersistedTpoSettings,
+    type TpoSettings,
+} from '../indicators/tpo-settings';
 import {
     DEFAULT_VOLUME_PROFILE_SETTINGS,
     VolumeProfileSettingsSchema,
@@ -18,18 +31,22 @@ import type { StrategyTradeMarker } from '../strategy/backtest-runner';
 
 export type TerminalThemeMode = 'dark' | 'light';
 export type TopWorkspaceTab = 'CHART' | 'OPTIONS_3D' | 'MACRO' | 'FOOTPRINT';
-export type IndicatorSettingsModalKind = 'VP' | 'TPO' | 'AVWAP' | 'POSITION' | null;
+export type IndicatorSettingsModalKind = 'VP' | 'DELTA' | 'TPO' | 'AVWAP' | 'POSITION' | null;
 
-export interface VpCoordinateRange {
+export interface CoordinateRange {
     startTime: number;
     endTime: number;
 }
 
-export interface VpActionRequest {
+export type VpCoordinateRange = CoordinateRange;
+
+export interface RangeActionRequest {
     type: 'FIT_VISIBLE' | 'PRESET';
     preset?: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD';
     nonce: number;
 }
+
+export type VpActionRequest = RangeActionRequest;
 
 export interface Ux21StoreState {
     theme: TerminalThemeMode;
@@ -44,9 +61,14 @@ export interface Ux21StoreState {
     jevDrawerOpen: boolean;
     activeSettingsModal: IndicatorSettingsModalKind;
     vpSettings: VolumeProfileSettings;
-    vpRange: VpCoordinateRange | null;
-    vpActionRequest: VpActionRequest | null;
+    vpRange: CoordinateRange | null;
+    vpActionRequest: RangeActionRequest | null;
+    deltaSettings: DeltaProfileSettings;
+    deltaRange: CoordinateRange | null;
+    deltaActionRequest: RangeActionRequest | null;
     tpoSettings: TpoSettings;
+    tpoRange: CoordinateRange | null;
+    tpoActionRequest: RangeActionRequest | null;
     avwapSettings: AvwapSettings;
     strategyMarkers: StrategyTradeMarker[];
 
@@ -64,9 +86,14 @@ export interface Ux21StoreState {
     setJevDrawerOpen: (open: boolean) => void;
     setActiveSettingsModal: (kind: IndicatorSettingsModalKind) => void;
     setVpSettings: (next: VolumeProfileSettings) => void;
-    setVpRange: (range: VpCoordinateRange | null) => void;
+    setVpRange: (range: CoordinateRange | null) => void;
     requestVpAction: (type: 'FIT_VISIBLE' | 'PRESET', preset?: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD') => void;
+    setDeltaSettings: (next: DeltaProfileSettings) => void;
+    setDeltaRange: (range: CoordinateRange | null) => void;
+    requestDeltaAction: (type: 'FIT_VISIBLE' | 'PRESET', preset?: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD') => void;
     setTpoSettings: (next: TpoSettings) => void;
+    setTpoRange: (range: CoordinateRange | null) => void;
+    requestTpoAction: (type: 'FIT_VISIBLE' | 'PRESET', preset?: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD') => void;
     setAvwapSettings: (next: AvwapSettings) => void;
     setStrategyMarkers: (markers: StrategyTradeMarker[]) => void;
 }
@@ -79,7 +106,7 @@ export const useUx21Store = create<Ux21StoreState>()(
             ivWallsOnlyMode: false,
             showHistoricalIvWalls: true,
             showTpoProfile: true,
-            showDeltaProfile: false,
+            showDeltaProfile: true,
             showStrategyMarkers: true,
             showWatchZones: true,
             strategyDrawerOpen: false,
@@ -88,7 +115,12 @@ export const useUx21Store = create<Ux21StoreState>()(
             vpSettings: loadPersistedVolumeProfileSettings(),
             vpRange: null,
             vpActionRequest: null,
-            tpoSettings: { ...DEFAULT_TPO_SETTINGS, enabled: true },
+            deltaSettings: loadPersistedDeltaProfileSettings(),
+            deltaRange: null,
+            deltaActionRequest: null,
+            tpoSettings: { ...loadPersistedTpoSettings(), enabled: true },
+            tpoRange: null,
+            tpoActionRequest: null,
             avwapSettings: loadPersistedAvwapSettings(),
             strategyMarkers: [],
 
@@ -107,7 +139,7 @@ export const useUx21Store = create<Ux21StoreState>()(
             setActiveSettingsModal: (activeSettingsModal) => set({ activeSettingsModal }),
             setVpSettings: (vpSettings) => {
                 savePersistedVolumeProfileSettings(vpSettings);
-                set({ vpSettings, showDeltaProfile: vpSettings.showDeltaProfile });
+                set({ vpSettings });
             },
             setVpRange: (vpRange) => set({ vpRange }),
             requestVpAction: (type, preset) =>
@@ -118,7 +150,32 @@ export const useUx21Store = create<Ux21StoreState>()(
                         nonce: (s.vpActionRequest?.nonce ?? 0) + 1,
                     },
                 })),
-            setTpoSettings: (tpoSettings) => set({ tpoSettings }),
+            setDeltaSettings: (deltaSettings) => {
+                savePersistedDeltaProfileSettings(deltaSettings);
+                set({ deltaSettings });
+            },
+            setDeltaRange: (deltaRange) => set({ deltaRange }),
+            requestDeltaAction: (type, preset) =>
+                set((s) => ({
+                    deltaActionRequest: {
+                        type,
+                        preset,
+                        nonce: (s.deltaActionRequest?.nonce ?? 0) + 1,
+                    },
+                })),
+            setTpoSettings: (tpoSettings) => {
+                savePersistedTpoSettings(tpoSettings);
+                set({ tpoSettings });
+            },
+            setTpoRange: (tpoRange) => set({ tpoRange }),
+            requestTpoAction: (type, preset) =>
+                set((s) => ({
+                    tpoActionRequest: {
+                        type,
+                        preset,
+                        nonce: (s.tpoActionRequest?.nonce ?? 0) + 1,
+                    },
+                })),
             setAvwapSettings: (avwapSettings) => {
                 savePersistedAvwapSettings(avwapSettings);
                 set({ avwapSettings });
@@ -127,7 +184,7 @@ export const useUx21Store = create<Ux21StoreState>()(
         }),
         {
             name: 'btc-terminal-ux21-v1',
-            version: 2,
+            version: 3,
             partialize: (state) => ({
                 theme: state.theme,
                 topWorkspace: state.topWorkspace,
@@ -138,17 +195,38 @@ export const useUx21Store = create<Ux21StoreState>()(
                 showStrategyMarkers: state.showStrategyMarkers,
                 showWatchZones: state.showWatchZones,
                 vpSettings: state.vpSettings,
+                deltaSettings: state.deltaSettings,
                 tpoSettings: state.tpoSettings,
                 avwapSettings: state.avwapSettings,
             }),
+            migrate: (persisted, version) => {
+                const p = (persisted as Partial<Ux21StoreState> | undefined) ?? {};
+                return {
+                    theme: p.theme ?? 'dark',
+                    topWorkspace: p.topWorkspace ?? 'CHART',
+                    ivWallsOnlyMode: p.ivWallsOnlyMode ?? false,
+                    showHistoricalIvWalls: p.showHistoricalIvWalls ?? true,
+                    showTpoProfile: p.showTpoProfile ?? true,
+                    showDeltaProfile: version < 3 ? true : (p.showDeltaProfile ?? true),
+                    showStrategyMarkers: p.showStrategyMarkers ?? true,
+                    showWatchZones: p.showWatchZones ?? true,
+                    vpSettings: p.vpSettings ?? DEFAULT_VOLUME_PROFILE_SETTINGS,
+                    deltaSettings: p.deltaSettings ?? DEFAULT_DELTA_PROFILE_SETTINGS,
+                    tpoSettings: p.tpoSettings ?? { ...DEFAULT_TPO_SETTINGS, enabled: true },
+                    avwapSettings: p.avwapSettings ?? DEFAULT_AVWAP_SETTINGS,
+                };
+            },
             merge: (persisted, current) => {
                 const p = (persisted as Partial<Ux21StoreState> | undefined) ?? {};
                 const parsedVp = VolumeProfileSettingsSchema.safeParse(p.vpSettings);
+                const parsedDelta = DeltaProfileSettingsSchema.safeParse(p.deltaSettings);
+                const parsedTpo = TpoSettingsSchema.safeParse(p.tpoSettings);
                 return {
                     ...current,
                     ...p,
                     vpSettings: parsedVp.success ? parsedVp.data : DEFAULT_VOLUME_PROFILE_SETTINGS,
-                    tpoSettings: p.tpoSettings ?? current.tpoSettings,
+                    deltaSettings: parsedDelta.success ? parsedDelta.data : DEFAULT_DELTA_PROFILE_SETTINGS,
+                    tpoSettings: parsedTpo.success ? parsedTpo.data : { ...DEFAULT_TPO_SETTINGS, enabled: true },
                     avwapSettings: p.avwapSettings ?? DEFAULT_AVWAP_SETTINGS,
                 };
             },
