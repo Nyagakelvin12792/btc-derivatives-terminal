@@ -28,6 +28,7 @@ import {
     RotateCcw,
     Search,
     Settings,
+    ShieldCheck,
     SlidersHorizontal,
     Sparkles,
     Sun,
@@ -78,7 +79,7 @@ import { useBinanceAggregateTradeCapture } from '../../lib/orderflow/use-aggrega
 import type { BinanceInterval } from '../../lib/binance/types';
 import MarketStructureChart from './MarketStructureChart';
 import type { ChartTimeframe, ChartTool } from './types';
-import {
+import RiskTerminal, {
     DEFAULT_RISK_SETTINGS,
     type PositionRiskSettings,
     readPersistedRiskSettings,
@@ -223,14 +224,14 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
     const [activeTool, setActiveTool] = useState<ChartTool>('cursor');
     const [keepDrawing, setKeepDrawing] = useState(false);
     const [selectedDrawing, setSelectedDrawing] = useState<DrawingObject | null>(null);
-    const positionUpdateRef = useRef<((prices: PositionPrices) => void) | null>(null);
+    const positionUpdateRef = useRef<((prices: PositionPrices, drawingId?: string) => void) | null>(null);
 
-    const handleRegisterPositionUpdater = useCallback((updater: ((prices: PositionPrices) => void) | null) => {
+    const handleRegisterPositionUpdater = useCallback((updater: ((prices: PositionPrices, drawingId?: string) => void) | null) => {
         positionUpdateRef.current = updater;
     }, []);
 
-    const handleUpdatePositionPrices = useCallback((prices: PositionPrices) => {
-        positionUpdateRef.current?.(prices);
+    const handleUpdatePositionPrices = useCallback((prices: PositionPrices, drawingId?: string) => {
+        positionUpdateRef.current?.(prices, drawingId);
     }, []);
     const [timeframe, setTimeframe] = useState<ChartTimeframe>('1H');
     const [replayActive, setReplayActive] = useState(false);
@@ -315,9 +316,16 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         setStrategyDrawerOpen,
         jevDrawerOpen,
         setJevDrawerOpen,
+        riskDrawerOpen,
+        setRiskDrawerOpen,
+        toggleRiskDrawer,
         setActiveSettingsModal,
         vpSettings,
         setVpSettings,
+        luxSessionsSettings,
+        setLuxSessionsSettings,
+        amtDeltaSettings,
+        setAmtDeltaSettings,
     } = useUx21Store(
         useShallow((s) => ({
             theme: s.theme,
@@ -336,9 +344,16 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             setStrategyDrawerOpen: s.setStrategyDrawerOpen,
             jevDrawerOpen: s.jevDrawerOpen,
             setJevDrawerOpen: s.setJevDrawerOpen,
+            riskDrawerOpen: s.riskDrawerOpen,
+            setRiskDrawerOpen: s.setRiskDrawerOpen,
+            toggleRiskDrawer: s.toggleRiskDrawer,
             setActiveSettingsModal: s.setActiveSettingsModal,
             vpSettings: s.vpSettings,
             setVpSettings: s.setVpSettings,
+            luxSessionsSettings: s.luxSessionsSettings,
+            setLuxSessionsSettings: s.setLuxSessionsSettings,
+            amtDeltaSettings: s.amtDeltaSettings,
+            setAmtDeltaSettings: s.setAmtDeltaSettings,
         })),
     );
     useEffect(() => {
@@ -371,12 +386,27 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
 
     useEffect(() => {
         const handler = (event: KeyboardEvent) => {
-            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setPaletteOpen((open) => !open); }
-            if (event.key === 'Escape') setActiveTool('cursor');
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+                event.preventDefault();
+                setPaletteOpen((open) => !open);
+                return;
+            }
+            if (event.key === 'Escape') {
+                setActiveTool('cursor');
+                return;
+            }
+            const tag = (event.target as HTMLElement | null)?.tagName?.toLowerCase();
+            if (tag === 'input' || tag === 'textarea' || tag === 'select' || (event.target as HTMLElement | null)?.isContentEditable) {
+                return;
+            }
+            if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'r') {
+                event.preventDefault();
+                toggleRiskDrawer();
+            }
         };
         window.addEventListener('keydown', handler);
         return () => window.removeEventListener('keydown', handler);
-    }, []);
+    }, [toggleRiskDrawer]);
 
     useEffect(() => {
         const updateClock = () => setUtcNow(new Date().toISOString().slice(11, 19));
@@ -746,6 +776,22 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
 
                         <button
                             type="button"
+                            onClick={toggleRiskDrawer}
+                            data-testid="toggle-risk-drawer"
+                            title="Toggle Risk & Position Sizing Drawer (R)"
+                            className={cn(
+                                'flex h-7 items-center gap-1 px-2.5 rounded-md border font-mono text-[10px] font-bold transition-colors cursor-pointer',
+                                riskDrawerOpen
+                                    ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-400'
+                                    : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                            )}
+                        >
+                            <ShieldCheck className="size-3.5" />
+                            <span className="hidden lg:inline">Risk</span>
+                        </button>
+
+                        <button
+                            type="button"
                             onClick={() => setJevDrawerOpen(!jevDrawerOpen)}
                             data-testid="toggle-jev-assistant"
                             className={cn(
@@ -828,6 +874,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                     { id: 'vp', label: 'Fixed Range Volume Profile', active: chartLayers.volumeProfile, onToggle: () => toggleChartLayer('volumeProfile'), settingsKey: 'VP' as const },
                                     { id: 'delta', label: 'Delta Profile (Side-by-Side / Free)', active: showDeltaProfile, onToggle: () => setShowDeltaProfile(!showDeltaProfile), settingsKey: 'DELTA' as const },
                                     { id: 'tpo', label: 'TPO Market Profile', active: showTpoProfile, onToggle: () => setShowTpoProfile(!showTpoProfile), settingsKey: 'TPO' as const },
+                                    { id: 'sessions', label: 'LuxAlgo Trading Sessions', active: luxSessionsSettings.enabled, onToggle: () => setLuxSessionsSettings({ ...luxSessionsSettings, enabled: !luxSessionsSettings.enabled }), settingsKey: 'SESSIONS' as const },
                                     { id: 'avwap', label: 'Anchored VWAP (1σ/2σ/3σ)', active: chartLayers.avwap, onToggle: () => toggleChartLayer('avwap'), settingsKey: 'AVWAP' as const },
                                     { id: 'position', label: 'Position Simulator & Risk', active: true, onToggle: () => setActiveSettingsModal('POSITION'), settingsKey: 'POSITION' as const },
                                 ].map((item) => (
@@ -849,8 +896,18 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                 ))}
                                 <div className="flex items-center justify-between px-2 py-1.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
                                     <label className="flex items-center gap-2 cursor-pointer text-[var(--text-primary)]">
+                                        <input
+                                            type="checkbox"
+                                            checked={amtDeltaSettings.enabled}
+                                            onChange={(e) => setAmtDeltaSettings({ ...amtDeltaSettings, enabled: e.target.checked })}
+                                        />
+                                        <span>AMT Right-Scale Live Delta Strip</span>
+                                    </label>
+                                </div>
+                                <div className="flex items-center justify-between px-2 py-1.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+                                    <label className="flex items-center gap-2 cursor-pointer text-[var(--text-primary)]">
                                         <input type="checkbox" checked={showHistoricalIvWalls} onChange={(e) => setShowHistoricalIvWalls(e.target.checked)} />
-                                        <span>Historical IV Walls Overlay</span>
+                                        <span>Historical IV Walls + DVOL Overlay</span>
                                     </label>
                                 </div>
                             </Popover.Content>
@@ -1123,6 +1180,48 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                         />
                                     </div>
                                 </div>
+
+                                {/* Right Collapsible Risk & Position Sizing Drawer */}
+                                {riskDrawerOpen && (
+                                    <aside
+                                        data-testid="risk-drawer-panel"
+                                        className="fixed right-0 top-10 bottom-7 z-40 flex w-[348px] max-w-[95vw] lg:static lg:z-auto shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden transition-all duration-200 shadow-2xl lg:shadow-none"
+                                    >
+                                        <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-3">
+                                            <div className="flex items-center gap-2">
+                                                <ShieldCheck className="size-3.5 text-emerald-400" />
+                                                <span className="font-mono text-[10.5px] font-bold tracking-wide text-[var(--text-primary)]">
+                                                    RISK TERMINAL
+                                                </span>
+                                                <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1 font-mono text-[8.5px] text-[var(--text-muted)]">
+                                                    R
+                                                </span>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                data-testid="close-risk-drawer"
+                                                onClick={() => setRiskDrawerOpen(false)}
+                                                className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                                                aria-label="Close Risk Drawer"
+                                            >
+                                                <X className="size-3.5" />
+                                            </button>
+                                        </div>
+                                        <div className="flex-1 overflow-y-auto">
+                                            <RiskTerminal
+                                                selectedDrawing={selectedDrawing}
+                                                onUpdatePositionPrices={handleUpdatePositionPrices}
+                                                onSelectDrawingType={(type) => {
+                                                    if (topWorkspace !== 'CHART') setTopWorkspace('CHART');
+                                                    setActiveTool(type);
+                                                }}
+                                                onResetPosition={() => setSelectedDrawing(null)}
+                                                riskSettings={riskSettings}
+                                                onSettingsChange={handleRiskSettingsChange}
+                                            />
+                                        </div>
+                                    </aside>
+                                )}
 
                                 {/* Right Collapsible Jev Trading Analysis Assistant & Paper Risk Dock */}
                                 {jevDrawerOpen && isDesktop && (

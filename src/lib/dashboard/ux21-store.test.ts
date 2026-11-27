@@ -83,4 +83,41 @@ describe('UX21 Store Single-Source Profile Ranges', () => {
 
         unsubscribe();
     });
+
+    it('manages mutually exclusive Risk/Jev drawers, savedRiskPosition lifecycle, LuxAlgo sessions & AMT settings', () => {
+        const s = useUx21Store.getState();
+        s.setJevDrawerOpen(true);
+        expect(useUx21Store.getState().jevDrawerOpen).toBe(true);
+        expect(useUx21Store.getState().riskDrawerOpen).toBe(false);
+
+        s.toggleRiskDrawer();
+        expect(useUx21Store.getState().riskDrawerOpen).toBe(true);
+        expect(useUx21Store.getState().jevDrawerOpen).toBe(false);
+
+        const pos = {
+            drawingId: 'pos-long-1',
+            side: 'LONG' as const,
+            entry: 66_000,
+            stop: 65_200,
+            target: 68_400,
+            updatedAtMs: 1_795_000_000_000,
+        };
+        s.setSavedRiskPosition(pos);
+        expect(useUx21Store.getState().savedRiskPosition?.drawingId).toBe('pos-long-1');
+
+        const listener = vi.fn();
+        const unsub = useUx21Store.subscribe(listener);
+        s.setSavedRiskPosition({ ...pos, updatedAtMs: pos.updatedAtMs + 500 });
+        expect(listener).not.toHaveBeenCalled(); // Equality bail-out on unchanged prices/id
+        unsub();
+
+        s.clearSavedRiskPosition();
+        expect(useUx21Store.getState().savedRiskPosition).toBeNull();
+
+        s.setAmtDeltaSettings({
+            ...useUx21Store.getState().amtDeltaSettings,
+            scope: 'WEEKLY',
+        });
+        expect(useUx21Store.getState().amtDeltaSettings.scope).toBe('WEEKLY');
+    });
 });

@@ -95,16 +95,18 @@ const DeltaProfileCanvas = forwardRef<DeltaProfileHandle, DeltaProfileCanvasProp
             );
 
             // Resolve anchor spineX and horizontal growth direction (+1 rightward, -1 leftward)
+            // UX22: Keep ATTACHED_OPPOSITE_SIDE strictly deterministic when panning/zooming
+            // so the Delta Profile never teleports or flips sides near the viewport edge.
             let spineX: number;
             let growDir: 1 | -1;
 
             if (p.settings.anchorMode === 'ATTACHED_OPPOSITE_SIDE') {
                 if (p.vpSettings.placement === 'LEFT') {
-                    // VP grows rightward from boxLeft; attach Delta to the opposite side (leftward from boxLeft)
-                    if (!p.vpSettings.extendLeft && boxLeft > 16) {
+                    // VP grows rightward from boxLeft; always attach Delta back-to-back on the left side unless VP extends left
+                    if (!p.vpSettings.extendLeft) {
                         spineX = boxLeft - 1;
                         growDir = -1;
-                    } else if (!p.vpSettings.extendRight && boxRight < plotRightLimit - 16) {
+                    } else if (!p.vpSettings.extendRight) {
                         spineX = boxRight + 1;
                         growDir = 1;
                     } else {
@@ -112,11 +114,11 @@ const DeltaProfileCanvas = forwardRef<DeltaProfileHandle, DeltaProfileCanvasProp
                         growDir = -1;
                     }
                 } else {
-                    // VP grows leftward from boxRight; attach Delta to the opposite side (rightward from boxRight)
-                    if (!p.vpSettings.extendRight && boxRight < plotRightLimit - 16) {
+                    // VP grows leftward from boxRight; always attach Delta back-to-back on the right side unless VP extends right
+                    if (!p.vpSettings.extendRight) {
                         spineX = boxRight + 1;
                         growDir = 1;
-                    } else if (!p.vpSettings.extendLeft && boxLeft > 16) {
+                    } else if (!p.vpSettings.extendLeft) {
                         spineX = boxLeft - 1;
                         growDir = -1;
                     } else {

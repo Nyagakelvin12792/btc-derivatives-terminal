@@ -1,8 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchBinanceHistoryPage } from '../../../../../lib/binance/client.server';
-import { FALLBACK_SPOT_PRICE, fetchDeribitOptionChain } from '../../../../../lib/deribit/client.server';
+import {
+    FALLBACK_SPOT_PRICE,
+    fetchDeribitDvolHistory,
+    fetchDeribitOptionChain,
+} from '../../../../../lib/deribit/client.server';
 import { filterDeribitOptionsByDte, isDeribitDteFilter, type DeribitDteFilter } from '../../../../../lib/deribit/dte-filter';
-import { analyzeIvWallReactions, buildIvWallSnapshotFromContract, type IvWallSnapshotV1 } from '../../../../../lib/options/iv-walls';
+import {
+    analyzeIvWallReactions,
+    buildHistoricalDvolCorridor,
+    buildIvWallSnapshotFromContract,
+    detectObservedWallShifts,
+    type IvWallSnapshotV1,
+} from '../../../../../lib/options/iv-walls';
 import { queryIvWallSnapshots, upsertIvWallSnapshots } from '../../../../../lib/supabase/client.server';
 import { buildDemoTerrainDataContract, buildTerrainDataContract } from '../../../../../lib/terrain/engine';
 
@@ -35,10 +45,11 @@ export async function GET(request: NextRequest) {
     const rawLimit = Number(request.nextUrl.searchParams.get('limit') ?? '168');
     const limit = Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 720 ? rawLimit : 168;
 
-    const [{ rows: storedRows, source: storageSource }, current, klines] = await Promise.all([
+    const [{ rows: storedRows, source: storageSource }, current, klines, dvolCandles] = await Promise.all([
         queryIvWallSnapshots(dteParam, limit),
         buildLiveOrFallbackSnapshot(dteParam, now),
-        fetchBinanceHistoryPage('1h', Math.min(200, limit + 12)).catch(() => null),
+        fetchBinanceHistoryPage('1h', Math.min(240, limit + 24)).catch(() => null),
+        fetchDeribitDvolHistory(Math.min(720, Math.max(48, limit)), 3600, now.getTime()).catch(() => []),
     ]);
 
     if (current.source === 'DERIBIT_LIVE') {
@@ -56,7 +67,9 @@ export async function GET(request: NextRequest) {
         .slice(-limit);
 
     const candles = klines?.candles ?? [];
-    const reactions = analyzeIvWallReactions(candles, snapshots);
+    const dvolCorridor = buildHistoricalDvolCorridor(candles, dvolCandles, dteParam);
+    const wallShifts = detectObservedWallShifts(snapshots);
+    const reactions = analyzeIvWallReactions(candles, snapshots, dvolCorridor);
 
     return NextResponse.json(
         {
@@ -64,6 +77,8 @@ export async function GET(request: NextRequest) {
             current,
             snapshots,
             reactions,
+            dvolCorridor,
+            wallShifts,
             storageSource,
             fetchedAt: now.toISOString(),
         },

@@ -11,6 +11,7 @@ import {
     HistogramSeries,
     LineSeries,
     LineStyle,
+    LineType,
     type IChartApi,
     type IPriceLine,
     type ISeriesApi,
@@ -26,7 +27,9 @@ import { JumpToLatestIcon } from '../icons/TerminalIcons';
 import { computeMultiBandAvwapFromPrefixSums } from '../../lib/indicators/avwap-prefix-sums';
 import {
     buildIvWallSnapshotFromContract,
+    type HistoricalDvolPoint,
     type IvWallHistoricalAnalysisV1,
+    type IvWallShiftEventV1,
     type IvWallSnapshotV1,
 } from '../../lib/options/iv-walls';
 import {
@@ -100,7 +103,10 @@ import { resolveRightEdgeLabels } from '../../lib/market-structure/label-layout'
 import type { OverlayDensityMode, PriceScaleFitMode } from '../../lib/ui/design-tokens';
 import FixedRangeVolumeProfileCanvas, { type FixedRangeVolumeProfileHandle } from './FixedRangeVolumeProfileCanvas';
 import TradingSessionsOverlay, { type TradingSessionsOverlayHandle } from './TradingSessionsOverlay';
-import { calculateTradingSessions } from '../../lib/orderflow/trading-sessions';
+import { calculateLuxSessions, calculateTradingSessions } from '../../lib/orderflow/trading-sessions';
+import ChartStudyLegend from './ChartStudyLegend';
+import RightScaleAmtDeltaStrip, { type RightScaleAmtDeltaStripHandle } from './RightScaleAmtDeltaStrip';
+import { calculateAmtDeltaTape, type AmtDeltaTapeResult } from '../../lib/indicators/amt-delta-tape';
 import TerminalChartLoader from './TerminalChartLoader';
 import type { FootprintZoomLevel } from './FootprintChartOverlay';
 import type { LiquidityDensityMode } from '../../lib/binance/liquidity-surface-contracts';
@@ -170,7 +176,7 @@ interface MarketStructureChartProps {
     onActiveToolChange: (tool: ChartTool) => void;
     selectedDrawing?: DrawingObject | null;
     onSelectedDrawingChange?: (drawing: DrawingObject | null) => void;
-    onRegisterPositionUpdater?: (updater: ((prices: PositionPrices) => void) | null) => void;
+    onRegisterPositionUpdater?: (updater: ((prices: PositionPrices, drawingId?: string) => void) | null) => void;
     riskSettings?: PositionRiskSettings;
     trueFlowSnapshot?: TrueFlowSnapshotV1 | null;
     priceScaleFit?: PriceScaleFitMode;
@@ -342,6 +348,8 @@ export default function MarketStructureChart({
     const lowerBand3SeriesRef = useRef<LineSeriesApi | null>(null);
     const histCallWallSeriesRef = useRef<LineSeriesApi | null>(null);
     const histPutWallSeriesRef = useRef<LineSeriesApi | null>(null);
+    const dvolUpperSeriesRef = useRef<LineSeriesApi | null>(null);
+    const dvolLowerSeriesRef = useRef<LineSeriesApi | null>(null);
     const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
     const chartHostRectRef = useRef<{ left: number; top: number; width: number; height: number }>({
         left: 0, top: 0, width: 800, height: 460,
@@ -353,6 +361,10 @@ export default function MarketStructureChart({
     const deltaCanvasRef = useRef<DeltaProfileHandle | null>(null);
     const tpoDeltaCanvasRef = useRef<TpoAndDeltaHandle | null>(null);
     const sessionsCanvasRef = useRef<TradingSessionsOverlayHandle | null>(null);
+    const amtStripRef = useRef<RightScaleAmtDeltaStripHandle | null>(null);
+    const amtDataRef = useRef<AmtDeltaTapeResult | null>(null);
+    const initialZoomRevealDoneRef = useRef<boolean>(false);
+    const zoomAnimRafRef = useRef<number | null>(null);
     const gammaTopRef = useRef<HTMLDivElement | null>(null);
     const gammaBottomRef = useRef<HTMLDivElement | null>(null);
     const callWallBannerRef = useRef<HTMLDivElement | null>(null);
@@ -360,11 +372,8 @@ export default function MarketStructureChart({
     const maxPainBannerRef = useRef<HTMLDivElement | null>(null);
     const avwapAnchorRef = useRef<HTMLDivElement | null>(null);
     const vpHandlesBoxRef = useRef<HTMLDivElement | null>(null);
-    const vpHudRef = useRef<HTMLDivElement | null>(null);
     const deltaHandlesBoxRef = useRef<HTMLDivElement | null>(null);
-    const deltaHudRef = useRef<HTMLDivElement | null>(null);
     const tpoHandlesBoxRef = useRef<HTMLDivElement | null>(null);
-    const tpoHudRef = useRef<HTMLDivElement | null>(null);
     const ohlcOpenRef = useRef<HTMLElement | null>(null);
     const ohlcHighRef = useRef<HTMLElement | null>(null);
     const ohlcLowRef = useRef<HTMLElement | null>(null);
@@ -502,6 +511,10 @@ export default function MarketStructureChart({
         storeDeltaRange,
         setDeltaRange,
         deltaActionRequest,
+        luxSessionsSettings,
+        amtDeltaSettings,
+        setAmtDeltaSettings,
+        setSavedRiskPosition,
         setActiveSettingsModal,
     } = useUx21Store(
         useShallow((s) => ({
@@ -530,6 +543,10 @@ export default function MarketStructureChart({
             storeDeltaRange: s.deltaRange,
             setDeltaRange: s.setDeltaRange,
             deltaActionRequest: s.deltaActionRequest,
+            luxSessionsSettings: s.luxSessionsSettings,
+            amtDeltaSettings: s.amtDeltaSettings,
+            setAmtDeltaSettings: s.setAmtDeltaSettings,
+            setSavedRiskPosition: s.setSavedRiskPosition,
             setActiveSettingsModal: s.setActiveSettingsModal,
         })),
     );
@@ -540,7 +557,15 @@ export default function MarketStructureChart({
     const tpoLocalRange = storeTpoRange;
     const setTpoLocalRange = setTpoRange;
     const [avwapSettings, setAvwapSettings] = useState<AvwapSettings>(() => loadPersistedAvwapSettings());
-    const [ivHistory, setIvHistory] = useState<{ snapshots: IvWallSnapshotV1[]; reactions: IvWallHistoricalAnalysisV1 } | null>(null);
+    const [ivHistory, setIvHistory] = useState<{
+        snapshots: IvWallSnapshotV1[];
+        reactions: IvWallHistoricalAnalysisV1;
+        dvolCorridor?: HistoricalDvolPoint[];
+        wallShifts?: IvWallShiftEventV1[];
+    } | null>(null);
+    const [loaderExiting, setLoaderExiting] = useState(false);
+    const [loaderMounted, setLoaderMounted] = useState(true);
+    const [chartRevealActive, setChartRevealActive] = useState(false);
     useEffect(() => {
         setAvwapSettings(storeAvwapSettings);
     }, [storeAvwapSettings]);
@@ -576,25 +601,37 @@ export default function MarketStructureChart({
     const pendingDrawingDragPointRef = useRef<{ clientX: number; clientY: number } | null>(null);
 
     useEffect(() => {
-        if (typeof window === 'undefined') return;
+        if (drawingDrag || typeof window === 'undefined') return;
         try {
             window.localStorage.setItem('btc-terminal-drawings-v1', JSON.stringify(drawings));
         } catch {
             // ignore
         }
-    }, [drawings]);
+    }, [drawings, drawingDrag]);
 
     useEffect(() => {
         const found = drawings.find((d) => d.id === selectedDrawingId) ?? null;
         onSelectedDrawingChange?.(found);
-    }, [drawings, onSelectedDrawingChange, selectedDrawingId]);
+        if (!drawingDrag && found && isPositionType(found.type) && found.position) {
+            setSavedRiskPosition({
+                drawingId: found.id,
+                side: found.type === 'long-position' ? 'LONG' : 'SHORT',
+                entry: found.position.entry,
+                stop: found.position.stop,
+                target: found.position.target,
+                updatedAtMs: Date.now(),
+            });
+        }
+    }, [drawingDrag, drawings, onSelectedDrawingChange, selectedDrawingId, setSavedRiskPosition]);
 
     useEffect(() => {
         if (!onRegisterPositionUpdater) return;
-        onRegisterPositionUpdater((prices: PositionPrices) => {
+        onRegisterPositionUpdater((prices: PositionPrices, drawingId?: string) => {
+            const targetId = drawingId ?? selectedDrawingId;
+            if (!targetId) return;
             setDrawings((current) => {
                 const next = current.map((d) => {
-                    if (d.id !== selectedDrawingId || !isPositionType(d.type) || !d.position) return d;
+                    if (d.id !== targetId || !isPositionType(d.type) || !d.position) return d;
                     const nextPoints = d.points.map((pt) => ({ ...pt, price: prices.entry }));
                     return {
                         ...d,
@@ -879,19 +916,43 @@ export default function MarketStructureChart({
     );
     useEffect(() => {
         let active = true;
-        fetch(`/api/options/iv-walls/history?dte=${encodeURIComponent(dteFilter)}&limit=168`)
-            .then((r) => (r.ok ? r.json() : null))
-            .then((json: { snapshots?: IvWallSnapshotV1[]; reactions?: IvWallHistoricalAnalysisV1 } | null) => {
-                if (active && json?.snapshots) {
-                    setIvHistory({
-                        snapshots: json.snapshots,
-                        reactions: json.reactions ?? { events: [], totalTests: 0, heldCount: 0, wallHoldRatePct: 0 },
-                    });
-                }
-            })
-            .catch(() => {});
+        let retryTimer: ReturnType<typeof setTimeout> | null = null;
+        const fetchHistory = (allowRetry: boolean) => {
+            fetch(`/api/options/iv-walls/history?dte=${encodeURIComponent(dteFilter)}&limit=168`)
+                .then((r) => (r.ok ? r.json() : null))
+                .then((json: {
+                    snapshots?: IvWallSnapshotV1[];
+                    reactions?: IvWallHistoricalAnalysisV1;
+                    dvolCorridor?: HistoricalDvolPoint[];
+                    wallShifts?: IvWallShiftEventV1[];
+                } | null) => {
+                    if (!active) return;
+                    if (json?.snapshots) {
+                        setIvHistory({
+                            snapshots: json.snapshots,
+                            reactions: json.reactions ?? { events: [], totalTests: 0, heldCount: 0, wallHoldRatePct: 0 },
+                            dvolCorridor: json.dvolCorridor ?? [],
+                            wallShifts: json.wallShifts ?? [],
+                        });
+                    }
+                    if (allowRetry && (!json || (json.dvolCorridor ?? []).length === 0)) {
+                        retryTimer = setTimeout(() => {
+                            if (active) fetchHistory(false);
+                        }, 2500);
+                    }
+                })
+                .catch(() => {
+                    if (active && allowRetry) {
+                        retryTimer = setTimeout(() => {
+                            if (active) fetchHistory(false);
+                        }, 2500);
+                    }
+                });
+        };
+        fetchHistory(true);
         return () => {
             active = false;
+            if (retryTimer !== null) clearTimeout(retryTimer);
         };
     }, [dteFilter]);
     const selectedStartTime = bars[profileStartIndex] ? Number(bars[profileStartIndex].time) : null;
@@ -1259,6 +1320,10 @@ export default function MarketStructureChart({
         const onHostPointerDown = () => {
             isDraggingChartRef.current = true;
             userInteractedScaleRef.current = true;
+            if (zoomAnimRafRef.current !== null) {
+                cancelAnimationFrame(zoomAnimRafRef.current);
+                zoomAnimRafRef.current = null;
+            }
         };
         const onHostPointerMove = () => {
             // Repaints FRVP, Delta, TPO, Sessions & option walls at 60-120 FPS during BOTH X-pan and Y-price-scale drags
@@ -1268,6 +1333,10 @@ export default function MarketStructureChart({
         };
         const onHostWheel = () => {
             userInteractedScaleRef.current = true;
+            if (zoomAnimRafRef.current !== null) {
+                cancelAnimationFrame(zoomAnimRafRef.current);
+                zoomAnimRafRef.current = null;
+            }
             scheduleImperativePaint();
             if (wheelSettleTimerRef.current !== null) clearTimeout(wheelSettleTimerRef.current);
             wheelSettleTimerRef.current = setTimeout(() => {
@@ -1320,12 +1389,20 @@ export default function MarketStructureChart({
             priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
         });
         const histCallWallSeries = chart.addSeries(LineSeries, {
-            color: '#F0B90B', lineWidth: 2, lineStyle: LineStyle.Dashed,
+            color: '#F0B90B', lineWidth: 2, lineStyle: LineStyle.Solid, lineType: LineType.WithSteps,
             priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: true,
         });
         const histPutWallSeries = chart.addSeries(LineSeries, {
-            color: '#38BDF8', lineWidth: 2, lineStyle: LineStyle.Dashed,
+            color: '#38BDF8', lineWidth: 2, lineStyle: LineStyle.Solid, lineType: LineType.WithSteps,
             priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: true,
+        });
+        const dvolUpperSeries = chart.addSeries(LineSeries, {
+            color: 'rgba(240, 185, 11, 0.52)', lineWidth: 1, lineStyle: LineStyle.Dashed, lineType: LineType.WithSteps,
+            priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+        });
+        const dvolLowerSeries = chart.addSeries(LineSeries, {
+            color: 'rgba(56, 189, 248, 0.52)', lineWidth: 1, lineStyle: LineStyle.Dashed, lineType: LineType.WithSteps,
+            priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
         });
         const seriesMarkersPlugin = createSeriesMarkers(candles, []);
         const refreshCachedRects = () => {
@@ -1425,6 +1502,8 @@ export default function MarketStructureChart({
         lowerBand3SeriesRef.current = lowerBand3;
         histCallWallSeriesRef.current = histCallWallSeries;
         histPutWallSeriesRef.current = histPutWallSeries;
+        dvolUpperSeriesRef.current = dvolUpperSeries;
+        dvolLowerSeriesRef.current = dvolLowerSeries;
         markersPluginRef.current = seriesMarkersPlugin;
         refreshCachedRects();
         const observer = new ResizeObserver(() => {
@@ -1447,6 +1526,10 @@ export default function MarketStructureChart({
             if (overlayFrameRef.current !== null) cancelAnimationFrame(overlayFrameRef.current);
             if (imperativeRafRef.current !== null) cancelAnimationFrame(imperativeRafRef.current);
             if (pendingHoverRafRef.current !== null) cancelAnimationFrame(pendingHoverRafRef.current);
+            if (zoomAnimRafRef.current !== null) {
+                cancelAnimationFrame(zoomAnimRafRef.current);
+                zoomAnimRafRef.current = null;
+            }
             if (wheelSettleTimerRef.current !== null) clearTimeout(wheelSettleTimerRef.current);
             chart.remove(); priceChartRef.current = null; priceSeriesRef.current = null;
             boundsSeriesRef.current = null; priceLinesRef.current = [];
@@ -1455,6 +1538,7 @@ export default function MarketStructureChart({
             upperBand2SeriesRef.current = null; lowerBand2SeriesRef.current = null;
             upperBand3SeriesRef.current = null; lowerBand3SeriesRef.current = null;
             histCallWallSeriesRef.current = null; histPutWallSeriesRef.current = null;
+            dvolUpperSeriesRef.current = null; dvolLowerSeriesRef.current = null;
             markersPluginRef.current = null;
         };
     }, [hasChartData, writeOhlcPill]);
@@ -1551,7 +1635,42 @@ export default function MarketStructureChart({
             } else {
                 isManualPriceScaleRef.current = false;
                 chart.priceScale('right').setAutoScale(true);
-                showRecentBars(chart, bars.length);
+                const reducedMotion =
+                    typeof window !== 'undefined' &&
+                    typeof window.matchMedia === 'function' &&
+                    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                if (!initialZoomRevealDoneRef.current && !userInteractedScaleRef.current && !reducedMotion && bars.length > 20) {
+                    initialZoomRevealDoneRef.current = true;
+                    const targetFrom = Math.max(0, bars.length - INITIAL_VISIBLE_BAR_COUNT);
+                    const targetTo = Math.max(1, bars.length - 1) + 5;
+                    const startFrom = Math.max(0, targetFrom - Math.round(INITIAL_VISIBLE_BAR_COUNT * 0.36));
+                    const startTo = targetTo + 8;
+                    if (zoomAnimRafRef.current !== null) cancelAnimationFrame(zoomAnimRafRef.current);
+                    const startTs = performance.now();
+                    const durationMs = 360;
+                    const step = (nowTs: number) => {
+                        const c = priceChartRef.current;
+                        if (!c || userInteractedScaleRef.current) {
+                            zoomAnimRafRef.current = null;
+                            return;
+                        }
+                        const t = Math.min(1, (nowTs - startTs) / durationMs);
+                        const eased = 1 - (1 - t) ** 3;
+                        const curFrom = startFrom + (targetFrom - startFrom) * eased;
+                        const curTo = startTo + (targetTo - startTo) * eased;
+                        c.timeScale().setVisibleLogicalRange({ from: curFrom, to: curTo });
+                        if (t < 1) {
+                            zoomAnimRafRef.current = requestAnimationFrame(step);
+                        } else {
+                            zoomAnimRafRef.current = null;
+                        }
+                    };
+                    chart.timeScale().setVisibleLogicalRange({ from: startFrom, to: startTo });
+                    zoomAnimRafRef.current = requestAnimationFrame(step);
+                } else {
+                    initialZoomRevealDoneRef.current = true;
+                    showRecentBars(chart, bars.length);
+                }
             }
         } else if (didPrependHistory && bars.length > previousCount) {
             const prependShift = nearestBarIndex(bars, prevFirstSec);
@@ -1680,69 +1799,169 @@ export default function MarketStructureChart({
     const lastBarTime = bars[bars.length - 1]?.time;
     const barCount = bars.length;
 
-    // Historical IV Walls stepped trace projected across chart bar timestamps
+    // Smooth loader cross-fade + zoom-into-fit reveal when chart candles first hydrate
+    useEffect(() => {
+        if (!hasChartData) {
+            setLoaderExiting(false);
+            setLoaderMounted(true);
+            setChartRevealActive(false);
+            return;
+        }
+        setLoaderExiting(true);
+        setChartRevealActive(true);
+        const exitTimer = window.setTimeout(() => {
+            setLoaderMounted(false);
+        }, 280);
+        const revealTimer = window.setTimeout(() => {
+            setChartRevealActive(false);
+        }, 460);
+        return () => {
+            window.clearTimeout(exitTimer);
+            window.clearTimeout(revealTimer);
+        };
+    }, [hasChartData]);
+
+    // Hybrid Historical IV Walls: stepped observed OI walls strictly forward + Deribit DVOL +-1 sigma corridor
     useEffect(() => {
         const callSeries = histCallWallSeriesRef.current;
         const putSeries = histPutWallSeriesRef.current;
+        const dvolUpper = dvolUpperSeriesRef.current;
+        const dvolLower = dvolLowerSeriesRef.current;
         const currentBars = barsRef.current;
-        if (!callSeries || !putSeries || !currentBars.length) return;
-        const shouldShow = (showHistoricalIvWalls || ivWallsOnlyMode) && ivHistory?.snapshots.length;
+        if (!callSeries || !putSeries || !dvolUpper || !dvolLower || !currentBars.length) return;
+        const shouldShow = (showHistoricalIvWalls || ivWallsOnlyMode) && ivHistory;
         if (!shouldShow || !ivHistory) {
             callSeries.setData([]);
             putSeries.setData([]);
+            dvolUpper.setData([]);
+            dvolLower.setData([]);
             return;
         }
-        const snaps = [...ivHistory.snapshots].sort((a, b) => a.timestampMs - b.timestampMs);
-        let sIdx = 0;
+
+        const snaps = [...(ivHistory.snapshots ?? [])].sort((a, b) => a.timestampMs - b.timestampMs);
         const callPts: Array<{ time: DemoMarketBar['time']; value: number }> = [];
         const putPts: Array<{ time: DemoMarketBar['time']; value: number }> = [];
-        for (const bar of currentBars) {
-            const barMs = Number(bar.time) * 1000;
-            while (sIdx + 1 < snaps.length && snaps[sIdx + 1].timestampMs <= barMs) sIdx++;
-            const active = snaps[sIdx];
-            if (!active) continue;
-            if (active.callIvWall > 0) callPts.push({ time: bar.time, value: active.callIvWall });
-            if (active.putIvWall > 0) putPts.push({ time: bar.time, value: active.putIvWall });
+
+        if (snaps.length > 0) {
+            const firstSnapMs = snaps[0].timestampMs;
+            let sIdx = 0;
+            for (const bar of currentBars) {
+                const rawTime = Number(bar.time);
+                const barMs = rawTime > 1e11 ? rawTime : rawTime * 1000;
+                if (barMs < firstSnapMs) continue; // Strict forward projection only
+                while (sIdx + 1 < snaps.length && snaps[sIdx + 1].timestampMs <= barMs) sIdx++;
+                const active = snaps[sIdx];
+                if (!active) continue;
+                if (active.callIvWall > 0) callPts.push({ time: bar.time, value: active.callIvWall });
+                if (active.putIvWall > 0) putPts.push({ time: bar.time, value: active.putIvWall });
+            }
         }
         callSeries.setData(callPts);
         putSeries.setData(putPts);
+
+        const corridor = [...(ivHistory.dvolCorridor ?? [])].sort((a, b) => a.timestampMs - b.timestampMs);
+        const dvolUpPts: Array<{ time: DemoMarketBar['time']; value: number }> = [];
+        const dvolLowPts: Array<{ time: DemoMarketBar['time']; value: number }> = [];
+        if (corridor.length > 0) {
+            const firstDvolMs = corridor[0].timestampMs;
+            let dIdx = 0;
+            for (const bar of currentBars) {
+                const rawTime = Number(bar.time);
+                const barMs = rawTime > 1e11 ? rawTime : rawTime * 1000;
+                if (barMs < firstDvolMs) continue;
+                while (dIdx + 1 < corridor.length && corridor[dIdx + 1].timestampMs <= barMs) dIdx++;
+                const pt = corridor[dIdx];
+                if (!pt) continue;
+                if (pt.upper1Sigma > 0) dvolUpPts.push({ time: bar.time, value: pt.upper1Sigma });
+                if (pt.lower1Sigma > 0) dvolLowPts.push({ time: bar.time, value: pt.lower1Sigma });
+            }
+        }
+        dvolUpper.setData(dvolUpPts);
+        dvolLower.setData(dvolLowPts);
     }, [barCount, firstBarTime, lastBarTime, ivHistory, ivWallsOnlyMode, showHistoricalIvWalls]);
 
-    // Native Strategy Trade Markers (clean on-candle labels with zero drawing clutter)
+    // Native Strategy + Historical IV Wall Shift & Reaction Markers
     useEffect(() => {
         const plugin = markersPluginRef.current;
         if (!plugin || !bars.length) return;
-        if (!showStrategyMarkers || strategyMarkers.length === 0) {
-            plugin.setMarkers([]);
-            return;
-        }
         const markers: SeriesMarker<Time>[] = [];
         const firstTime = Number(bars[0].time);
         const lastTime = Number(bars[bars.length - 1].time);
-        for (const m of strategyMarkers) {
-            if (m.time < firstTime - 86_400 || m.time > lastTime + 86_400) continue;
-            const nearest = bars[nearestBarIndex(bars, m.time)];
-            if (!nearest) continue;
-            const isLongEntry = m.type === 'LONG_ENTRY';
-            const isShortEntry = m.type === 'SHORT_ENTRY';
-            const isWin = m.type === 'TP1' || m.type === 'TP2';
-            markers.push({
-                time: nearest.time,
-                position: isLongEntry ? 'belowBar' : isShortEntry ? 'aboveBar' : isWin ? 'aboveBar' : 'belowBar',
-                color: isLongEntry || isWin ? '#0ECB81' : m.type === 'SL' || isShortEntry ? '#F6465D' : '#F0B90B',
-                shape: isLongEntry ? 'arrowUp' : isShortEntry ? 'arrowDown' : 'circle',
-                text: m.pnlUsd !== undefined ? `${m.label} (${m.pnlUsd >= 0 ? '+' : ''}$${m.pnlUsd.toFixed(0)})` : m.label,
-            });
+
+        if (showStrategyMarkers && strategyMarkers.length > 0) {
+            for (const m of strategyMarkers) {
+                if (m.time < firstTime - 86_400 || m.time > lastTime + 86_400) continue;
+                const nearest = bars[nearestBarIndex(bars, m.time)];
+                if (!nearest) continue;
+                const isLongEntry = m.type === 'LONG_ENTRY';
+                const isShortEntry = m.type === 'SHORT_ENTRY';
+                const isWin = m.type === 'TP1' || m.type === 'TP2';
+                markers.push({
+                    time: nearest.time,
+                    position: isLongEntry ? 'belowBar' : isShortEntry ? 'aboveBar' : isWin ? 'aboveBar' : 'belowBar',
+                    color: isLongEntry || isWin ? '#0ECB81' : m.type === 'SL' || isShortEntry ? '#F6465D' : '#F0B90B',
+                    shape: isLongEntry ? 'arrowUp' : isShortEntry ? 'arrowDown' : 'circle',
+                    text: m.pnlUsd !== undefined ? `${m.label} (${m.pnlUsd >= 0 ? '+' : ''}$${m.pnlUsd.toFixed(0)})` : m.label,
+                });
+            }
         }
+
+        if ((showHistoricalIvWalls || ivWallsOnlyMode) && ivHistory) {
+            const shifts = (ivHistory.wallShifts ?? []).slice(-6);
+            for (const sh of shifts) {
+                const sec = Math.floor(sh.timestampMs / 1000);
+                if (sec < firstTime - 86_400 || sec > lastTime + 86_400) continue;
+                const nearest = bars[nearestBarIndex(bars, sec)];
+                if (!nearest) continue;
+                const upShift = sh.deltaStrike > 0;
+                const wallShort = sh.wallType === 'CALL_IV_WALL' ? 'C-WALL' : 'P-WALL';
+                markers.push({
+                    time: nearest.time,
+                    position: sh.wallType === 'CALL_IV_WALL' ? 'aboveBar' : 'belowBar',
+                    color: '#F0B90B',
+                    shape: upShift ? 'arrowUp' : 'arrowDown',
+                    text: `${wallShort} ${upShift ? '↑' : '↓'} $${Math.round(sh.nextStrike / 1000)}k`,
+                });
+            }
+
+            const recentEvents = (ivHistory.reactions?.events ?? []).slice(-12);
+            for (const ev of recentEvents) {
+                const sec = Math.floor(ev.timestampMs / 1000);
+                if (sec < firstTime - 86_400 || sec > lastTime + 86_400) continue;
+                const nearest = bars[nearestBarIndex(bars, sec)];
+                if (!nearest) continue;
+                const isCall = ev.wallType === 'CALL_IV_WALL';
+                const shortLabel =
+                    ev.reaction === 'SWEEP_RECLAIM'
+                        ? 'SWEEP'
+                        : ev.reaction === 'BOUNCE'
+                          ? 'HOLD'
+                          : 'BREAK';
+                markers.push({
+                    time: nearest.time,
+                    position: isCall ? 'aboveBar' : 'belowBar',
+                    color:
+                        ev.reaction === 'BREAKOUT_CLOSE'
+                            ? '#F43F5E'
+                            : ev.reaction === 'SWEEP_RECLAIM'
+                              ? '#06B6D4'
+                              : '#10B981',
+                    shape: isCall ? 'arrowDown' : 'arrowUp',
+                    text: `${isCall ? 'C' : 'P'} ${shortLabel}`,
+                });
+            }
+        }
+
         markers.sort((a, b) => Number(a.time) - Number(b.time));
         plugin.setMarkers(markers);
-    }, [bars, showStrategyMarkers, strategyMarkers]);
+    }, [bars, ivHistory, ivWallsOnlyMode, showHistoricalIvWalls, showStrategyMarkers, strategyMarkers]);
 
     const paintImperativeOverlays = useCallback(() => {
         vpCanvasRef.current?.draw();
         deltaCanvasRef.current?.draw();
         tpoDeltaCanvasRef.current?.draw();
         sessionsCanvasRef.current?.draw();
+        amtStripRef.current?.draw();
 
         const chart = priceChartRef.current;
         const candles = priceSeriesRef.current;
@@ -1830,9 +2049,9 @@ export default function MarketStructureChart({
             }
         };
 
-        syncBoxElements(vpHandlesBoxRef.current, vpHudRef.current, projectBoxX(d.profileStartIndex, d.profileEndIndex, d.extendLeft, d.extendRight));
-        syncBoxElements(deltaHandlesBoxRef.current, deltaHudRef.current, projectBoxX(d.deltaStartIndex, d.deltaEndIndex, d.deltaExtendLeft, d.deltaExtendRight));
-        syncBoxElements(tpoHandlesBoxRef.current, tpoHudRef.current, projectBoxX(d.tpoStartIndex, d.tpoEndIndex, d.tpoExtendLeft, d.tpoExtendRight));
+        syncBoxElements(vpHandlesBoxRef.current, null, projectBoxX(d.profileStartIndex, d.profileEndIndex, d.extendLeft, d.extendRight));
+        syncBoxElements(deltaHandlesBoxRef.current, null, projectBoxX(d.deltaStartIndex, d.deltaEndIndex, d.deltaExtendLeft, d.deltaExtendRight));
+        syncBoxElements(tpoHandlesBoxRef.current, null, projectBoxX(d.tpoStartIndex, d.tpoEndIndex, d.tpoExtendLeft, d.tpoExtendRight));
     }, []);
 
     paintImperativeRef.current = paintImperativeOverlays;
@@ -2496,6 +2715,20 @@ export default function MarketStructureChart({
     }, []);
 
     const sessions = useMemo(() => calculateTradingSessions(bars.slice(-360)), [bars]);
+    const luxSessionsTfKey = timeframe.toLowerCase() as keyof typeof luxSessionsSettings.visibleTimeframes;
+    const luxVisibleForTf = luxSessionsSettings.visibleTimeframes[luxSessionsTfKey] ?? true;
+    const luxSessionsResult = useMemo(
+        () =>
+            luxSessionsSettings.enabled && luxVisibleForTf
+                ? calculateLuxSessions(bars.slice(-1500), luxSessionsSettings)
+                : null,
+        [bars, luxSessionsSettings, luxVisibleForTf],
+    );
+    const amtSnapshot = useMemo(
+        () => (amtDeltaSettings.enabled ? calculateAmtDeltaTape(bars, amtDeltaSettings) : null),
+        [bars, amtDeltaSettings],
+    );
+    amtDataRef.current = amtSnapshot;
 
     const handleSelectVpApproach = useCallback((mode: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD') => {
         setVpApproachMode(mode);
@@ -2638,8 +2871,18 @@ export default function MarketStructureChart({
                 setHistory((h) => pushHistory(h, current));
                 return next;
             });
-            setSelectedDrawingId(null);
+            setSelectedDrawingId(newDrawing.id);
             setSelectedObject(null);
+            if (newDrawing.position) {
+                setSavedRiskPosition({
+                    drawingId: newDrawing.id,
+                    side: tool === 'long-position' ? 'LONG' : 'SHORT',
+                    entry: newDrawing.position.entry,
+                    stop: newDrawing.position.stop,
+                    target: newDrawing.position.target,
+                    updatedAtMs: Date.now(),
+                });
+            }
             setLastDeletedDrawing(null);
             setDrawingStatus(`${drawingLabel(tool)} added`);
             if (!keepDrawing) onActiveToolChange('cursor');
@@ -2788,8 +3031,8 @@ export default function MarketStructureChart({
 
     useEffect(() => {
         if (!drawingDrag) return;
-        const move = (event: PointerEvent) => {
-            const point = drawingPointFromClient(event.clientX, event.clientY);
+        const applyPoint = (clientX: number, clientY: number) => {
+            const point = drawingPointFromClient(clientX, clientY);
             if (!point) return;
             const tfSec = TIMEFRAME_SECONDS[timeframe];
             const currentLogical = timeToLogicalIndex(barTimes, point.time, tfSec) ?? nearestBarIndex(bars, point.time);
@@ -2812,9 +3055,24 @@ export default function MarketStructureChart({
                 priceDelta,
                 shiftTime,
             });
-            setDrawings((current) => current.map((d) => d.id === drawingDrag.drawingId ? updatedDrawing : d));
+            setDrawings((current) => current.map((d) => (d.id === drawingDrag.drawingId ? updatedDrawing : d)));
         };
-        const up = () => {
+        const move = (event: PointerEvent) => {
+            pendingDrawingDragPointRef.current = { clientX: event.clientX, clientY: event.clientY };
+            if (drawingDragRafRef.current !== null) return;
+            drawingDragRafRef.current = requestAnimationFrame(() => {
+                drawingDragRafRef.current = null;
+                const pending = pendingDrawingDragPointRef.current;
+                if (pending) applyPoint(pending.clientX, pending.clientY);
+            });
+        };
+        const up = (event: PointerEvent) => {
+            if (drawingDragRafRef.current !== null) {
+                cancelAnimationFrame(drawingDragRafRef.current);
+                drawingDragRafRef.current = null;
+            }
+            applyPoint(event.clientX, event.clientY);
+            pendingDrawingDragPointRef.current = null;
             setDrawingDrag(null);
             setDrawingStatus('Drawing updated');
         };
@@ -2823,6 +3081,10 @@ export default function MarketStructureChart({
         return () => {
             window.removeEventListener('pointermove', move);
             window.removeEventListener('pointerup', up);
+            if (drawingDragRafRef.current !== null) {
+                cancelAnimationFrame(drawingDragRafRef.current);
+                drawingDragRafRef.current = null;
+            }
         };
     }, [barTimes, bars, drawingDrag, drawingPointFromClient, timeframe]);
 
@@ -2918,11 +3180,13 @@ export default function MarketStructureChart({
 
     if (!bars.length) {
         return (
-            <TerminalChartLoader
-                feedState={marketFeed.state}
-                isOffline={marketFeed.state === 'OFFLINE'}
-                onOpenDemo={() => useTerminalStore.getState().setDataMode('DEMO')}
-            />
+            <div className="relative h-full w-full min-h-[240px] flex-1">
+                <TerminalChartLoader
+                    feedState={marketFeed.state}
+                    isOffline={marketFeed.state === 'OFFLINE'}
+                    onOpenDemo={() => useTerminalStore.getState().setDataMode('DEMO')}
+                />
+            </div>
         );
     }
 
@@ -3026,7 +3290,10 @@ export default function MarketStructureChart({
 
             <div
                 ref={chartSurfaceRef}
-                className="relative min-h-[240px] min-w-0 flex-1 overflow-hidden"
+                className={cn(
+                    'relative min-h-[240px] min-w-0 flex-1 overflow-hidden',
+                    chartRevealActive && 'ux22-chart-reveal',
+                )}
                 role="group"
                 aria-label={`${dataMode === 'LIVE' ? 'Live' : 'Demo'} BTC price chart with options structure overlays`}
                 data-drawing-count={drawings.length}
@@ -3038,6 +3305,15 @@ export default function MarketStructureChart({
                     className="absolute inset-0"
                     onPointerDown={handleBlankChartPointerDown}
                 />
+                {loaderMounted && (
+                    <TerminalChartLoader
+                        feedState={marketFeed.state}
+                        isOffline={marketFeed.state === 'OFFLINE'}
+                        onOpenDemo={() => useTerminalStore.getState().setDataMode('DEMO')}
+                        exiting={loaderExiting}
+                        historyLoadedCount={bars.length}
+                    />
+                )}
                 {latestBar && <div className="pointer-events-none absolute left-3 top-2 z-40 flex max-w-[54%] items-center gap-2 overflow-hidden whitespace-nowrap rounded bg-[var(--bg-canvas)]/90 border border-[var(--border-subtle)] px-2.5 py-1 font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
                     <span>O <b ref={ohlcOpenRef} className="text-[var(--text-primary)]" /></span>
                     <span>H <b ref={ohlcHighRef} className="text-[var(--bull)]" /></span>
@@ -3045,12 +3321,59 @@ export default function MarketStructureChart({
                     <span>C <b ref={ohlcCloseRef} className="text-sky-400" /></span>
                     <span ref={ohlcDeltaRef} />
                     {(ivWallsOnlyMode || showHistoricalIvWalls) && (
-                        <span className="ml-2 pl-2 border-l border-[var(--border-subtle)] text-[var(--gold)]">
-                            IV Call ${Math.round(ivWallSnapshot.callIvWall).toLocaleString()} · Put ${Math.round(ivWallSnapshot.putIvWall).toLocaleString()}
-                            {ivHistory && ivHistory.reactions.totalTests > 0 ? ` · ${ivHistory.reactions.wallHoldRatePct.toFixed(0)}% Hold` : ''}
+                        <span
+                            data-testid="iv-walls-ohlc-summary"
+                            className="ml-2 pl-2 border-l border-[var(--border-subtle)] text-[var(--gold)]"
+                        >
+                            IV C ${Math.round(ivWallSnapshot.callIvWall).toLocaleString()} · P ${Math.round(ivWallSnapshot.putIvWall).toLocaleString()}
+                            {ivHistory && ivHistory.reactions.totalTests > 0
+                                ? ` · ${ivHistory.reactions.wallHoldRatePct.toFixed(0)}% Hold (${ivHistory.reactions.totalTests}T${
+                                      ivHistory.reactions.reactionsSource === 'HYBRID_DVOL' ||
+                                      ivHistory.reactions.reactionsSource === 'DVOL_CORRIDOR'
+                                          ? ' DVOL'
+                                          : ''
+                                  })`
+                                : ivHistory?.dvolCorridor && ivHistory.dvolCorridor.length > 0
+                                  ? ` · DVOL ${ivHistory.dvolCorridor[ivHistory.dvolCorridor.length - 1].dvolPct.toFixed(0)}%`
+                                  : ''}
                         </span>
                     )}
                 </div>}
+
+                <ChartStudyLegend
+                    theme={theme}
+                    vpSummary={`${selectedBarCount}B · $${Math.round(profileLevels?.poc ?? latestBar?.close ?? 0).toLocaleString()}`}
+                    deltaSummary={`${deltaSettings.syncRowsWithVp ? storeVpSettings.rowSize : deltaSettings.rowSize}R · ${deltaSettings.anchorMode === 'ATTACHED_OPPOSITE_SIDE' ? 'Side' : 'Free'}`}
+                    tpoSummary={`${tpoSettings.periodMinutes}m · ${tpoSettings.anchorMode === 'AUTO_SESSIONS' ? 'Sess' : `${tpoSelectedBarCount}B`}`}
+                    sessionsSummary={
+                        luxSessionsResult?.dashboardRows.find((r) => r.enabled && r.status === 'ACTIVE')?.label ??
+                        luxSessionsSettings.timezone
+                    }
+                    amtSummary={
+                        amtSnapshot
+                            ? `${amtDeltaSettings.scope === 'DAILY' ? 'DAY' : amtDeltaSettings.scope === 'WEEKLY' ? 'WK' : 'LIVE'} · ΔΔ${amtSnapshot.deltaChange >= 0 ? '+' : ''}${amtSnapshot.deltaChange.toFixed(1)}`
+                            : 'Off'
+                    }
+                    ivWallsSummary={`C $${Math.round(ivWallSnapshot.callIvWall / 1000)}k / P $${Math.round(ivWallSnapshot.putIvWall / 1000)}k`}
+                    onRequestVpFit={handleFitVpToVisibleViewport}
+                    onRequestDeltaFit={handleFitDeltaToVisibleViewport}
+                    onRequestTpoFit={handleFitTpoToVisibleViewport}
+                />
+
+                {!ivWallsOnlyMode && (
+                    <RightScaleAmtDeltaStrip
+                        ref={amtStripRef}
+                        theme={theme}
+                        width={overlayLayout.width}
+                        height={overlayLayout.height}
+                        priceToY={sessionPriceToY}
+                        timeToX={sessionTimeToX}
+                        amtDataRef={amtDataRef}
+                        amtSnapshot={amtSnapshot}
+                        settings={amtDeltaSettings}
+                        onSettingsChange={setAmtDeltaSettings}
+                    />
+                )}
 
                 <TpoAndDeltaProfileCanvas
                     ref={tpoDeltaCanvasRef}
@@ -3086,15 +3409,13 @@ export default function MarketStructureChart({
                     <TradingSessionsOverlay
                         ref={sessionsCanvasRef}
                         sessions={sessions}
+                        luxResult={luxSessionsResult}
+                        luxSettings={luxSessionsSettings}
+                        theme={theme}
+                        visible={luxSessionsSettings.enabled && luxVisibleForTf}
+                        onOpenSettings={() => setActiveSettingsModal('SESSIONS')}
                         timeToX={sessionTimeToX}
                         priceToY={sessionPriceToY}
-                        lastBarX={(() => {
-                            const chart = priceChartRef.current;
-                            const last = bars.at(-1);
-                            if (!chart || !last) return null;
-                            const coord = chart.timeScale().timeToCoordinate(last.time);
-                            return coord === null ? null : Number(coord);
-                        })()}
                         showHighLowLines={showSessionHighLowLines}
                         showOpeningRange={showSessionOpeningRange}
                         width={overlayLayout.width}
@@ -3215,104 +3536,6 @@ export default function MarketStructureChart({
                     </div>
                 )}
 
-                {vpVisible && (
-                    <div
-                        ref={vpHudRef}
-                        className="pointer-events-auto absolute top-[44px] z-30 flex items-center gap-1"
-                        style={{
-                            left: profileLeft !== null
-                                ? Math.max(12, Math.min((overlayLayout.width || 800) - 390, profileLeft))
-                                : 12,
-                        }}
-                        data-testid="vp-floating-hud"
-                    >
-                        <div className="flex items-center gap-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 p-0.5 shadow-md backdrop-blur-sm" data-testid="vp-approach-buttons">
-                            {(['DAILY', 'WEEKLY', 'PREV_SESSION', 'FREE_HOLD'] as const).map((mode) => (
-                                <button
-                                    key={mode}
-                                    type="button"
-                                    data-testid={`vp-mode-${mode.toLowerCase()}`}
-                                    title={`Switch to ${mode} Volume Profile`}
-                                    onClick={(e) => { e.stopPropagation(); handleSelectVpApproach(mode); }}
-                                    className={cn(
-                                        'rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold transition-colors',
-                                        vpApproachMode === mode
-                                            ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]/40'
-                                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
-                                    )}
-                                >
-                                    {mode === 'PREV_SESSION' ? 'PREV' : mode === 'FREE_HOLD' ? 'FREE' : mode}
-                                </button>
-                            ))}
-                        </div>
-                        <button
-                            type="button"
-                            data-testid="vp-fit-viewport-btn"
-                            title="Fit Volume Profile to visible chart viewport"
-                            onClick={(e) => { e.stopPropagation(); handleFitVpToVisibleViewport(); }}
-                            className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] font-semibold text-[var(--accent)] hover:bg-[var(--bg-hover)] shadow-md"
-                        >
-                            FIT VIEW
-                        </button>
-                        <button
-                            type="button"
-                            title="Drag to move FRVP range or double-click for TradingView Settings"
-                            onClick={(event) => { event.stopPropagation(); setSelectedObject('VP'); setSelectedDrawingId(null); }}
-                            onDoubleClick={(event) => { event.stopPropagation(); setActiveSettingsModal('VP'); }}
-                            onPointerDown={(event) => beginProfileDrag(event, 'range-body')}
-                            className="flex cursor-move items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-2 py-1 font-mono text-[9px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)]/50 shadow-md"
-                        >
-                            FRVP · {storeVpSettings.rowsLayout === 'TICKS_PER_ROW' ? `$${storeVpSettings.rowSize}T` : `${storeVpSettings.rowSize}R`} · {selectedBarCount}B ({profileSourceLabel})
-                        </button>
-                        <button
-                            type="button"
-                            data-testid="vp-placement-toggle"
-                            title="Toggle Volume Profile Left / Right placement"
-                            onClick={(event) => {
-                                event.stopPropagation();
-                                setVpSettings({
-                                    ...storeVpSettings,
-                                    placement: storeVpSettings.placement === 'RIGHT' ? 'LEFT' : 'RIGHT',
-                                });
-                            }}
-                            className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] shadow-md"
-                        >
-                            {storeVpSettings.placement}
-                        </button>
-                        <button
-                            type="button"
-                            data-testid="vp-quick-settings-trigger"
-                            title="Open TradingView Fixed Range Volume Profile Settings"
-                            onClick={(event) => {
-                                event.stopPropagation();
-                                setSelectedObject('VP');
-                                setSelectedDrawingId(null);
-                                setActiveSettingsModal('VP');
-                            }}
-                            className="flex items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] shadow-md"
-                        >
-                            <Settings className="size-3 text-[var(--accent)]" />
-                            <span>{storeVpSettings.valueAreaUpOpacity}%</span>
-                        </button>
-                        {deltaVisible && deltaSettings.anchorMode !== 'INDEPENDENT' && (
-                            <button
-                                type="button"
-                                data-testid="vp-hud-delta-settings-btn"
-                                title="Configure Side-by-Side Delta Profile Settings"
-                                onClick={(event) => {
-                                    event.stopPropagation();
-                                    setSelectedObject('DELTA');
-                                    setSelectedDrawingId(null);
-                                    setActiveSettingsModal('DELTA');
-                                }}
-                                className="flex items-center gap-1 rounded border border-[var(--bull)]/45 bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] font-semibold text-[var(--bull)] hover:bg-[var(--bull-soft)] shadow-md"
-                            >
-                                <span>±Δ {(deltaSettings.syncRowsWithVp ? storeVpSettings.rowSize : deltaSettings.rowSize)}R</span>
-                            </button>
-                        )}
-                    </div>
-                )}
-
                 {deltaVisible && deltaSettings.anchorMode === 'INDEPENDENT' && deltaLeft !== null && (
                     <div
                         ref={deltaHandlesBoxRef}
@@ -3359,80 +3582,6 @@ export default function MarketStructureChart({
                                 />
                             </>
                         )}
-                    </div>
-                )}
-
-                {deltaVisible && deltaSettings.anchorMode === 'INDEPENDENT' && (
-                    <div
-                        ref={deltaHudRef}
-                        className="pointer-events-auto absolute top-[72px] z-30 flex items-center gap-1"
-                        style={{
-                            left: deltaLeft !== null
-                                ? Math.max(12, Math.min((overlayLayout.width || 800) - 420, deltaLeft))
-                                : 12,
-                        }}
-                        data-testid="delta-floating-hud"
-                    >
-                        <div className="flex items-center gap-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 p-0.5 shadow-md backdrop-blur-sm">
-                            {(['DAILY', 'WEEKLY', 'PREV_SESSION', 'FREE_HOLD'] as const).map((mode) => (
-                                <button
-                                    key={mode}
-                                    type="button"
-                                    onClick={(e) => { e.stopPropagation(); handleSelectDeltaApproach(mode); }}
-                                    className={cn(
-                                        'rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold transition-colors',
-                                        deltaApproachMode === mode
-                                            ? 'bg-[var(--bull-soft)] text-[var(--bull)] ring-1 ring-[var(--bull)]/40'
-                                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
-                                    )}
-                                >
-                                    {mode === 'PREV_SESSION' ? 'PREV' : mode === 'FREE_HOLD' ? 'FREE' : mode}
-                                </button>
-                            ))}
-                        </div>
-                        <button
-                            type="button"
-                            onClick={(e) => { e.stopPropagation(); handleFitDeltaToVisibleViewport(); }}
-                            className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] font-semibold text-[var(--bull)] hover:bg-[var(--bg-hover)] shadow-md"
-                        >
-                            FIT VIEW
-                        </button>
-                        <button
-                            type="button"
-                            onClick={(event) => { event.stopPropagation(); setSelectedObject('DELTA'); setSelectedDrawingId(null); }}
-                            onDoubleClick={(event) => { event.stopPropagation(); setActiveSettingsModal('DELTA'); }}
-                            onPointerDown={(event) => beginDeltaDrag(event, 'delta-body')}
-                            className="flex cursor-move items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-2 py-1 font-mono text-[9px] font-medium text-[var(--text-primary)] shadow-md"
-                        >
-                            DP · {deltaSettings.rowsLayout === 'TICKS_PER_ROW' ? `$${deltaSettings.rowSize}T` : `${deltaSettings.rowSize}R`} · {deltaSelectedBarCount}B
-                        </button>
-                        <button
-                            type="button"
-                            onClick={(event) => {
-                                event.stopPropagation();
-                                setDeltaSettings({
-                                    ...deltaSettings,
-                                    placement: deltaSettings.placement === 'RIGHT' ? 'LEFT' : 'RIGHT',
-                                });
-                            }}
-                            className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] shadow-md"
-                        >
-                            {deltaSettings.placement}
-                        </button>
-                        <button
-                            type="button"
-                            data-testid="delta-quick-settings-trigger"
-                            title="Open TradingView Delta Profile Settings"
-                            onClick={(event) => {
-                                event.stopPropagation();
-                                setSelectedObject('DELTA');
-                                setSelectedDrawingId(null);
-                                setActiveSettingsModal('DELTA');
-                            }}
-                            className="flex items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] text-[var(--bull)] hover:text-[var(--text-primary)] shadow-md"
-                        >
-                            <Settings className="size-3" />
-                        </button>
                     </div>
                 )}
 
@@ -3485,85 +3634,6 @@ export default function MarketStructureChart({
                     </div>
                 )}
 
-                {tpoVisible && tpoSettings.anchorMode === 'FIXED_RANGE' && (
-                    <div
-                        ref={tpoHudRef}
-                        className={cn(
-                            'pointer-events-auto absolute z-30 flex items-center gap-1',
-                            deltaVisible && deltaSettings.anchorMode === 'INDEPENDENT' ? 'top-[100px]' : 'top-[72px]',
-                        )}
-                        style={{
-                            left: tpoLeft !== null
-                                ? Math.max(12, Math.min((overlayLayout.width || 800) - 420, tpoLeft))
-                                : 12,
-                        }}
-                        data-testid="tpo-floating-hud"
-                    >
-                        <div className="flex items-center gap-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 p-0.5 shadow-md backdrop-blur-sm">
-                            {(['DAILY', 'WEEKLY', 'PREV_SESSION', 'FREE_HOLD'] as const).map((mode) => (
-                                <button
-                                    key={mode}
-                                    type="button"
-                                    data-testid={`tpo-mode-${mode.toLowerCase()}`}
-                                    onClick={(e) => { e.stopPropagation(); handleSelectTpoApproach(mode); }}
-                                    className={cn(
-                                        'rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold transition-colors',
-                                        tpoApproachMode === mode
-                                            ? 'bg-sky-500/20 text-sky-400 ring-1 ring-sky-400/40'
-                                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
-                                    )}
-                                >
-                                    {mode === 'PREV_SESSION' ? 'PREV' : mode === 'FREE_HOLD' ? 'FREE' : mode}
-                                </button>
-                            ))}
-                        </div>
-                        <button
-                            type="button"
-                            data-testid="tpo-fit-viewport-btn"
-                            onClick={(e) => { e.stopPropagation(); handleFitTpoToVisibleViewport(); }}
-                            className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] font-semibold text-sky-400 hover:bg-[var(--bg-hover)] shadow-md"
-                        >
-                            FIT VIEW
-                        </button>
-                        <button
-                            type="button"
-                            onClick={(event) => { event.stopPropagation(); setSelectedObject('TPO'); setSelectedDrawingId(null); }}
-                            onDoubleClick={(event) => { event.stopPropagation(); setActiveSettingsModal('TPO'); }}
-                            onPointerDown={(event) => beginTpoDrag(event, 'tpo-body')}
-                            className="flex cursor-move items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-2 py-1 font-mono text-[9px] font-medium text-[var(--text-primary)] shadow-md"
-                        >
-                            TPO · {tpoSettings.periodMinutes}m · {tpoSettings.rowsLayout === 'TICKS_PER_ROW' ? `$${tpoSettings.rowSize}T` : tpoSettings.rowsLayout === 'AUTO' ? 'AUTO' : `${tpoSettings.rowSize}R`}
-                        </button>
-                        <button
-                            type="button"
-                            onClick={(event) => {
-                                event.stopPropagation();
-                                setTpoSettings({
-                                    ...tpoSettings,
-                                    placement: tpoSettings.placement === 'RIGHT' ? 'LEFT' : 'RIGHT',
-                                });
-                            }}
-                            className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] shadow-md"
-                        >
-                            {tpoSettings.placement}
-                        </button>
-                        <button
-                            type="button"
-                            data-testid="tpo-quick-settings-trigger"
-                            title="Open TradingView TPO Market Profile Settings"
-                            onClick={(event) => {
-                                event.stopPropagation();
-                                setSelectedObject('TPO');
-                                setSelectedDrawingId(null);
-                                setActiveSettingsModal('TPO');
-                            }}
-                            className="flex items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] text-sky-400 hover:text-[var(--text-primary)] shadow-md"
-                        >
-                            <Settings className="size-3" />
-                        </button>
-                    </div>
-                )}
-
                 {chartLayers.avwap && overlayLayout.anchorX !== null && overlayLayout.anchorY !== null && overlayLayout.anchorX >= 0 && overlayLayout.anchorX <= (chartHostRef.current?.clientWidth || 800) && (
                     <div
                         ref={avwapAnchorRef}
@@ -3602,11 +3672,90 @@ export default function MarketStructureChart({
                     (selectedObject === 'TPO' && tpoVisible) ||
                     (selectedObject === 'AVWAP' && chartLayers.avwap)
                 ) && <div
-                    className="absolute bottom-9 left-1/2 z-50 flex -translate-x-1/2 items-center gap-0.5 rounded-md border border-[#33445a] bg-[#0b121c] p-1 shadow-lg"
+                    data-testid="selected-study-toolbar"
+                    className="absolute bottom-9 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 p-1 shadow-xl backdrop-blur-md"
                     role="toolbar"
                     aria-label={`${selectedObject} controls`}
                     onPointerDown={(event) => event.stopPropagation()}
                 >
+                    <span className="px-1.5 font-mono text-[9.5px] font-bold text-[var(--accent)]">
+                        {selectedObject}
+                    </span>
+                    {(selectedObject === 'VP' || selectedObject === 'DELTA' || selectedObject === 'TPO') && (
+                        <>
+                            <div className="flex items-center gap-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5">
+                                {(['DAILY', 'WEEKLY', 'PREV_SESSION', 'FREE_HOLD'] as const).map((mode) => {
+                                    const activeMode =
+                                        selectedObject === 'VP'
+                                            ? vpApproachMode
+                                            : selectedObject === 'DELTA'
+                                              ? deltaApproachMode
+                                              : tpoApproachMode;
+                                    return (
+                                        <button
+                                            key={mode}
+                                            type="button"
+                                            data-testid={`selected-${selectedObject.toLowerCase()}-mode-${mode.toLowerCase()}`}
+                                            onClick={() => {
+                                                if (selectedObject === 'VP') handleSelectVpApproach(mode);
+                                                else if (selectedObject === 'DELTA') handleSelectDeltaApproach(mode);
+                                                else handleSelectTpoApproach(mode);
+                                            }}
+                                            className={cn(
+                                                'rounded px-1.5 py-0.5 font-mono text-[8.5px] font-semibold transition-colors cursor-pointer',
+                                                activeMode === mode
+                                                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                                            )}
+                                        >
+                                            {mode === 'PREV_SESSION' ? 'PREV' : mode === 'FREE_HOLD' ? 'FREE' : mode}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                            <button
+                                type="button"
+                                data-testid="selected-study-fit-view"
+                                onClick={() => {
+                                    if (selectedObject === 'VP') handleFitVpToVisibleViewport();
+                                    else if (selectedObject === 'DELTA') handleFitDeltaToVisibleViewport();
+                                    else handleFitTpoToVisibleViewport();
+                                }}
+                                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[8.5px] font-semibold text-[var(--accent)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                                FIT VIEW
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="selected-study-placement"
+                                onClick={() => {
+                                    if (selectedObject === 'VP') {
+                                        setVpSettings({
+                                            ...storeVpSettings,
+                                            placement: storeVpSettings.placement === 'RIGHT' ? 'LEFT' : 'RIGHT',
+                                        });
+                                    } else if (selectedObject === 'DELTA') {
+                                        setDeltaSettings({
+                                            ...deltaSettings,
+                                            placement: deltaSettings.placement === 'RIGHT' ? 'LEFT' : 'RIGHT',
+                                        });
+                                    } else {
+                                        setTpoSettings({
+                                            ...tpoSettings,
+                                            placement: tpoSettings.placement === 'RIGHT' ? 'LEFT' : 'RIGHT',
+                                        });
+                                    }
+                                }}
+                                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[8.5px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                            >
+                                {selectedObject === 'VP'
+                                    ? storeVpSettings.placement
+                                    : selectedObject === 'DELTA'
+                                      ? deltaSettings.placement
+                                      : tpoSettings.placement}
+                            </button>
+                        </>
+                    )}
                     <button
                         type="button"
                         aria-label={`Move ${selectedObject}`}
@@ -3616,7 +3765,7 @@ export default function MarketStructureChart({
                             else if (selectedObject === 'TPO' && tpoSettings.anchorMode === 'FIXED_RANGE') beginTpoDrag(event, 'tpo-body');
                             else if (selectedObject === 'AVWAP') beginAvwapDrag(event);
                         }}
-                        className="rounded p-1.5 text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
+                        className="rounded p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                     >
                         <Move className="size-3.5" />
                     </button>

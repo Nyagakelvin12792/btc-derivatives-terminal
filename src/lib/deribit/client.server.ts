@@ -121,7 +121,86 @@ async function fetchFreshDeribitOptionChain(now: Date): Promise<NormalizedDeribi
     };
 }
 
+export interface DeribitDvolCandle {
+    timestampMs: number;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+}
+
+const dvolHistoryCache = new Map<string, { expiresAtMs: number; candles: DeribitDvolCandle[] }>();
+const DVOL_CACHE_TTL_MS = 120_000;
+
+/**
+ * Fetches historical BTC DVOL (30D Implied Volatility Index) candles from Deribit public API.
+ * Costs $0.00 and requires no authentication.
+ */
+export async function fetchDeribitDvolHistory(
+    hours = 168,
+    resolutionSeconds = 3600,
+    nowMs = Date.now(),
+): Promise<DeribitDvolCandle[]> {
+    const safeHours = Math.max(12, Math.min(720, Math.round(hours)));
+    const cacheKey = `${safeHours}:${resolutionSeconds}`;
+    const cached = dvolHistoryCache.get(cacheKey);
+    if (cached && cached.expiresAtMs > nowMs && cached.candles.length > 0) {
+        return cached.candles;
+    }
+
+    const startMs = nowMs - safeHours * 3_600_000;
+    const url = `${DERIBIT_BASE_URL}/get_volatility_index_data?currency=BTC&start_timestamp=${startMs}&end_timestamp=${nowMs}&resolution=${resolutionSeconds}`;
+
+    const parsePayload = (payload: { result?: { data?: unknown } } | null): DeribitDvolCandle[] => {
+        const rawRows = Array.isArray(payload?.result?.data) ? payload.result.data : [];
+        const parsed: DeribitDvolCandle[] = [];
+        for (const row of rawRows) {
+            if (!Array.isArray(row) || row.length < 5) continue;
+            const timestampMs = Number(row[0]);
+            const open = Number(row[1]);
+            const high = Number(row[2]);
+            const low = Number(row[3]);
+            const close = Number(row[4]);
+            if (
+                Number.isFinite(timestampMs) &&
+                Number.isFinite(open) &&
+                Number.isFinite(high) &&
+                Number.isFinite(low) &&
+                Number.isFinite(close) &&
+                close > 0
+            ) {
+                parsed.push({ timestampMs, open, high, low, close });
+            }
+        }
+        parsed.sort((a, b) => a.timestampMs - b.timestampMs);
+        return parsed;
+    };
+
+    let candles: DeribitDvolCandle[] = [];
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            const payload = (await fetchJson(url)) as { result?: { data?: unknown } } | null;
+            candles = parsePayload(payload);
+            if (candles.length > 0) break;
+        } catch {
+            // Transient TLS or upstream rate limit; retry once after short backoff
+        }
+        if (attempt === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 600));
+        }
+    }
+
+    if (candles.length > 0) {
+        dvolHistoryCache.set(cacheKey, {
+            expiresAtMs: nowMs + DVOL_CACHE_TTL_MS,
+            candles,
+        });
+    }
+    return candles;
+}
+
 export function clearDeribitOptionChainCacheForTests(): void {
     chainCache = null;
     inFlightChain = null;
+    dvolHistoryCache.clear();
 }

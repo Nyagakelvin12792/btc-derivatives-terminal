@@ -42,6 +42,7 @@ import {
     type TakeProfitTarget,
     validateTakeProfitAllocations,
 } from '../../lib/risk/trade-manager';
+import { useUx21Store } from '../../lib/dashboard/ux21-store';
 import { cn } from '../../lib/ui/cn';
 import PortfolioAnalyticsPanel from './PortfolioAnalyticsPanel';
 import type { DrawingObject, PositionDrawingType } from './drawing-model';
@@ -307,8 +308,9 @@ type RiskTerminalTab = 'POSITION' | 'RISK' | 'HISTORY' | 'ANALYTICS';
 
 interface RiskTerminalProps {
     selectedDrawing: DrawingObject | null;
-    onUpdatePositionPrices?: (prices: { entry: number; stop: number; target: number }) => void;
+    onUpdatePositionPrices?: (prices: { entry: number; stop: number; target: number }, drawingId?: string) => void;
     onSelectDrawingType?: (type: PositionDrawingType) => void;
+    onResetPosition?: () => void;
     riskSettings?: PositionRiskSettings;
     onSettingsChange?: (settings: PositionRiskSettings) => void;
 }
@@ -317,6 +319,7 @@ export default function RiskTerminal({
     selectedDrawing,
     onUpdatePositionPrices,
     onSelectDrawingType,
+    onResetPosition,
     riskSettings: controlledSettings,
     onSettingsChange,
 }: RiskTerminalProps) {
@@ -328,8 +331,11 @@ export default function RiskTerminal({
     const [activeTab, setActiveTab] = useState<RiskTerminalTab>('POSITION');
     const [showAdvanced, setShowAdvanced] = useState(false);
 
-    // Persistent pinned drawing so clicking blank chart canvas never wipes out the user's active trade setup
+    // Persistent pinned drawing + store-backed temporary saved position (persists across drawer toggle / deselect until Reset)
     const [pinnedDrawing, setPinnedDrawing] = useState<DrawingObject | null>(null);
+    const savedRiskPosition = useUx21Store((s) => s.savedRiskPosition);
+    const setSavedRiskPosition = useUx21Store((s) => s.setSavedRiskPosition);
+    const clearSavedRiskPosition = useUx21Store((s) => s.clearSavedRiskPosition);
     const [managedTrades, setManagedTrades] = useState<ManagedTrade[]>(() => loadManagedTrades());
     const [stopRule, setStopRule] = useState<StopLossMode>('BREAK_EVEN_ON_TP1');
     const [setupGrade, setSetupGrade] = useState<SetupQualityGrade>('AA');
@@ -337,10 +343,22 @@ export default function RiskTerminal({
     const [tp1SharePct, setTp1SharePct] = useState(50);
 
     useEffect(() => {
-        if (selectedDrawing && (selectedDrawing.type === 'long-position' || selectedDrawing.type === 'short-position')) {
+        if (
+            selectedDrawing &&
+            (selectedDrawing.type === 'long-position' || selectedDrawing.type === 'short-position') &&
+            selectedDrawing.position
+        ) {
             setPinnedDrawing(selectedDrawing);
+            setSavedRiskPosition({
+                drawingId: selectedDrawing.id,
+                side: selectedDrawing.type === 'long-position' ? 'LONG' : 'SHORT',
+                entry: selectedDrawing.position.entry,
+                stop: selectedDrawing.position.stop,
+                target: selectedDrawing.position.target,
+                updatedAtMs: Date.now(),
+            });
         }
-    }, [selectedDrawing]);
+    }, [selectedDrawing, setSavedRiskPosition]);
 
     useEffect(() => {
         saveManagedTrades(managedTrades);
@@ -365,11 +383,38 @@ export default function RiskTerminal({
         }
     }
 
-    // Active position object: either live-selected on chart or retained via pinnedDrawing
-    const effectiveDrawing = (selectedDrawing && (selectedDrawing.type === 'long-position' || selectedDrawing.type === 'short-position'))
-        ? selectedDrawing
-        : pinnedDrawing;
-    const isPinnedFallback = !selectedDrawing && Boolean(pinnedDrawing);
+    function handleClearSavedPosition() {
+        setPinnedDrawing(null);
+        clearSavedRiskPosition();
+        onResetPosition?.();
+    }
+
+    const savedSyntheticDrawing: DrawingObject | null = savedRiskPosition
+        ? {
+              id: savedRiskPosition.drawingId,
+              type: savedRiskPosition.side === 'LONG' ? 'long-position' : 'short-position',
+              points: [
+                  { time: Math.floor(savedRiskPosition.updatedAtMs / 1000) - 3600, price: savedRiskPosition.entry },
+                  { time: Math.floor(savedRiskPosition.updatedAtMs / 1000) + 14400, price: savedRiskPosition.entry },
+              ],
+              position: {
+                  entry: savedRiskPosition.entry,
+                  stop: savedRiskPosition.stop,
+                  target: savedRiskPosition.target,
+              },
+              locked: false,
+              hidden: false,
+          }
+        : null;
+
+    // Active position object: either live-selected on chart, retained via pinnedDrawing, or store-persisted
+    const effectiveDrawing =
+        selectedDrawing && (selectedDrawing.type === 'long-position' || selectedDrawing.type === 'short-position')
+            ? selectedDrawing
+            : pinnedDrawing ?? savedSyntheticDrawing;
+    const isPinnedFallback =
+        !(selectedDrawing && (selectedDrawing.type === 'long-position' || selectedDrawing.type === 'short-position')) &&
+        Boolean(effectiveDrawing);
     const isPosition = Boolean(effectiveDrawing && (effectiveDrawing.type === 'long-position' || effectiveDrawing.type === 'short-position'));
     const riskResult = isPosition ? evaluatePositionRiskForDrawing(effectiveDrawing, settings) : null;
     const isLong = effectiveDrawing?.type === 'long-position';
@@ -380,8 +425,16 @@ export default function RiskTerminal({
                 ...effectiveDrawing,
                 position: nextPrices,
             });
+            setSavedRiskPosition({
+                drawingId: effectiveDrawing.id,
+                side: effectiveDrawing.type === 'long-position' ? 'LONG' : 'SHORT',
+                entry: nextPrices.entry,
+                stop: nextPrices.stop,
+                target: nextPrices.target,
+                updatedAtMs: Date.now(),
+            });
         }
-        onUpdatePositionPrices?.(nextPrices);
+        onUpdatePositionPrices?.(nextPrices, effectiveDrawing?.id);
     };
 
     const handleLogTradeToJournal = (simulatedOutcome?: 'WIN_TP2' | 'PARTIAL_TP1_BE' | 'LOSS_STOP') => {
@@ -481,21 +534,21 @@ export default function RiskTerminal({
     const analytics = computePortfolioAnalytics(managedTrades);
 
     return (
-        <div className="flex flex-col gap-2.5 p-3 text-zinc-100" data-testid="risk-terminal">
+        <div className="flex flex-col gap-2.5 p-3 text-[var(--text-primary)]" data-testid="risk-terminal">
             {/* Header Banner - Strict Requirement: NO LIVE EXECUTION must remain prominent */}
-            <div className="flex items-center justify-between rounded-md border border-rose-400/35 bg-rose-400/[0.08] px-3 py-2 text-rose-200">
+            <div className="flex items-center justify-between rounded-md border border-rose-500/35 bg-rose-500/[0.08] px-3 py-2 text-rose-500 dark:text-rose-200">
                 <div className="flex items-center gap-2">
-                    <ShieldAlert className="size-4 shrink-0 text-rose-400" />
+                    <ShieldAlert className="size-4 shrink-0 text-rose-500 dark:text-rose-400" />
                     <div>
                         <div className="text-[10px] font-black uppercase tracking-wider">NO LIVE EXECUTION</div>
-                        <div className="text-[9px] text-rose-300/80">Deterministic position-planning &amp; paper journal only. No order routing.</div>
+                        <div className="text-[9px] text-[var(--text-secondary)]">Deterministic position-planning &amp; paper journal only. No order routing.</div>
                     </div>
                 </div>
                 <button
                     type="button"
                     title="Reset risk parameters to defaults"
                     onClick={handleResetDefaults}
-                    className="rounded p-1 text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+                    className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                     <RotateCcw className="size-3" />
                 </button>
@@ -503,7 +556,7 @@ export default function RiskTerminal({
 
             {/* 4-Tab Navigation Bar (UX17.8) */}
             <div
-                className="grid grid-cols-4 gap-1 rounded border border-[#18212C] bg-[#070A0F] p-0.5 font-mono"
+                className="grid grid-cols-4 gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 font-mono"
                 role="tablist"
                 aria-label="Risk Terminal Navigation"
                 data-testid="risk-terminal-tabs"
@@ -525,10 +578,10 @@ export default function RiskTerminal({
                             data-testid={`risk-tab-${tab.id.toLowerCase()}`}
                             onClick={() => setActiveTab(tab.id)}
                             className={cn(
-                                'flex items-center justify-center gap-1 rounded py-1.5 text-[8.5px] font-bold tracking-wider transition-colors',
+                                'flex items-center justify-center gap-1 rounded py-1.5 text-[8.5px] font-bold tracking-wider transition-colors cursor-pointer',
                                 active
-                                    ? 'bg-[#39A9F5]/20 text-[#39A9F5] ring-1 ring-[#39A9F5]/40'
-                                    : 'text-[#8390A0] hover:text-[#D8DEE8]',
+                                    ? 'bg-[var(--accent)]/15 text-[var(--accent)] ring-1 ring-[var(--accent)]/40'
+                                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
                             )}
                         >
                             <Icon className="size-2.5" />
@@ -540,26 +593,26 @@ export default function RiskTerminal({
 
             {activeTab === 'POSITION' && (
                 <>
-                    {/* Selected or Pinned Position Object Sync */}
+                    {/* Selected or Temporary Saved Position Object Sync */}
                     {isPosition && effectiveDrawing?.position ? (
-                        <div className="rounded-md border border-[#2b3c50] bg-[#09111c] p-2.5" data-testid="risk-active-position-card">
-                            <div className="flex items-center justify-between border-b border-[#1c293a] pb-2">
+                        <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5" data-testid="risk-active-position-card">
+                            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
                                 <div className="flex items-center gap-1.5">
                                     {isLong ? (
                                         <TrendingUp className="size-3.5 text-emerald-400" />
                                     ) : (
                                         <TrendingDown className="size-3.5 text-rose-400" />
                                     )}
-                                    <span className={cn('text-[10px] font-bold uppercase', isLong ? 'text-emerald-300' : 'text-rose-300')}>
-                                        {isLong ? 'Long Position Object' : 'Short Position Object'}
+                                    <span className={cn('text-[10px] font-bold uppercase', isLong ? 'text-emerald-400' : 'text-rose-400')}>
+                                        {isLong ? 'Long Position' : 'Short Position'}
                                     </span>
                                     {isPinnedFallback && (
                                         <span
                                             data-testid="risk-pinned-badge"
-                                            className="inline-flex items-center gap-0.5 rounded border border-sky-400/35 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[8px] font-semibold text-sky-300"
-                                            title="Position remains pinned when clicking blank chart canvas"
+                                            className="inline-flex items-center gap-0.5 rounded border border-sky-400/35 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[8px] font-semibold text-sky-400"
+                                            title="Saved temporarily until you drag a position tool or click Reset"
                                         >
-                                            <Pin className="size-2.5" />PINNED
+                                            <Pin className="size-2.5" />SAVED
                                         </span>
                                     )}
                                 </div>
@@ -569,21 +622,30 @@ export default function RiskTerminal({
                                             data-testid="risk-status-badge"
                                             className={cn(
                                                 'rounded px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider',
-                                                riskResult.status === 'ready' && 'border border-emerald-400/40 bg-emerald-500/10 text-emerald-300',
-                                                riskResult.status === 'blocked' && 'border border-amber-400/40 bg-amber-500/10 text-amber-300',
-                                                riskResult.status === 'invalid' && 'border border-rose-400/40 bg-rose-500/10 text-rose-300',
+                                                riskResult.status === 'ready' && 'border border-emerald-500/40 bg-emerald-500/10 text-emerald-400',
+                                                riskResult.status === 'blocked' && 'border border-amber-500/40 bg-amber-500/10 text-amber-400',
+                                                riskResult.status === 'invalid' && 'border border-rose-500/40 bg-rose-500/10 text-rose-400',
                                             )}
                                         >
                                             {riskResult.status}
                                         </span>
                                     )}
+                                    <button
+                                        type="button"
+                                        data-testid="risk-reset-position-button"
+                                        title="Reset saved position"
+                                        onClick={handleClearSavedPosition}
+                                        className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[8px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-rose-400 cursor-pointer"
+                                    >
+                                        Reset
+                                    </button>
                                     {isPinnedFallback && (
                                         <button
                                             type="button"
                                             data-testid="risk-unpin-position"
-                                            title="Clear pinned position"
-                                            onClick={() => setPinnedDrawing(null)}
-                                            className="rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-zinc-200"
+                                            title="Clear saved position"
+                                            onClick={handleClearSavedPosition}
+                                            className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
                                         >
                                             <X className="size-3" />
                                         </button>
@@ -593,7 +655,7 @@ export default function RiskTerminal({
 
                             <div className="mt-2 grid grid-cols-3 gap-2">
                                 <div>
-                                    <label className="text-[8px] uppercase tracking-wider text-zinc-400">Entry</label>
+                                    <label className="text-[8px] uppercase tracking-wider text-[var(--text-muted)]">Entry</label>
                                     <input
                                         type="number"
                                         step="0.5"
@@ -604,7 +666,7 @@ export default function RiskTerminal({
                                                 handlePriceEdit({ ...effectiveDrawing.position, entry: val });
                                             }
                                         }}
-                                        className="mt-0.5 w-full rounded border border-[#263548] bg-[#070c14] px-1.5 py-1 font-mono text-[10px] text-zinc-100 outline-none focus:border-cyan-400/50"
+                                        className="mt-0.5 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-1 font-mono text-[10px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                                         data-testid="risk-input-entry"
                                         aria-label="Entry price"
                                     />
@@ -621,7 +683,7 @@ export default function RiskTerminal({
                                                 handlePriceEdit({ ...effectiveDrawing.position, stop: val });
                                             }
                                         }}
-                                        className="mt-0.5 w-full rounded border border-[#263548] bg-[#070c14] px-1.5 py-1 font-mono text-[10px] text-rose-300 outline-none focus:border-rose-400/50"
+                                        className="mt-0.5 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-1 font-mono text-[10px] text-rose-400 outline-none focus:border-rose-400/50"
                                         data-testid="risk-input-stop"
                                         aria-label="Stop price"
                                     />
@@ -638,7 +700,7 @@ export default function RiskTerminal({
                                                 handlePriceEdit({ ...effectiveDrawing.position, target: val });
                                             }
                                         }}
-                                        className="mt-0.5 w-full rounded border border-[#263548] bg-[#070c14] px-1.5 py-1 font-mono text-[10px] text-emerald-300 outline-none focus:border-emerald-400/50"
+                                        className="mt-0.5 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-1 font-mono text-[10px] text-emerald-400 outline-none focus:border-emerald-400/50"
                                         data-testid="risk-input-target"
                                         aria-label="Target price"
                                     />
@@ -647,20 +709,20 @@ export default function RiskTerminal({
 
                             {/* Quick Paper Trade / Journal Logging Strip */}
                             {riskResult && riskResult.status === 'ready' && (
-                                <div className="mt-2.5 border-t border-[#1c293a] pt-2">
+                                <div className="mt-2.5 border-t border-[var(--border-subtle)] pt-2">
                                     <div className="flex items-center justify-between gap-1.5">
                                         <div className="flex items-center gap-1">
-                                            <span className="font-mono text-[8px] text-zinc-400">GRADE</span>
+                                            <span className="font-mono text-[8px] text-[var(--text-muted)]">GRADE</span>
                                             {(['A', 'AA', 'AAA'] as const).map((g) => (
                                                 <button
                                                     key={g}
                                                     type="button"
                                                     onClick={() => setSetupGrade(g)}
                                                     className={cn(
-                                                        'rounded px-1.5 py-0.5 font-mono text-[8px] font-bold',
+                                                        'rounded px-1.5 py-0.5 font-mono text-[8px] font-bold cursor-pointer',
                                                         setupGrade === g
-                                                            ? 'bg-[#E6B450]/20 text-[#E6B450] ring-1 ring-[#E6B450]/40'
-                                                            : 'bg-[#070c14] text-zinc-400 hover:text-zinc-200',
+                                                            ? 'bg-[var(--gold)]/20 text-[var(--gold)] ring-1 ring-[var(--gold)]/40'
+                                                            : 'bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
                                                     )}
                                                 >
                                                     {g}
@@ -671,7 +733,7 @@ export default function RiskTerminal({
                                             type="button"
                                             data-testid="risk-log-trade-button"
                                             onClick={() => handleLogTradeToJournal()}
-                                            className="flex items-center gap-1 rounded border border-[#39A9F5]/40 bg-[#39A9F5]/15 px-2 py-1 font-mono text-[8.5px] font-bold text-[#39A9F5] hover:bg-[#39A9F5]/25"
+                                            className="flex items-center gap-1 rounded border border-[var(--accent)]/40 bg-[var(--accent)]/15 px-2 py-1 font-mono text-[8.5px] font-bold text-[var(--accent)] hover:bg-[var(--accent)]/25 cursor-pointer"
                                         >
                                             <Plus className="size-2.5" />
                                             Log Setup to Journal
@@ -681,17 +743,17 @@ export default function RiskTerminal({
                             )}
                         </div>
                     ) : (
-                        <div className="flex flex-col items-center justify-center gap-2 rounded-md border border-dashed border-[#2b3c50] bg-[#09111c]/60 p-4 text-center">
-                            <Info className="size-5 text-sky-400" />
-                            <div className="text-[10px] font-semibold text-zinc-300">No Position Object Selected</div>
-                            <p className="max-w-xs text-[9px] leading-relaxed text-zinc-400">
-                                Select a Long or Short position drawing on the chart to synchronize its price levels, or create a new one below:
+                        <div className="flex flex-col items-center justify-center gap-2 rounded-md border border-dashed border-[var(--border-strong)] bg-[var(--bg-elevated)]/60 p-4 text-center">
+                            <Info className="size-5 text-[var(--accent)]" />
+                            <div className="text-[10px] font-semibold text-[var(--text-primary)]">No Position Object Selected</div>
+                            <p className="max-w-xs text-[9px] leading-relaxed text-[var(--text-secondary)]">
+                                Draw or drag a Long or Short position tool on the chart to calculate sizing live. It stays saved here until you hit Reset.
                             </p>
                             <div className="mt-1 flex items-center gap-2">
                                 <button
                                     type="button"
                                     onClick={() => onSelectDrawingType?.('long-position')}
-                                    className="flex items-center gap-1 rounded border border-emerald-400/40 bg-emerald-500/10 px-2.5 py-1 text-[9px] font-bold text-emerald-300 hover:bg-emerald-500/20"
+                                    className="flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[9px] font-bold text-emerald-400 hover:bg-emerald-500/20 cursor-pointer"
                                     data-testid="risk-arm-long-button"
                                 >
                                     <TrendingUp className="size-3" />
@@ -742,7 +804,7 @@ export default function RiskTerminal({
                     {/* Deterministic Sizing Results (When Ready) */}
                     {riskResult && riskResult.status === 'ready' && riskResult.metrics && riskResult.budget && (
                         <div
-                            className="rounded-md border border-[#2b3c50] bg-[#09111c] p-3"
+                            className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3"
                             data-testid="risk-metrics-card"
                             data-terminal-quantity={riskResult.metrics.quantity.toFixed(riskResult.metrics.quantityPrecision)}
                             data-terminal-loss={riskResult.metrics.lossAtStopUsd.toFixed(2)}
@@ -750,58 +812,58 @@ export default function RiskTerminal({
                             data-terminal-rr={riskResult.metrics.rewardToRisk.toFixed(2)}
                             data-terminal-notional={riskResult.metrics.notionalUsd.toFixed(2)}
                         >
-                            <div className="mb-2 flex items-center justify-between border-b border-[#1c293a] pb-1.5">
-                                <span className="text-[10px] font-bold text-zinc-300">Position Sizing Output</span>
-                                <span className="text-[8px] font-semibold text-zinc-400">
-                                    Limited by: <span className="font-mono text-cyan-300">{riskResult.metrics.limitedBy}</span>
+                            <div className="mb-2 flex items-center justify-between border-b border-[var(--border-subtle)] pb-1.5">
+                                <span className="text-[10px] font-bold text-[var(--text-primary)]">Position Sizing Output</span>
+                                <span className="text-[8px] font-semibold text-[var(--text-secondary)]">
+                                    Limited by: <span className="font-mono text-[var(--accent)]">{riskResult.metrics.limitedBy}</span>
                                 </span>
                             </div>
 
                             <div className="grid grid-cols-2 gap-2 text-[9px]">
-                                <div className="rounded border border-[#1e2a3a] bg-[#060a10] p-2">
-                                    <span className="text-zinc-400">Final Quantity</span>
-                                    <div className="mt-0.5 font-mono text-base font-bold text-cyan-200" data-testid="risk-metric-quantity">
+                                <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2">
+                                    <span className="text-[var(--text-muted)]">Final Quantity</span>
+                                    <div className="mt-0.5 font-mono text-base font-bold text-[var(--accent)]" data-testid="risk-metric-quantity">
                                         {riskResult.metrics.quantity.toFixed(riskResult.metrics.quantityPrecision)}
                                     </div>
-                                    <span className="text-[8px] text-zinc-400">Notional: {formatUsd(riskResult.metrics.notionalUsd)}</span>
+                                    <span className="text-[8px] text-[var(--text-muted)]">Notional: {formatUsd(riskResult.metrics.notionalUsd)}</span>
                                 </div>
-                                <div className="rounded border border-[#1e2a3a] bg-[#060a10] p-2">
-                                    <span className="text-zinc-400">Reward / Risk</span>
-                                    <div className="mt-0.5 font-mono text-base font-bold text-emerald-300" data-testid="risk-metric-rrr">
+                                <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2">
+                                    <span className="text-[var(--text-muted)]">Reward / Risk</span>
+                                    <div className="mt-0.5 font-mono text-base font-bold text-emerald-400" data-testid="risk-metric-rrr">
                                         1 : {riskResult.metrics.rewardToRisk.toFixed(2)}
                                     </div>
-                                    <span className="text-[8px] text-zinc-400">Margin: {formatUsd(riskResult.metrics.marginRequiredUsd)}</span>
+                                    <span className="text-[8px] text-[var(--text-muted)]">Margin: {formatUsd(riskResult.metrics.marginRequiredUsd)}</span>
                                 </div>
 
-                                <div className="rounded border border-[#1e2a3a] bg-[#060a10] p-2">
+                                <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2">
                                     <span className="text-rose-400">Estimated Loss at Stop</span>
-                                    <div className="mt-0.5 font-mono text-xs font-bold text-rose-300" data-testid="risk-metric-loss">
+                                    <div className="mt-0.5 font-mono text-xs font-bold text-rose-400" data-testid="risk-metric-loss">
                                         {formatUsd(riskResult.metrics.lossAtStopUsd)}
                                     </div>
-                                    <span className="text-[8px] text-zinc-400">
+                                    <span className="text-[8px] text-[var(--text-muted)]">
                                         {riskResult.metrics.stopDistancePercent.toFixed(2)}% ({formatPrice(riskResult.metrics.stopDistance)})
                                     </span>
                                 </div>
-                                <div className="rounded border border-[#1e2a3a] bg-[#060a10] p-2">
+                                <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2">
                                     <span className="text-emerald-400">Estimated Profit at Target</span>
-                                    <div className="mt-0.5 font-mono text-xs font-bold text-emerald-300" data-testid="risk-metric-profit">
+                                    <div className="mt-0.5 font-mono text-xs font-bold text-emerald-400" data-testid="risk-metric-profit">
                                         {formatUsd(riskResult.metrics.profitAtTargetUsd)}
                                     </div>
-                                    <span className="text-[8px] text-zinc-400">
+                                    <span className="text-[8px] text-[var(--text-muted)]">
                                         {riskResult.metrics.targetDistancePercent.toFixed(2)}% ({formatPrice(riskResult.metrics.targetDistance)})
                                     </span>
                                 </div>
                             </div>
 
-                            <div className="mt-2.5 rounded bg-[#060a10] p-2 text-[8px] text-zinc-400">
+                            <div className="mt-2.5 rounded bg-[var(--bg-canvas)] p-2 text-[8px] text-[var(--text-secondary)]">
                                 <div className="flex justify-between">
                                     <span>Effective Risk Budget:</span>
-                                    <span className="font-mono text-zinc-200">{formatUsd(riskResult.budget.effectiveUsd)}</span>
+                                    <span className="font-mono text-[var(--text-primary)]">{formatUsd(riskResult.budget.effectiveUsd)}</span>
                                 </div>
                                 {riskResult.quantityCaps && (
                                     <div className="mt-1 flex justify-between">
                                         <span>Risk Cap / Leverage Cap:</span>
-                                        <span className="font-mono text-zinc-200">
+                                        <span className="font-mono text-[var(--text-primary)]">
                                             {riskResult.quantityCaps.risk.toFixed(3)} / {riskResult.quantityCaps.leverage.toFixed(3)}
                                         </span>
                                     </div>
@@ -811,35 +873,35 @@ export default function RiskTerminal({
                     )}
 
                     {/* Account & Sizing Parameters */}
-                    <div className="rounded-md border border-[#233142] bg-[#080d15] p-3">
+                    <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3">
                         <div className="mb-2 flex items-center justify-between">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-300">Account &amp; Risk Parameters</span>
-                            <Calculator className="size-3.5 text-zinc-500" />
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-primary)]">Account &amp; Risk Parameters</span>
+                            <Calculator className="size-3.5 text-[var(--text-muted)]" />
                         </div>
 
                         <div className="space-y-2 text-[9px]">
                             <div className="grid grid-cols-2 gap-2">
                                 <div>
-                                    <label className="text-zinc-400">Account Equity (USD)</label>
+                                    <label className="text-[var(--text-muted)]">Account Equity (USD)</label>
                                     <input
                                         type="number"
                                         min="1"
                                         value={settings.equityUsd}
                                         onChange={(e) => handleSettingsChange('equityUsd', Math.max(1, Number(e.target.value) || 1))}
-                                        className="mt-0.5 w-full rounded border border-[#2b3c50] bg-[#0a111a] px-2 py-1 font-mono text-zinc-100 outline-none focus:border-cyan-400"
+                                        className="mt-0.5 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                                         data-testid="risk-input-equity"
                                         aria-label="Account equity in USD"
                                     />
                                 </div>
                                 <div>
-                                    <label className="text-zinc-400">Leverage (x)</label>
+                                    <label className="text-[var(--text-muted)]">Leverage (x)</label>
                                     <input
                                         type="number"
                                         min="1"
                                         max="100"
                                         value={settings.leverage}
                                         onChange={(e) => handleSettingsChange('leverage', Math.max(1, Math.min(100, Number(e.target.value) || 1)))}
-                                        className="mt-0.5 w-full rounded border border-[#2b3c50] bg-[#0a111a] px-2 py-1 font-mono text-zinc-100 outline-none focus:border-cyan-400"
+                                        className="mt-0.5 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                                         data-testid="risk-input-leverage"
                                         aria-label="Leverage multiplier"
                                     />
@@ -848,7 +910,7 @@ export default function RiskTerminal({
 
                             <div className="grid grid-cols-[1fr_80px] gap-2">
                                 <div>
-                                    <label className="text-zinc-400">
+                                    <label className="text-[var(--text-muted)]">
                                         Risk Request ({settings.riskMode === 'percent' ? '% of Equity' : 'USD'})
                                     </label>
                                     <input
@@ -857,17 +919,17 @@ export default function RiskTerminal({
                                         min="0.01"
                                         value={settings.riskValue}
                                         onChange={(e) => handleSettingsChange('riskValue', Math.max(0, Number(e.target.value) || 0))}
-                                        className="mt-0.5 w-full rounded border border-[#2b3c50] bg-[#0a111a] px-2 py-1 font-mono text-zinc-100 outline-none focus:border-cyan-400"
+                                        className="mt-0.5 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                                         data-testid="risk-input-risk-value"
                                         aria-label="Risk budget value"
                                     />
                                 </div>
                                 <div>
-                                    <label className="text-zinc-400">Mode</label>
+                                    <label className="text-[var(--text-muted)]">Mode</label>
                                     <select
                                         value={settings.riskMode}
                                         onChange={(e) => handleSettingsChange('riskMode', e.target.value as 'amount' | 'percent')}
-                                        className="mt-0.5 w-full rounded border border-[#2b3c50] bg-[#0a111a] px-1.5 py-1 text-zinc-200 outline-none focus:border-cyan-400"
+                                        className="mt-0.5 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-1 text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                                         data-testid="risk-select-risk-mode"
                                         aria-label="Risk calculation mode"
                                     >

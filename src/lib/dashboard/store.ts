@@ -214,6 +214,7 @@ export {
     type CoordinateRangeUpdater,
     type IndicatorSettingsModalKind,
     type RangeActionRequest,
+    type SavedRiskPosition,
     type TerminalThemeMode,
     type TopWorkspaceTab,
     type Ux21StoreState,

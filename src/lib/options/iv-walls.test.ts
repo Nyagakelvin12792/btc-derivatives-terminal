@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { buildDemoTerrainDataContract } from '../terrain/engine';
-import { analyzeIvWallReactions, buildIvWallSnapshotFromContract } from './iv-walls';
+import {
+    analyzeIvWallReactions,
+    buildHistoricalDvolCorridor,
+    buildIvWallSnapshotFromContract,
+    detectObservedWallShifts,
+} from './iv-walls';
 
 describe('Black-76 IV Walls & Historical Reaction Tracker (UX21 / M-6)', () => {
     it('extracts Call/Put IV walls, 1-sigma expected move, skew, and term structure', () => {
@@ -31,5 +36,41 @@ describe('Black-76 IV Walls & Historical Reaction Tracker (UX21 / M-6)', () => {
         expect(analysis.heldCount).toBe(1);
         expect(analysis.wallHoldRatePct).toBe(100);
         expect(analysis.events[0]?.reaction).toBe('SWEEP_RECLAIM');
+    });
+
+    it('builds Deribit DVOL +-1 sigma historical corridor, detects wall shifts, and skips backward OI projection', () => {
+        const day0 = Date.UTC(2026, 10, 20, 0, 0, 0);
+        const dvolCandles = [
+            { timestampMs: day0, close: 50 }, // 50% DVOL
+        ];
+        // 10 hourly bars; bar 2 spikes above +1 sigma (~66,000 * (1 + 0.50*sqrt(2/365)) ~ 68,444) and reverts
+        const bars = Array.from({ length: 10 }, (_, i) => ({
+            time: (day0 + i * 3_600_000) / 1000,
+            open: 66_000,
+            high: i === 2 ? 68_700 : 66_300,
+            low: 65_800,
+            close: 66_050,
+        }));
+
+        const corridor = buildHistoricalDvolCorridor(bars, dvolCandles, 'ALL');
+        expect(corridor.length).toBe(10);
+        expect(corridor[0].upper1Sigma).toBeGreaterThan(68_000);
+        expect(corridor[0].lower1Sigma).toBeLessThan(64_000);
+
+        // Observed OI snapshot ONLY starts at bar 7 (must NOT project backwards to bars 0..6)
+        const snapshots = [
+            { timestampMs: day0 + 7 * 3_600_000, callIvWall: 80_000, putIvWall: 60_000 },
+            { timestampMs: day0 + 8 * 3_600_000, callIvWall: 68_000, putIvWall: 58_000 },
+        ];
+        const shifts = detectObservedWallShifts(snapshots);
+        expect(shifts).toHaveLength(2);
+        expect(shifts[0].deltaStrike).toBe(-12_000);
+        expect(shifts[1].deltaStrike).toBe(-2_000);
+
+        const hybrid = analyzeIvWallReactions(bars, snapshots, corridor);
+        expect(hybrid.dvolTests).toBeGreaterThanOrEqual(1);
+        expect(hybrid.totalTests).toBeGreaterThanOrEqual(1);
+        expect(hybrid.events[0]?.source).toBe('DVOL_CORRIDOR');
+        expect(hybrid.reactionsSource).toBe('DVOL_CORRIDOR');
     });
 });

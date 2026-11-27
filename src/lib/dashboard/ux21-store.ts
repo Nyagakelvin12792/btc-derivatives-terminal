@@ -27,11 +27,34 @@ import {
     savePersistedVolumeProfileSettings,
     type VolumeProfileSettings,
 } from '../indicators/volume-profile-settings';
+import {
+    DEFAULT_LUX_SESSIONS_SETTINGS,
+    LuxSessionsSettingsSchema,
+    loadPersistedLuxSessionsSettings,
+    savePersistedLuxSessionsSettings,
+    type LuxSessionsSettings,
+} from '../orderflow/lux-sessions-settings';
+import {
+    AmtDeltaSettingsSchema,
+    DEFAULT_AMT_DELTA_SETTINGS,
+    loadPersistedAmtDeltaSettings,
+    savePersistedAmtDeltaSettings,
+    type AmtDeltaSettings,
+} from '../indicators/amt-delta-tape';
 import type { StrategyTradeMarker } from '../strategy/backtest-runner';
 
 export type TerminalThemeMode = 'dark' | 'light';
 export type TopWorkspaceTab = 'CHART' | 'OPTIONS_3D' | 'MACRO' | 'FOOTPRINT';
-export type IndicatorSettingsModalKind = 'VP' | 'DELTA' | 'TPO' | 'AVWAP' | 'POSITION' | null;
+export type IndicatorSettingsModalKind = 'VP' | 'DELTA' | 'TPO' | 'AVWAP' | 'POSITION' | 'SESSIONS' | null;
+
+export interface SavedRiskPosition {
+    drawingId: string;
+    side: 'LONG' | 'SHORT';
+    entry: number;
+    stop: number;
+    target: number;
+    updatedAtMs: number;
+}
 
 export interface CoordinateRange {
     startTime: number;
@@ -75,6 +98,8 @@ export interface Ux21StoreState {
     showWatchZones: boolean;
     strategyDrawerOpen: boolean;
     jevDrawerOpen: boolean;
+    riskDrawerOpen: boolean;
+    studyLegendCollapsed: boolean;
     activeSettingsModal: IndicatorSettingsModalKind;
     vpSettings: VolumeProfileSettings;
     vpRange: CoordinateRange | null;
@@ -86,6 +111,9 @@ export interface Ux21StoreState {
     tpoRange: CoordinateRange | null;
     tpoActionRequest: RangeActionRequest | null;
     avwapSettings: AvwapSettings;
+    luxSessionsSettings: LuxSessionsSettings;
+    amtDeltaSettings: AmtDeltaSettings;
+    savedRiskPosition: SavedRiskPosition | null;
     strategyMarkers: StrategyTradeMarker[];
 
     setTheme: (theme: TerminalThemeMode) => void;
@@ -100,6 +128,10 @@ export interface Ux21StoreState {
     setShowWatchZones: (enabled: boolean) => void;
     setStrategyDrawerOpen: (open: boolean) => void;
     setJevDrawerOpen: (open: boolean) => void;
+    setRiskDrawerOpen: (open: boolean) => void;
+    toggleRiskDrawer: () => void;
+    setStudyLegendCollapsed: (collapsed: boolean) => void;
+    toggleStudyLegendCollapsed: () => void;
     setActiveSettingsModal: (kind: IndicatorSettingsModalKind) => void;
     setVpSettings: (next: VolumeProfileSettings) => void;
     setVpRange: (range: CoordinateRangeUpdater) => void;
@@ -111,6 +143,10 @@ export interface Ux21StoreState {
     setTpoRange: (range: CoordinateRangeUpdater) => void;
     requestTpoAction: (type: 'FIT_VISIBLE' | 'PRESET', preset?: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD') => void;
     setAvwapSettings: (next: AvwapSettings) => void;
+    setLuxSessionsSettings: (next: LuxSessionsSettings) => void;
+    setAmtDeltaSettings: (next: AmtDeltaSettings) => void;
+    setSavedRiskPosition: (next: SavedRiskPosition | null) => void;
+    clearSavedRiskPosition: () => void;
     setStrategyMarkers: (markers: StrategyTradeMarker[]) => void;
 }
 
@@ -127,6 +163,8 @@ export const useUx21Store = create<Ux21StoreState>()(
             showWatchZones: true,
             strategyDrawerOpen: false,
             jevDrawerOpen: true,
+            riskDrawerOpen: false,
+            studyLegendCollapsed: false,
             activeSettingsModal: null,
             vpSettings: loadPersistedVolumeProfileSettings(),
             vpRange: null,
@@ -138,6 +176,9 @@ export const useUx21Store = create<Ux21StoreState>()(
             tpoRange: null,
             tpoActionRequest: null,
             avwapSettings: loadPersistedAvwapSettings(),
+            luxSessionsSettings: loadPersistedLuxSessionsSettings(),
+            amtDeltaSettings: loadPersistedAmtDeltaSettings(),
+            savedRiskPosition: null,
             strategyMarkers: [],
 
             setTheme: (theme) => set({ theme }),
@@ -151,7 +192,26 @@ export const useUx21Store = create<Ux21StoreState>()(
             setShowStrategyMarkers: (showStrategyMarkers) => set({ showStrategyMarkers }),
             setShowWatchZones: (showWatchZones) => set({ showWatchZones }),
             setStrategyDrawerOpen: (strategyDrawerOpen) => set({ strategyDrawerOpen }),
-            setJevDrawerOpen: (jevDrawerOpen) => set({ jevDrawerOpen }),
+            setJevDrawerOpen: (jevDrawerOpen) =>
+                set((s) => ({
+                    jevDrawerOpen,
+                    riskDrawerOpen: jevDrawerOpen ? false : s.riskDrawerOpen,
+                })),
+            setRiskDrawerOpen: (riskDrawerOpen) =>
+                set((s) => ({
+                    riskDrawerOpen,
+                    jevDrawerOpen: riskDrawerOpen ? false : s.jevDrawerOpen,
+                })),
+            toggleRiskDrawer: () =>
+                set((s) => {
+                    const nextOpen = !s.riskDrawerOpen;
+                    return {
+                        riskDrawerOpen: nextOpen,
+                        jevDrawerOpen: nextOpen ? false : s.jevDrawerOpen,
+                    };
+                }),
+            setStudyLegendCollapsed: (studyLegendCollapsed) => set({ studyLegendCollapsed }),
+            toggleStudyLegendCollapsed: () => set((s) => ({ studyLegendCollapsed: !s.studyLegendCollapsed })),
             setActiveSettingsModal: (activeSettingsModal) => set({ activeSettingsModal }),
             setVpSettings: (vpSettings) => {
                 savePersistedVolumeProfileSettings(vpSettings);
@@ -208,11 +268,37 @@ export const useUx21Store = create<Ux21StoreState>()(
                 savePersistedAvwapSettings(avwapSettings);
                 set({ avwapSettings });
             },
+            setLuxSessionsSettings: (luxSessionsSettings) => {
+                savePersistedLuxSessionsSettings(luxSessionsSettings);
+                set({ luxSessionsSettings });
+            },
+            setAmtDeltaSettings: (amtDeltaSettings) => {
+                savePersistedAmtDeltaSettings(amtDeltaSettings);
+                set({ amtDeltaSettings });
+            },
+            setSavedRiskPosition: (next) =>
+                set((s) => {
+                    const prev = s.savedRiskPosition;
+                    if (prev === next) return s;
+                    if (
+                        prev &&
+                        next &&
+                        prev.drawingId === next.drawingId &&
+                        prev.side === next.side &&
+                        prev.entry === next.entry &&
+                        prev.stop === next.stop &&
+                        prev.target === next.target
+                    ) {
+                        return s;
+                    }
+                    return { savedRiskPosition: next };
+                }),
+            clearSavedRiskPosition: () => set({ savedRiskPosition: null }),
             setStrategyMarkers: (strategyMarkers) => set({ strategyMarkers }),
         }),
         {
             name: 'btc-terminal-ux21-v1',
-            version: 3,
+            version: 4,
             partialize: (state) => ({
                 theme: state.theme,
                 topWorkspace: state.topWorkspace,
@@ -222,10 +308,14 @@ export const useUx21Store = create<Ux21StoreState>()(
                 showDeltaProfile: state.showDeltaProfile,
                 showStrategyMarkers: state.showStrategyMarkers,
                 showWatchZones: state.showWatchZones,
+                studyLegendCollapsed: state.studyLegendCollapsed,
                 vpSettings: state.vpSettings,
                 deltaSettings: state.deltaSettings,
                 tpoSettings: state.tpoSettings,
                 avwapSettings: state.avwapSettings,
+                luxSessionsSettings: state.luxSessionsSettings,
+                amtDeltaSettings: state.amtDeltaSettings,
+                savedRiskPosition: state.savedRiskPosition,
             }),
             migrate: (persisted, version) => {
                 const p = (persisted as Partial<Ux21StoreState> | undefined) ?? {};
@@ -238,10 +328,14 @@ export const useUx21Store = create<Ux21StoreState>()(
                     showDeltaProfile: version < 3 ? true : (p.showDeltaProfile ?? true),
                     showStrategyMarkers: p.showStrategyMarkers ?? true,
                     showWatchZones: p.showWatchZones ?? true,
+                    studyLegendCollapsed: p.studyLegendCollapsed ?? false,
                     vpSettings: p.vpSettings ?? DEFAULT_VOLUME_PROFILE_SETTINGS,
                     deltaSettings: p.deltaSettings ?? DEFAULT_DELTA_PROFILE_SETTINGS,
                     tpoSettings: p.tpoSettings ?? { ...DEFAULT_TPO_SETTINGS, enabled: true },
                     avwapSettings: p.avwapSettings ?? DEFAULT_AVWAP_SETTINGS,
+                    luxSessionsSettings: p.luxSessionsSettings ?? DEFAULT_LUX_SESSIONS_SETTINGS,
+                    amtDeltaSettings: p.amtDeltaSettings ?? DEFAULT_AMT_DELTA_SETTINGS,
+                    savedRiskPosition: p.savedRiskPosition ?? null,
                 };
             },
             merge: (persisted, current) => {
@@ -249,13 +343,30 @@ export const useUx21Store = create<Ux21StoreState>()(
                 const parsedVp = VolumeProfileSettingsSchema.safeParse(p.vpSettings);
                 const parsedDelta = DeltaProfileSettingsSchema.safeParse(p.deltaSettings);
                 const parsedTpo = TpoSettingsSchema.safeParse(p.tpoSettings);
+                const parsedLux = LuxSessionsSettingsSchema.safeParse(p.luxSessionsSettings);
+                const parsedAmt = AmtDeltaSettingsSchema.safeParse(p.amtDeltaSettings);
+                const savedPos =
+                    p.savedRiskPosition &&
+                    typeof p.savedRiskPosition.drawingId === 'string' &&
+                    Number.isFinite(p.savedRiskPosition.entry) &&
+                    p.savedRiskPosition.entry > 0 &&
+                    Number.isFinite(p.savedRiskPosition.stop) &&
+                    p.savedRiskPosition.stop > 0 &&
+                    Number.isFinite(p.savedRiskPosition.target) &&
+                    p.savedRiskPosition.target > 0
+                        ? p.savedRiskPosition
+                        : null;
                 return {
                     ...current,
                     ...p,
+                    studyLegendCollapsed: Boolean(p.studyLegendCollapsed ?? false),
                     vpSettings: parsedVp.success ? parsedVp.data : DEFAULT_VOLUME_PROFILE_SETTINGS,
                     deltaSettings: parsedDelta.success ? parsedDelta.data : DEFAULT_DELTA_PROFILE_SETTINGS,
                     tpoSettings: parsedTpo.success ? parsedTpo.data : { ...DEFAULT_TPO_SETTINGS, enabled: true },
                     avwapSettings: p.avwapSettings ?? DEFAULT_AVWAP_SETTINGS,
+                    luxSessionsSettings: parsedLux.success ? parsedLux.data : DEFAULT_LUX_SESSIONS_SETTINGS,
+                    amtDeltaSettings: parsedAmt.success ? parsedAmt.data : DEFAULT_AMT_DELTA_SETTINGS,
+                    savedRiskPosition: savedPos,
                 };
             },
         },

@@ -1,147 +1,175 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { Activity, Cpu, Radio, ShieldAlert } from 'lucide-react';
+import React from 'react';
+import { WifiOff } from 'lucide-react';
 
 export interface TerminalChartLoaderProps {
-    feedState?: string;
-    isOffline?: boolean;
-    onOpenDemo?: () => void;
-    title?: string;
+  feedState?: string;
+  isOffline?: boolean;
+  onOpenDemo?: () => void;
+  title?: string;
+  exiting?: boolean;
+  historyLoadedCount?: number;
 }
 
-const TELEMETRY_MESSAGES = [
-    'CONNECTING TO BINANCE SPOT L2 PIPELINE...',
-    'SYNCHRONIZING DERIBIT DTE VOLATILITY SURFACES...',
-    'CALIBRATING INTRABAR EXECUTION FOOTPRINT LADDERS...',
-    'MAPPING TOKYO, LONDON & NEW YORK SESSION ZONES...',
-    'DERIVING TRUE-FLOW CVD ACCUMULATION CURVES...',
-];
-
-export default function TerminalChartLoader({
-    feedState = 'INITIALIZING',
-    isOffline = false,
-    onOpenDemo,
-    title = 'CALIBRATING BTC TERMINAL WORKSPACE',
+export function TerminalChartLoader({
+  feedState,
+  isOffline = false,
+  onOpenDemo,
+  title,
+  exiting = false,
+  historyLoadedCount = 0,
 }: TerminalChartLoaderProps) {
-    const [msgIndex, setMsgIndex] = useState(0);
+  const headline =
+    title ?? (isOffline ? 'MARKET FEED OFFLINE' : 'CALIBRATING BTC TERMINAL WORKSPACE');
 
-    useEffect(() => {
-        const interval = setInterval(() => {
-            setMsgIndex((prev) => (prev + 1) % TELEMETRY_MESSAGES.length);
-        }, 1800);
-        return () => clearInterval(interval);
-    }, []);
+  const subtitle = isOffline
+    ? 'Live exchange feeds could not be reached. Open the local Demo workspace or wait for reconnect.'
+    : feedState === 'CONNECTING'
+      ? 'Opening WebSocket stream & hydrating OHLCV + orderflow buffers…'
+      : 'Aligning price scale, session boundaries & Deribit IV walls…';
 
-    return (
-        <div
-            data-testid="terminal-chart-loader"
-            className="relative flex size-full min-h-[380px] flex-col items-center justify-center overflow-hidden bg-[#070B11] select-none"
-        >
-            {/* Background Oscilloscope Grid */}
-            <div
-                className="pointer-events-none absolute inset-0 opacity-[0.06]"
-                style={{
-                    backgroundImage: `
-                        linear-gradient(to right, #38bdf8 1px, transparent 1px),
-                        linear-gradient(to bottom, #38bdf8 1px, transparent 1px)
-                    `,
-                    backgroundSize: '36px 36px',
-                }}
-            />
+  return (
+    <div
+      data-testid="terminal-chart-loader"
+      data-exiting={exiting ? 'true' : 'false'}
+      className={`absolute inset-0 z-20 flex flex-col items-center justify-center overflow-hidden bg-[var(--bg-canvas)]/92 backdrop-blur-[6px] select-none transition-opacity duration-300 ${
+        exiting ? 'ux22-loader-exit opacity-0 pointer-events-none' : 'opacity-100'
+      }`}
+    >
+      {/* Subtle architectural grid backdrop */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 opacity-[0.07]"
+        style={{
+          backgroundImage:
+            'linear-gradient(to right, var(--border-strong) 1px, transparent 1px), linear-gradient(to bottom, var(--border-strong) 1px, transparent 1px)',
+          backgroundSize: '44px 44px',
+        }}
+      />
 
-            {/* Subtle Center Radial Glow */}
-            <div className="pointer-events-none absolute size-96 rounded-full bg-cyan-500/10 blur-[100px]" />
-
-            {/* Centerpiece: Cybernetic Radar & Glowing ₿ Emblem */}
-            <div className="relative mb-6 flex size-36 items-center justify-center">
-                {/* Outer Ring */}
-                <div className="absolute inset-0 rounded-full border border-cyan-500/20 shadow-[0_0_25px_rgba(56,189,248,0.15)]" />
-
-                {/* Rotating Scanner Beam */}
-                <div
-                    className="absolute inset-0 animate-spin rounded-full border-t border-r border-cyan-400/80"
-                    style={{ animationDuration: '3s', animationTimingFunction: 'linear' }}
+      <div className="relative z-10 flex w-full max-w-[372px] flex-col items-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 px-7 py-6 shadow-2xl shadow-black/25 backdrop-blur-md">
+        {/* Minimalist 3-bar breathing emblem with clean ₿ monogram */}
+        <div className="mb-4 flex items-center gap-2.5">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+            {isOffline ? (
+              <WifiOff className="h-4.5 w-4.5 text-[var(--bear)]" />
+            ) : (
+              <svg
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                aria-hidden="true"
+                className="text-[var(--accent)]"
+              >
+                <rect
+                  x="3.5"
+                  y="7"
+                  width="3.5"
+                  height="11"
+                  rx="1.2"
+                  fill="currentColor"
+                  style={{
+                    transformOrigin: '5.25px 18px',
+                    animation: 'ux22-bar-breathe 1.15s ease-in-out 0ms infinite',
+                  }}
                 />
-
-                {/* Middle Pulse Ring */}
-                <div className="absolute inset-3 animate-ping rounded-full border border-emerald-400/20 opacity-40 duration-1000" />
-                <div className="absolute inset-4 rounded-full border border-dashed border-cyan-400/30" />
-
-                {/* Core Crosshairs */}
-                <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-cyan-500/25" />
-                <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-cyan-500/25" />
-
-                {/* Center ₿ Monogram */}
-                <div className="relative z-10 flex size-14 items-center justify-center rounded-full border border-cyan-300/40 bg-[#09131F]/90 shadow-[0_0_20px_rgba(39,211,170,0.35)] backdrop-blur">
-                    <span className="font-mono text-2xl font-black text-transparent bg-clip-text bg-gradient-to-br from-cyan-300 via-[#27D3AA] to-emerald-400 drop-shadow-[0_0_8px_rgba(39,211,170,0.6)]">
-                        ₿
-                    </span>
-                </div>
-            </div>
-
-            {/* Terminal Calibration HUD Card */}
-            <div className="relative z-10 max-w-md rounded-lg border border-[#1C2C3F] bg-[#0A121E]/95 p-5 text-center shadow-2xl backdrop-blur-md">
-                <div className="mb-2 flex items-center justify-center gap-2">
-                    <span className="relative flex size-2">
-                        <span className="absolute inline-flex size-full animate-ping rounded-full bg-cyan-400 opacity-75" />
-                        <span className="relative inline-flex size-2 rounded-full bg-cyan-500" />
-                    </span>
-                    <span className="font-mono text-[10px] font-bold tracking-wider text-cyan-300 uppercase">
-                        {title}
-                    </span>
-                    <span className="rounded bg-cyan-950/70 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-cyan-400 border border-cyan-800/50">
-                        {feedState}
-                    </span>
-                </div>
-
-                {/* Telemetry Status Ticker */}
-                <div className="h-6 overflow-hidden">
-                    <p className="font-mono text-xs font-medium text-[#93A4B8] transition-all duration-300 ease-in-out">
-                        {TELEMETRY_MESSAGES[msgIndex]}
-                    </p>
-                </div>
-
-                {/* High-tech Micro Progress Bar */}
-                <div className="mt-3.5 h-1 w-full overflow-hidden rounded-full bg-[#131F2E]">
-                    <div
-                        className="h-full w-2/5 animate-[shimmer_1.6s_infinite] rounded-full bg-gradient-to-r from-cyan-500 via-[#27D3AA] to-cyan-400"
-                        style={{
-                            animation: 'indeterminate 2s cubic-bezier(0.65, 0.815, 0.735, 0.395) infinite',
-                        }}
-                    />
-                </div>
-
-                {/* Telemetry Metrics Row */}
-                <div className="mt-3.5 grid grid-cols-3 gap-2 border-t border-[#162335] pt-3 text-[10px] text-[#6A7B91]">
-                    <div className="flex items-center justify-center gap-1 font-mono">
-                        <Activity className="size-3 text-cyan-400" />
-                        <span>AGG: 10K</span>
-                    </div>
-                    <div className="flex items-center justify-center gap-1 font-mono">
-                        <Radio className="size-3 text-emerald-400" />
-                        <span>WS: READY</span>
-                    </div>
-                    <div className="flex items-center justify-center gap-1 font-mono">
-                        <Cpu className="size-3 text-[#A855F7]" />
-                        <span>L2: ACTIVE</span>
-                    </div>
-                </div>
-
-                {/* Offline Fallback Action */}
-                {isOffline && onOpenDemo && (
-                    <div className="mt-4 pt-2">
-                        <button
-                            type="button"
-                            onClick={onOpenDemo}
-                            className="inline-flex items-center gap-2 rounded border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 font-mono text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/25"
-                        >
-                            <ShieldAlert className="size-3.5" />
-                            <span>LAUNCH DEMO WORKSPACE</span>
-                        </button>
-                    </div>
-                )}
-            </div>
+                <rect
+                  x="10.25"
+                  y="4"
+                  width="3.5"
+                  height="14"
+                  rx="1.2"
+                  fill="var(--bull)"
+                  style={{
+                    transformOrigin: '12px 18px',
+                    animation: 'ux22-bar-breathe 1.15s ease-in-out 160ms infinite',
+                  }}
+                />
+                <rect
+                  x="17"
+                  y="9"
+                  width="3.5"
+                  height="9"
+                  rx="1.2"
+                  fill="currentColor"
+                  style={{
+                    transformOrigin: '18.75px 18px',
+                    animation: 'ux22-bar-breathe 1.15s ease-in-out 320ms infinite',
+                  }}
+                />
+                <line
+                  x1="2"
+                  y1="20"
+                  x2="22"
+                  y2="20"
+                  stroke="var(--border-strong)"
+                  strokeWidth="1.2"
+                  strokeLinecap="round"
+                />
+              </svg>
+            )}
+          </div>
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] font-mono text-[15px] font-semibold text-[var(--gold)]">
+            ₿
+          </span>
         </div>
-    );
+
+        <div className="text-center font-mono text-[11px] font-semibold tracking-[0.14em] text-[var(--text-primary)]">
+          {headline}
+        </div>
+        <div className="mt-1.5 text-center text-[11px] leading-relaxed text-[var(--text-secondary)]">
+          {subtitle}
+        </div>
+
+        {/* Sleek hairline indeterminate sweep */}
+        {!isOffline && (
+          <div className="mt-4 w-full">
+            <div className="h-[2px] w-full overflow-hidden rounded-full bg-[var(--border-subtle)]">
+              <div
+                className="h-full w-2/5 rounded-full bg-gradient-to-r from-transparent via-[var(--accent)] to-[var(--bull)]"
+                style={{
+                  animation: 'ux22-progress-sweep 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite',
+                }}
+              />
+            </div>
+            <div className="mt-2.5 flex items-center justify-between text-[10px] font-mono text-[var(--text-muted)]">
+              <span>{feedState || 'INITIALIZING'}</span>
+              <span>
+                {historyLoadedCount > 0
+                  ? `${historyLoadedCount.toLocaleString()} bars ready`
+                  : 'Zoom-to-fit armed'}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Institutional pipeline badges */}
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5 text-[9.5px] font-medium tracking-wide text-[var(--text-muted)]">
+          <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5">
+            BINANCE SPOT
+          </span>
+          <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5">
+            DERIBIT IV + DVOL
+          </span>
+          <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5">
+            AMT ORDERFLOW
+          </span>
+        </div>
+
+        {isOffline && onOpenDemo && (
+          <button
+            type="button"
+            onClick={onOpenDemo}
+            className="mt-4 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent)]/15 px-4 py-1.5 text-[11px] font-semibold text-[var(--text-primary)] transition hover:bg-[var(--accent)]/25 cursor-pointer"
+          >
+            Open Offline Demo Mode
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
+
+export default TerminalChartLoader;

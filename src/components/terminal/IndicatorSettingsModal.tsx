@@ -31,6 +31,14 @@ import {
     type VolumeProfileValuesMode,
     type VolumeProfileVolumeMode,
 } from '../../lib/indicators/volume-profile-settings';
+import {
+    DEFAULT_LUX_SESSIONS_SETTINGS,
+    LUX_TIMEZONE_PRESETS,
+    type LuxDashboardMode,
+    type LuxDashboardPosition,
+    type LuxOutlineStyle,
+    type LuxSessionConfig,
+} from '../../lib/orderflow/lux-sessions-settings';
 import { DEFAULT_RISK_SETTINGS, type PositionRiskSettings } from './RiskTerminal';
 
 type SettingsTab = 'INPUTS' | 'STYLE' | 'COORDINATES' | 'VISIBILITY';
@@ -330,6 +338,9 @@ export default function IndicatorSettingsModal({
     const avwapSettings = useUx21Store((s) => s.avwapSettings);
     const setAvwapSettings = useUx21Store((s) => s.setAvwapSettings);
 
+    const luxSessionsSettings = useUx21Store((s) => s.luxSessionsSettings);
+    const setLuxSessionsSettings = useUx21Store((s) => s.setLuxSessionsSettings);
+
     const [activeTab, setActiveTab] = useState<SettingsTab>('INPUTS');
     const [prevModal, setPrevModal] = useState(activeModal);
     if (activeModal !== prevModal) {
@@ -355,14 +366,17 @@ export default function IndicatorSettingsModal({
               ? 'Delta Profile (Side-by-Side / Fixed Range)'
               : activeModal === 'TPO'
                 ? 'TPO Market Profile'
-                : activeModal === 'AVWAP'
-                  ? 'Anchored VWAP (1σ / 2σ / 3σ)'
-                  : 'Position Simulator & Risk';
+                : activeModal === 'SESSIONS'
+                  ? 'LuxAlgo Sessions · Trading Sessions'
+                  : activeModal === 'AVWAP'
+                    ? 'Anchored VWAP (1σ / 2σ / 3σ)'
+                    : 'Position Simulator & Risk';
 
     const handleReset = () => {
         if (activeModal === 'VP') setVpSettings(DEFAULT_VOLUME_PROFILE_SETTINGS);
         else if (activeModal === 'DELTA') setDeltaSettings(DEFAULT_DELTA_PROFILE_SETTINGS);
         else if (activeModal === 'TPO') setTpoSettings({ ...DEFAULT_TPO_SETTINGS, enabled: true });
+        else if (activeModal === 'SESSIONS') setLuxSessionsSettings(DEFAULT_LUX_SESSIONS_SETTINGS);
         else if (activeModal === 'AVWAP') setAvwapSettings(DEFAULT_AVWAP_SETTINGS);
         else onRiskSettingsChange(DEFAULT_RISK_SETTINGS);
     };
@@ -1700,6 +1714,289 @@ export default function IndicatorSettingsModal({
                                     />
                                 </label>
                             </div>
+                        )}
+
+                        {activeModal === 'SESSIONS' && resolvedTab === 'INPUTS' && (
+                            <div className="space-y-4">
+                                <div className="space-y-2 pb-2 border-b border-[var(--border-subtle)]">
+                                    <label className="flex items-center justify-between gap-2">
+                                        <span className="text-[var(--text-secondary)]">Enable LuxAlgo Sessions</span>
+                                        <input
+                                            type="checkbox"
+                                            checked={luxSessionsSettings.enabled}
+                                            onChange={(e) =>
+                                                setLuxSessionsSettings({
+                                                    ...luxSessionsSettings,
+                                                    enabled: e.target.checked,
+                                                })
+                                            }
+                                            className="size-3.5 accent-[var(--accent)]"
+                                        />
+                                    </label>
+                                    <label className="flex items-center justify-between gap-2">
+                                        <span className="text-[var(--text-secondary)]">Timezone</span>
+                                        <select
+                                            data-testid="lux-sessions-timezone-select"
+                                            value={luxSessionsSettings.timezone}
+                                            onChange={(e) =>
+                                                setLuxSessionsSettings({
+                                                    ...luxSessionsSettings,
+                                                    timezone: e.target.value,
+                                                })
+                                            }
+                                            className="w-52 px-2 py-1 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                                        >
+                                            {LUX_TIMEZONE_PRESETS.map((tz) => (
+                                                <option key={tz.value} value={tz.value}>
+                                                    {tz.label}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </label>
+                                    <label className="flex items-center justify-between gap-2">
+                                        <span className="text-[var(--text-secondary)]">History Lookback (sessions)</span>
+                                        <input
+                                            type="number"
+                                            min={2}
+                                            max={60}
+                                            value={luxSessionsSettings.lookbackSessions}
+                                            onChange={(e) =>
+                                                setLuxSessionsSettings({
+                                                    ...luxSessionsSettings,
+                                                    lookbackSessions: Math.max(2, Math.min(60, Number(e.target.value) || 12)),
+                                                })
+                                            }
+                                            className="w-24 px-2 py-1 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-right font-mono"
+                                        />
+                                    </label>
+                                </div>
+
+                                {([
+                                    { key: 'newYork', title: 'Session A · New York' },
+                                    { key: 'london', title: 'Session B · London' },
+                                    { key: 'tokyo', title: 'Session C · Tokyo' },
+                                    { key: 'sydney', title: 'Session D · Sydney' },
+                                ] as const).map(({ key, title }) => {
+                                    const sess = luxSessionsSettings[key];
+                                    const updateSession = (patch: Partial<LuxSessionConfig>) =>
+                                        setLuxSessionsSettings({
+                                            ...luxSessionsSettings,
+                                            [key]: { ...sess, ...patch },
+                                        });
+                                    return (
+                                        <div
+                                            key={key}
+                                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 p-2.5 space-y-2"
+                                        >
+                                            <div className="flex items-center justify-between">
+                                                <label className="flex items-center gap-2 font-semibold text-[11px] cursor-pointer">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={sess.enabled}
+                                                        onChange={(e) => updateSession({ enabled: e.target.checked })}
+                                                        className="size-3.5 accent-[var(--accent)]"
+                                                    />
+                                                    <span
+                                                        className="h-2 w-2 rounded-full"
+                                                        style={{ backgroundColor: sess.color }}
+                                                    />
+                                                    <span>{title}</span>
+                                                </label>
+                                                <input
+                                                    type="color"
+                                                    value={sess.color}
+                                                    onChange={(e) => updateSession({ color: e.target.value })}
+                                                    className="h-5 w-7 rounded border border-[var(--border-subtle)] bg-transparent cursor-pointer"
+                                                />
+                                            </div>
+                                            <div className="grid grid-cols-3 gap-2 text-[11px]">
+                                                <label className="flex flex-col gap-0.5">
+                                                    <span className="text-[10px] text-[var(--text-muted)]">Label</span>
+                                                    <input
+                                                        type="text"
+                                                        maxLength={20}
+                                                        value={sess.label}
+                                                        onChange={(e) => updateSession({ label: e.target.value || title })}
+                                                        className="px-2 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)]"
+                                                    />
+                                                </label>
+                                                <label className="flex flex-col gap-0.5">
+                                                    <span className="text-[10px] text-[var(--text-muted)]">Start (HHMM)</span>
+                                                    <input
+                                                        type="text"
+                                                        maxLength={4}
+                                                        value={sess.startHHMM}
+                                                        onChange={(e) => {
+                                                            const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
+                                                            updateSession({ startHHMM: digits.padEnd(4, '0') });
+                                                        }}
+                                                        className="px-2 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[var(--text-primary)]"
+                                                    />
+                                                </label>
+                                                <label className="flex flex-col gap-0.5">
+                                                    <span className="text-[10px] text-[var(--text-muted)]">End (HHMM)</span>
+                                                    <input
+                                                        type="text"
+                                                        maxLength={4}
+                                                        value={sess.endHHMM}
+                                                        onChange={(e) => {
+                                                            const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
+                                                            updateSession({ endHHMM: digits.padEnd(4, '0') });
+                                                        }}
+                                                        className="px-2 py-1 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[var(--text-primary)]"
+                                                    />
+                                                </label>
+                                            </div>
+                                            <div className="flex flex-wrap gap-3 pt-1 text-[10.5px] text-[var(--text-secondary)]">
+                                                {([
+                                                    ['showRange', 'Range Box'],
+                                                    ['showTrendline', 'Trendline'],
+                                                    ['showMean', '50% Mean'],
+                                                    ['showVwap', 'VWAP'],
+                                                    ['showLabel', 'Label'],
+                                                ] as const).map(([field, label]) => (
+                                                    <label key={field} className="inline-flex items-center gap-1 cursor-pointer">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={sess[field]}
+                                                            onChange={(e) => updateSession({ [field]: e.target.checked })}
+                                                            className="size-3 accent-[var(--accent)]"
+                                                        />
+                                                        <span>{label}</span>
+                                                    </label>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+
+                        {activeModal === 'SESSIONS' && resolvedTab === 'STYLE' && (
+                            <div className="space-y-3">
+                                <StyleToggleRow
+                                    label="Fill Session Boxes"
+                                    checked={luxSessionsSettings.showFill}
+                                    onCheckedChange={(showFill) => setLuxSessionsSettings({ ...luxSessionsSettings, showFill })}
+                                />
+                                <label className="flex items-center justify-between gap-2">
+                                    <span className="text-[var(--text-secondary)]">Fill Opacity (%)</span>
+                                    <input
+                                        type="number"
+                                        min={0}
+                                        max={50}
+                                        value={luxSessionsSettings.fillOpacity}
+                                        onChange={(e) =>
+                                            setLuxSessionsSettings({
+                                                ...luxSessionsSettings,
+                                                fillOpacity: Math.max(0, Math.min(50, Number(e.target.value) || 10)),
+                                            })
+                                        }
+                                        className="w-24 px-2 py-1 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-right font-mono"
+                                    />
+                                </label>
+                                <StyleToggleRow
+                                    label="Box Borders"
+                                    checked={luxSessionsSettings.showBorder}
+                                    onCheckedChange={(showBorder) => setLuxSessionsSettings({ ...luxSessionsSettings, showBorder })}
+                                />
+                                <label className="flex items-center justify-between gap-2">
+                                    <span className="text-[var(--text-secondary)]">Outline Style</span>
+                                    <select
+                                        value={luxSessionsSettings.rangeOutlineStyle}
+                                        onChange={(e) =>
+                                            setLuxSessionsSettings({
+                                                ...luxSessionsSettings,
+                                                rangeOutlineStyle: e.target.value as LuxOutlineStyle,
+                                            })
+                                        }
+                                        className="w-36 px-2 py-1 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
+                                    >
+                                        <option value="SOLID">Solid</option>
+                                        <option value="DASHED">Dashed</option>
+                                        <option value="DOTTED">Dotted</option>
+                                    </select>
+                                </label>
+                                <StyleToggleRow
+                                    label="Session Start Dividers"
+                                    checked={luxSessionsSettings.showSessionDividers}
+                                    onCheckedChange={(showSessionDividers) =>
+                                        setLuxSessionsSettings({ ...luxSessionsSettings, showSessionDividers })
+                                    }
+                                />
+                                <StyleToggleRow
+                                    label="Daily Dividers + Weekdays"
+                                    checked={luxSessionsSettings.showDailyDividers}
+                                    onCheckedChange={(showDailyDividers) =>
+                                        setLuxSessionsSettings({ ...luxSessionsSettings, showDailyDividers })
+                                    }
+                                />
+                                <StyleToggleRow
+                                    label="London + NY Overlap Highlight"
+                                    checked={luxSessionsSettings.showOverlapHighlight}
+                                    onCheckedChange={(showOverlapHighlight) =>
+                                        setLuxSessionsSettings({ ...luxSessionsSettings, showOverlapHighlight })
+                                    }
+                                />
+                                <StyleToggleRow
+                                    label="Opening Price Reference Line"
+                                    checked={luxSessionsSettings.showOpenRangeLine}
+                                    onCheckedChange={(showOpenRangeLine) =>
+                                        setLuxSessionsSettings({ ...luxSessionsSettings, showOpenRangeLine })
+                                    }
+                                />
+                                <label className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--border-subtle)]">
+                                    <span className="text-[var(--text-secondary)]">Dashboard Mode</span>
+                                    <select
+                                        data-testid="lux-sessions-dashboard-mode"
+                                        value={luxSessionsSettings.dashboardMode}
+                                        onChange={(e) =>
+                                            setLuxSessionsSettings({
+                                                ...luxSessionsSettings,
+                                                dashboardMode: e.target.value as LuxDashboardMode,
+                                            })
+                                        }
+                                        className="w-36 px-2 py-1 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
+                                    >
+                                        <option value="NONE">Off</option>
+                                        <option value="COMPACT">Compact</option>
+                                        <option value="ADVANCED">Advanced</option>
+                                    </select>
+                                </label>
+                                <label className="flex items-center justify-between gap-2">
+                                    <span className="text-[var(--text-secondary)]">Dashboard Location</span>
+                                    <select
+                                        value={luxSessionsSettings.dashboardPosition}
+                                        onChange={(e) =>
+                                            setLuxSessionsSettings({
+                                                ...luxSessionsSettings,
+                                                dashboardPosition: e.target.value as LuxDashboardPosition,
+                                            })
+                                        }
+                                        className="w-36 px-2 py-1 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
+                                    >
+                                        <option value="BOTTOM_LEFT">Bottom Left</option>
+                                        <option value="BOTTOM_RIGHT">Bottom Right</option>
+                                        <option value="TOP_LEFT">Top Left</option>
+                                        <option value="TOP_RIGHT">Top Right</option>
+                                    </select>
+                                </label>
+                            </div>
+                        )}
+
+                        {activeModal === 'SESSIONS' && resolvedTab === 'VISIBILITY' && (
+                            <VisibilityTimeframesGrid
+                                visibleTimeframes={luxSessionsSettings.visibleTimeframes}
+                                onToggle={(tf, checked) =>
+                                    setLuxSessionsSettings({
+                                        ...luxSessionsSettings,
+                                        visibleTimeframes: {
+                                            ...luxSessionsSettings.visibleTimeframes,
+                                            [tf]: checked,
+                                        },
+                                    })
+                                }
+                            />
                         )}
                     </div>
 
