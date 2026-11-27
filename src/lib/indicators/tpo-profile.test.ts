@@ -33,6 +33,7 @@ describe('Complete TPO Market Profile Engine (UX21)', () => {
         expect(day1.tpoVal).toBeLessThanOrEqual(day1.tpoPoc);
         expect(day1.tpoVah).toBeGreaterThanOrEqual(day1.tpoPoc);
         expect(day1.poorHigh).not.toBeNull();
+        expect(day1.singlePrints.length).toBeGreaterThan(0);
         expect(day1.isNakedPoc).toBe(true);
         expect(summary.nakedPocs.length).toBeGreaterThanOrEqual(1);
     });

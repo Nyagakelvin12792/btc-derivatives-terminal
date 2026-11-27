@@ -180,6 +180,7 @@ function buildSingleSessionProfile(
 
     // Track ordered unique letters per price row index [0 .. rowCount - 1]
     const rowLetters: string[][] = Array.from({ length: rowCount }, () => []);
+    const lastPeriodAtBin = new Int32Array(rowCount).fill(-1);
     let ibHigh = Number.NEGATIVE_INFINITY;
     let ibLow = Number.POSITIVE_INFINITY;
 
@@ -196,8 +197,10 @@ function buildSingleSessionProfile(
         const startBin = Math.max(0, Math.min(rowCount - 1, Math.floor((bar.low - gridLow) / tickStep)));
         const endBin = Math.max(startBin, Math.min(rowCount - 1, Math.floor((bar.high - gridLow) / tickStep)));
         for (let bin = startBin; bin <= endBin; bin++) {
+            if (lastPeriodAtBin[bin] === periodIdx) continue;
+            lastPeriodAtBin[bin] = periodIdx;
             const arr = rowLetters[bin];
-            if (!arr.includes(letter)) arr.push(letter);
+            if (periodIdx < TPO_ALPHABET.length || !arr.includes(letter)) arr.push(letter);
         }
     }
 
@@ -264,18 +267,19 @@ function buildSingleSessionProfile(
 
     // 3. Detect Interior Single Prints (strictly 1 TPO flanked by >= 2 TPOs above and below)
     const singlePrintFlags = new Array<boolean>(rawRows.length).fill(false);
+    let lastMultiIdx = -1;
+    for (let i = rawRows.length - 1; i >= 0; i--) {
+        if (rawRows[i].tpoCount >= 2) {
+            lastMultiIdx = i;
+            break;
+        }
+    }
     let hasSeenMultiBelow = false;
     for (let i = 0; i < rawRows.length; i++) {
         if (rawRows[i].tpoCount >= 2) {
             hasSeenMultiBelow = true;
-        } else if (rawRows[i].tpoCount === 1 && hasSeenMultiBelow) {
-            // Check if there is a multi-TPO row somewhere above
-            for (let j = i + 1; j < rawRows.length; j++) {
-                if (rawRows[j].tpoCount >= 2) {
-                    singlePrintFlags[i] = true;
-                    break;
-                }
-            }
+        } else if (rawRows[i].tpoCount === 1 && hasSeenMultiBelow && i < lastMultiIdx) {
+            singlePrintFlags[i] = true;
         }
     }
 

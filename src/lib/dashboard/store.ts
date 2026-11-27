@@ -211,6 +211,7 @@ export const useTerminalStore = create<TerminalState>()(persist((set) => ({
 export {
     useUx21Store,
     type CoordinateRange,
+    type CoordinateRangeUpdater,
     type IndicatorSettingsModalKind,
     type RangeActionRequest,
     type TerminalThemeMode,

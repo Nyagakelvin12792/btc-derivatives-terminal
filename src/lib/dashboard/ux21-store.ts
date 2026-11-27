@@ -38,6 +38,22 @@ export interface CoordinateRange {
     endTime: number;
 }
 
+export type CoordinateRangeUpdater =
+    | CoordinateRange
+    | null
+    | ((prev: CoordinateRange | null) => CoordinateRange | null);
+
+function rangesEqual(a: CoordinateRange | null, b: CoordinateRange | null): boolean {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    return a.startTime === b.startTime && a.endTime === b.endTime;
+}
+
+function resolveRangeUpdate(prev: CoordinateRange | null, next: CoordinateRangeUpdater): CoordinateRange | null {
+    const resolved = typeof next === 'function' ? next(prev) : next;
+    return rangesEqual(prev, resolved) ? prev : resolved;
+}
+
 export type VpCoordinateRange = CoordinateRange;
 
 export interface RangeActionRequest {
@@ -86,13 +102,13 @@ export interface Ux21StoreState {
     setJevDrawerOpen: (open: boolean) => void;
     setActiveSettingsModal: (kind: IndicatorSettingsModalKind) => void;
     setVpSettings: (next: VolumeProfileSettings) => void;
-    setVpRange: (range: CoordinateRange | null) => void;
+    setVpRange: (range: CoordinateRangeUpdater) => void;
     requestVpAction: (type: 'FIT_VISIBLE' | 'PRESET', preset?: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD') => void;
     setDeltaSettings: (next: DeltaProfileSettings) => void;
-    setDeltaRange: (range: CoordinateRange | null) => void;
+    setDeltaRange: (range: CoordinateRangeUpdater) => void;
     requestDeltaAction: (type: 'FIT_VISIBLE' | 'PRESET', preset?: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD') => void;
     setTpoSettings: (next: TpoSettings) => void;
-    setTpoRange: (range: CoordinateRange | null) => void;
+    setTpoRange: (range: CoordinateRangeUpdater) => void;
     requestTpoAction: (type: 'FIT_VISIBLE' | 'PRESET', preset?: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD') => void;
     setAvwapSettings: (next: AvwapSettings) => void;
     setStrategyMarkers: (markers: StrategyTradeMarker[]) => void;
@@ -141,7 +157,11 @@ export const useUx21Store = create<Ux21StoreState>()(
                 savePersistedVolumeProfileSettings(vpSettings);
                 set({ vpSettings });
             },
-            setVpRange: (vpRange) => set({ vpRange }),
+            setVpRange: (next) =>
+                set((s) => {
+                    const resolved = resolveRangeUpdate(s.vpRange, next);
+                    return resolved === s.vpRange ? s : { vpRange: resolved };
+                }),
             requestVpAction: (type, preset) =>
                 set((s) => ({
                     vpActionRequest: {
@@ -154,7 +174,11 @@ export const useUx21Store = create<Ux21StoreState>()(
                 savePersistedDeltaProfileSettings(deltaSettings);
                 set({ deltaSettings });
             },
-            setDeltaRange: (deltaRange) => set({ deltaRange }),
+            setDeltaRange: (next) =>
+                set((s) => {
+                    const resolved = resolveRangeUpdate(s.deltaRange, next);
+                    return resolved === s.deltaRange ? s : { deltaRange: resolved };
+                }),
             requestDeltaAction: (type, preset) =>
                 set((s) => ({
                     deltaActionRequest: {
@@ -167,7 +191,11 @@ export const useUx21Store = create<Ux21StoreState>()(
                 savePersistedTpoSettings(tpoSettings);
                 set({ tpoSettings });
             },
-            setTpoRange: (tpoRange) => set({ tpoRange }),
+            setTpoRange: (next) =>
+                set((s) => {
+                    const resolved = resolveRangeUpdate(s.tpoRange, next);
+                    return resolved === s.tpoRange ? s : { tpoRange: resolved };
+                }),
             requestTpoAction: (type, preset) =>
                 set((s) => ({
                     tpoActionRequest: {
