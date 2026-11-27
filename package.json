@@ -30,7 +30,7 @@
     "echarts-for-react": "^3.0.6",
     "lightweight-charts": "^5.2.1",
     "lucide-react": "^1.33.0",
-    "next": "16.4.2",
+    "next": "16.4.6",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "react-resizable-panels": "^4.14.8",
@@ -48,7 +48,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.4.2",
+    "eslint-config-next": "16.4.6",
     "tailwindcss": "^4",
     "typescript": "^5",
     "vitest": "^4.1.11"
