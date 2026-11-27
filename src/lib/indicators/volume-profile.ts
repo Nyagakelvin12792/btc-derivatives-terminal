@@ -59,29 +59,74 @@ export interface DeltaProfileSummary {
     trappedLongLevels: number[];
 }
 
+export interface VolumeProfileCalcOptions {
+    rowsLayout?: 'NUMBER_OF_ROWS' | 'TICKS_PER_ROW';
+    rowSize?: number;
+}
+
+export interface DevelopingVolumeProfilePoint {
+    time: number;
+    poc: number;
+    vah: number;
+    val: number;
+}
+
+function resolveProfileGrid(
+    minLow: number,
+    maxHigh: number,
+    rowCountOrOptions: number | VolumeProfileCalcOptions,
+): { low: number; high: number; step: number; rowCount: number } {
+    if (typeof rowCountOrOptions === 'object' && rowCountOrOptions.rowsLayout === 'TICKS_PER_ROW') {
+        const rawStep = Math.max(1, Math.round(rowCountOrOptions.rowSize ?? 100));
+        let step = rawStep;
+        let low = Math.floor(minLow / step) * step;
+        let high = Math.ceil(maxHigh / step) * step;
+        if (high <= low) high = low + step;
+        let count = Math.max(1, Math.round((high - low) / step));
+        if (count > 500) {
+            const mult = Math.ceil(count / 500);
+            step = rawStep * mult;
+            low = Math.floor(minLow / step) * step;
+            high = Math.ceil(maxHigh / step) * step;
+            if (high <= low) high = low + step;
+            count = Math.max(1, Math.min(500, Math.round((high - low) / step)));
+        }
+        return { low, high, step, rowCount: count };
+    }
+
+    const requested = typeof rowCountOrOptions === 'number'
+        ? rowCountOrOptions
+        : (rowCountOrOptions.rowSize ?? 24);
+    const safeRowCount = Math.max(1, Math.min(500, Math.round(requested)));
+    const step = Math.max((maxHigh - minLow) / safeRowCount, Number.EPSILON);
+    return { low: minLow, high: maxHigh, step, rowCount: safeRowCount };
+}
+
 /**
- * Production Bar-Approximated Volume Profile (UX20.3-MATH-02 + UX21).
+ * Production Bar-Approximated Volume Profile (UX20.3-MATH-02 + UX21.1).
  * Uses real Binance takerBuyVolume when present, falling back cleanly to close >= open only when omitted.
+ * Supports both NUMBER_OF_ROWS and TICKS_PER_ROW with zero per-bar allocation churn.
  */
 export function calculateBarApproximatedVolumeProfile(
     bars: readonly VolumeProfileBarInput[],
     startIndex: number,
     endIndex: number,
-    rowCount = 18,
+    rowCountOrOptions: number | VolumeProfileCalcOptions = 24,
 ): VolumeProfileRow[] {
-    const selected = bars.slice(Math.min(startIndex, endIndex), Math.max(startIndex, endIndex) + 1);
-    if (!selected.length) return [];
+    if (!bars.length) return [];
+    const loIdx = Math.max(0, Math.min(bars.length - 1, Math.min(startIndex, endIndex)));
+    const hiIdx = Math.max(loIdx, Math.min(bars.length - 1, Math.max(startIndex, endIndex)));
 
-    let low = Number.POSITIVE_INFINITY;
-    let high = Number.NEGATIVE_INFINITY;
-    for (const bar of selected) {
-        if (bar.low < low) low = bar.low;
-        if (bar.high > high) high = bar.high;
+    let minLow = Number.POSITIVE_INFINITY;
+    let maxHigh = Number.NEGATIVE_INFINITY;
+    for (let i = loIdx; i <= hiIdx; i++) {
+        const bar = bars[i];
+        if (bar.low < minLow) minLow = bar.low;
+        if (bar.high > maxHigh) maxHigh = bar.high;
     }
-    if (!Number.isFinite(low) || !Number.isFinite(high)) return [];
+    if (!Number.isFinite(minLow) || !Number.isFinite(maxHigh)) return [];
 
-    const safeRowCount = Math.max(1, Math.round(rowCount));
-    const step = Math.max((high - low) / safeRowCount, Number.EPSILON);
+    const { low, high, step, rowCount: safeRowCount } = resolveProfileGrid(minLow, maxHigh, rowCountOrOptions);
     const rows = Array.from({ length: safeRowCount }, (_, index) => ({
         low: low + step * index,
         high: index === safeRowCount - 1 ? high : low + step * (index + 1),
@@ -91,26 +136,19 @@ export function calculateBarApproximatedVolumeProfile(
         downVolume: 0,
     }));
 
-    selected.forEach((bar) => {
-        if (!Number.isFinite(bar.volume) || bar.volume <= 0) return;
+    for (let i = loIdx; i <= hiIdx; i++) {
+        const bar = bars[i];
+        if (!Number.isFinite(bar.volume) || bar.volume <= 0) continue;
         const barLow = Math.max(low, Math.min(bar.low, bar.high));
         const barHigh = Math.min(high, Math.max(bar.low, bar.high));
         const firstRow = Math.min(safeRowCount - 1, Math.max(0, Math.floor((barLow - low) / step)));
         const lastRow = Math.min(safeRowCount - 1, Math.max(firstRow, Math.floor((barHigh - low) / step)));
-        const allocations: Array<{ index: number; weight: number }> = [];
 
-        for (let index = firstRow; index <= lastRow; index += 1) {
-            const overlap = Math.max(0, Math.min(barHigh, rows[index].high) - Math.max(barLow, rows[index].low));
-            allocations.push({ index, weight: overlap });
+        let totalWeight = 0;
+        for (let index = firstRow; index <= lastRow; index++) {
+            totalWeight += Math.max(0, Math.min(barHigh, rows[index].high) - Math.max(barLow, rows[index].low));
         }
 
-        const totalWeight = allocations.reduce((sum, allocation) => sum + allocation.weight, 0);
-        if (totalWeight <= Number.EPSILON) {
-            const typicalPrice = (bar.high + bar.low + bar.close) / 3;
-            const index = Math.min(safeRowCount - 1, Math.max(0, Math.floor((typicalPrice - low) / step)));
-            allocations.splice(0, allocations.length, { index, weight: 1 });
-        }
-        const normalizer = allocations.reduce((sum, allocation) => sum + allocation.weight, 0);
         const hasExactTaker =
             typeof bar.takerBuyVolume === 'number' &&
             Number.isFinite(bar.takerBuyVolume) &&
@@ -118,15 +156,26 @@ export function calculateBarApproximatedVolumeProfile(
             bar.takerBuyVolume <= bar.volume;
         const upRatio = hasExactTaker ? bar.takerBuyVolume! / bar.volume : bar.close >= bar.open ? 1 : 0;
 
-        allocations.forEach(({ index, weight }) => {
-            const allocatedVolume = bar.volume * (weight / normalizer);
+        if (totalWeight <= Number.EPSILON) {
+            const typicalPrice = (bar.high + bar.low + bar.close) / 3;
+            const idx = Math.min(safeRowCount - 1, Math.max(0, Math.floor((typicalPrice - low) / step)));
+            const upVol = bar.volume * upRatio;
+            rows[idx].volume += bar.volume;
+            rows[idx].upVolume += upVol;
+            rows[idx].downVolume += bar.volume - upVol;
+            continue;
+        }
+
+        for (let index = firstRow; index <= lastRow; index++) {
+            const overlap = Math.max(0, Math.min(barHigh, rows[index].high) - Math.max(barLow, rows[index].low));
+            if (overlap <= 0) continue;
+            const allocatedVolume = bar.volume * (overlap / totalWeight);
             const allocatedUp = allocatedVolume * upRatio;
-            const allocatedDown = allocatedVolume - allocatedUp;
             rows[index].volume += allocatedVolume;
             rows[index].upVolume += allocatedUp;
-            rows[index].downVolume += allocatedDown;
-        });
-    });
+            rows[index].downVolume += allocatedVolume - allocatedUp;
+        }
+    }
 
     return rows.map((row) => ({
         low: row.low,
@@ -139,6 +188,87 @@ export function calculateBarApproximatedVolumeProfile(
         upShare: row.volume ? row.upVolume / row.volume : 0.5,
         provenance: 'BAR_APPROXIMATED',
     }));
+}
+
+/**
+ * Computes stepped Developing POC, VAH, and VAL across a selected bar range (TradingView FRVP parity).
+ */
+export function calculateDevelopingVolumeProfile(
+    bars: readonly VolumeProfileBarInput[],
+    startIndex: number,
+    endIndex: number,
+    rowCountOrOptions: number | VolumeProfileCalcOptions = 24,
+    valueAreaFraction = 0.7,
+): DevelopingVolumeProfilePoint[] {
+    if (!bars.length) return [];
+    const loIdx = Math.max(0, Math.min(bars.length - 1, Math.min(startIndex, endIndex)));
+    const hiIdx = Math.max(loIdx, Math.min(bars.length - 1, Math.max(startIndex, endIndex)));
+    if (hiIdx - loIdx < 1) return [];
+
+    let minLow = Number.POSITIVE_INFINITY;
+    let maxHigh = Number.NEGATIVE_INFINITY;
+    for (let i = loIdx; i <= hiIdx; i++) {
+        if (bars[i].low < minLow) minLow = bars[i].low;
+        if (bars[i].high > maxHigh) maxHigh = bars[i].high;
+    }
+    if (!Number.isFinite(minLow) || !Number.isFinite(maxHigh)) return [];
+
+    const { low, high, step, rowCount: safeRowCount } = resolveProfileGrid(minLow, maxHigh, rowCountOrOptions);
+    const rows: VolumeProfileRow[] = Array.from({ length: safeRowCount }, (_, index) => ({
+        low: low + step * index,
+        high: index === safeRowCount - 1 ? high : low + step * (index + 1),
+        price: low + step * (index + 0.5),
+        volume: 0,
+        upVolume: 0,
+        downVolume: 0,
+        delta: 0,
+        upShare: 0.5,
+    }));
+
+    const span = hiIdx - loIdx + 1;
+    const sampleStride = Math.max(1, Math.ceil(span / 100));
+    const points: DevelopingVolumeProfilePoint[] = [];
+
+    for (let i = loIdx; i <= hiIdx; i++) {
+        const bar = bars[i];
+        if (Number.isFinite(bar.volume) && bar.volume > 0) {
+            const barLow = Math.max(low, Math.min(bar.low, bar.high));
+            const barHigh = Math.min(high, Math.max(bar.low, bar.high));
+            const firstRow = Math.min(safeRowCount - 1, Math.max(0, Math.floor((barLow - low) / step)));
+            const lastRow = Math.min(safeRowCount - 1, Math.max(firstRow, Math.floor((barHigh - low) / step)));
+
+            let totalWeight = 0;
+            for (let index = firstRow; index <= lastRow; index++) {
+                totalWeight += Math.max(0, Math.min(barHigh, rows[index].high) - Math.max(barLow, rows[index].low));
+            }
+            if (totalWeight <= Number.EPSILON) {
+                const typicalPrice = (bar.high + bar.low + bar.close) / 3;
+                const idx = Math.min(safeRowCount - 1, Math.max(0, Math.floor((typicalPrice - low) / step)));
+                rows[idx].volume += bar.volume;
+            } else {
+                for (let index = firstRow; index <= lastRow; index++) {
+                    const overlap = Math.max(0, Math.min(barHigh, rows[index].high) - Math.max(barLow, rows[index].low));
+                    if (overlap > 0) {
+                        rows[index].volume += bar.volume * (overlap / totalWeight);
+                    }
+                }
+            }
+        }
+
+        if ((i - loIdx) % sampleStride === 0 || i === hiIdx) {
+            const levels = calculateVolumeProfileLevels(rows, valueAreaFraction);
+            if (levels) {
+                points.push({
+                    time: Number(bar.time),
+                    poc: levels.poc,
+                    vah: levels.vah,
+                    val: levels.val,
+                });
+            }
+        }
+    }
+
+    return points;
 }
 
 /**

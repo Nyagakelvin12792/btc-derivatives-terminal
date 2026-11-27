@@ -106,13 +106,13 @@ export default function TerminalPage() {
             maxPain: data.keyLevels?.primaryMaxPain?.strike || data.summary.maxPainStrike || 68500,
             totalOiUsd: null,
             totalOiBtc: data.summary.totalOpenInterest,
-            dealerRegime: data.summary.netGex > 0.3e9 ? 'LONG_GAMMA' : data.summary.netGex < -0.3e9 ? 'SHORT_GAMMA' : 'TRANSITIONAL',
-            regimeTitle: data.summary.netGex > 0.3e9 ? 'LONG GAMMA' : data.summary.netGex < -0.3e9 ? 'SHORT GAMMA' : 'TRANSITIONAL',
-            regimeSubtitle: data.summary.netGex > 0.3e9 ? 'stabilizing / mean reverting' : 'accelerating / trending',
-            regimeDescription: data.summary.netGex > 0.3e9
+            dealerRegime: data.summary.netGex >= 0 ? 'LONG_GAMMA' : 'SHORT_GAMMA',
+            regimeTitle: data.summary.netGex >= 0 ? 'LONG GAMMA' : 'SHORT GAMMA',
+            regimeSubtitle: data.summary.netGex >= 0 ? 'stabilizing / mean reverting' : 'accelerating / trending',
+            regimeDescription: data.summary.netGex >= 0
                 ? 'Dealers are long gamma. Market tends to stabilize around spot. Pullbacks may be bought, rips may fade.'
                 : 'Dealers are short gamma. Hedging flows align with price breakouts, accelerating trend volatility.',
-            regimeScore: data.summary.netGex > 0.3e9 ? 78 : 22,
+            regimeScore: data.summary.netGex >= 0 ? 78 : 22,
             dataMode: data.dataMode,
             assumptionModel: data.assumptionModel,
             sourceStatus: data.dataMode === 'DEMO' ? 'DEMO CANONICAL MODEL' : 'LIVE DERIBIT FEED',

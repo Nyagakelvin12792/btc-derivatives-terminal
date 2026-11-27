@@ -20,13 +20,18 @@ import {
     type Time,
 } from 'lightweight-charts';
 import { getChartThemeColors } from './terminal-theme';
-import TpoAndDeltaProfileCanvas from './TpoAndDeltaProfileCanvas';
+import TpoAndDeltaProfileCanvas, { type TpoAndDeltaHandle } from './TpoAndDeltaProfileCanvas';
 import { computeMultiBandAvwapFromPrefixSums } from '../../lib/indicators/avwap-prefix-sums';
 import {
     buildIvWallSnapshotFromContract,
     type IvWallHistoricalAnalysisV1,
     type IvWallSnapshotV1,
 } from '../../lib/options/iv-walls';
+import {
+    calculateBarApproximatedVolumeProfile,
+    calculateDevelopingVolumeProfile,
+    calculateVolumeProfileLevels as computeProfileLevels,
+} from '../../lib/indicators/volume-profile';
 import { Eye, EyeOff, Lock, Move, Settings, Trash2, Undo2, Unlock } from 'lucide-react';
 import type { TerrainDataContractV2 } from '../../lib/terrain/types';
 import { buildCvdBars, buildDeltaHistogram, selectLiquidityLevels, type CvdAnchor } from '../../lib/binance/analytics';
@@ -78,8 +83,8 @@ import FootprintCandleInspector from './FootprintCandleInspector';
 import { aggregateFootprintBarWithConservation, selectAdaptiveFootprintStep, type AggregatedFootprintBar } from '../../lib/chart-coordination/coordinator';
 import { resolveRightEdgeLabels } from '../../lib/market-structure/label-layout';
 import type { OverlayDensityMode, PriceScaleFitMode } from '../../lib/ui/design-tokens';
-import FixedRangeVolumeProfileCanvas from './FixedRangeVolumeProfileCanvas';
-import TradingSessionsOverlay from './TradingSessionsOverlay';
+import FixedRangeVolumeProfileCanvas, { type FixedRangeVolumeProfileHandle } from './FixedRangeVolumeProfileCanvas';
+import TradingSessionsOverlay, { type TradingSessionsOverlayHandle } from './TradingSessionsOverlay';
 import { calculateTradingSessions } from '../../lib/orderflow/trading-sessions';
 import TerminalChartLoader from './TerminalChartLoader';
 import type { FootprintZoomLevel } from './FootprintChartOverlay';
@@ -133,8 +138,6 @@ import LowerStudyPane, {
 type PriceSeries = ISeriesApi<'Candlestick'>;
 type LineSeriesApi = ISeriesApi<'Line'>;
 type HistogramSeriesApi = ISeriesApi<'Histogram'>;
-type ProfileVolumeMode = 'TOTAL' | 'UP_DOWN' | 'DELTA';
-type ProfilePlacement = 'LEFT' | 'RIGHT';
 
 interface ProfileRange {
     startTime: number;
@@ -214,7 +217,7 @@ const chartOptions = {
     layout: {
         background: { type: ColorType.Solid, color: '#080d14' },
         textColor: '#8a97aa',
-        fontFamily: 'var(--font-geist-mono), ui-monospace, monospace',
+        fontFamily: '"IBM Plex Mono", ui-monospace, monospace',
         fontSize: 10,
         attributionLogo: false,
     },
@@ -328,7 +331,48 @@ export default function MarketStructureChart({
     const workspaceRectRef = useRef<{ left: number; top: number; width: number; height: number }>({
         left: 0, top: 0, width: 1000, height: 600,
     });
-    const [canvasSyncTick, setCanvasSyncTick] = useState(0);
+    const vpCanvasRef = useRef<FixedRangeVolumeProfileHandle | null>(null);
+    const tpoDeltaCanvasRef = useRef<TpoAndDeltaHandle | null>(null);
+    const sessionsCanvasRef = useRef<TradingSessionsOverlayHandle | null>(null);
+    const gammaTopRef = useRef<HTMLDivElement | null>(null);
+    const gammaBottomRef = useRef<HTMLDivElement | null>(null);
+    const callWallBannerRef = useRef<HTMLDivElement | null>(null);
+    const putWallBannerRef = useRef<HTMLDivElement | null>(null);
+    const maxPainBannerRef = useRef<HTMLDivElement | null>(null);
+    const avwapAnchorRef = useRef<HTMLDivElement | null>(null);
+    const vpHandlesBoxRef = useRef<HTMLDivElement | null>(null);
+    const vpHudRef = useRef<HTMLDivElement | null>(null);
+    const ohlcOpenRef = useRef<HTMLElement | null>(null);
+    const ohlcHighRef = useRef<HTMLElement | null>(null);
+    const ohlcLowRef = useRef<HTMLElement | null>(null);
+    const ohlcCloseRef = useRef<HTMLElement | null>(null);
+    const ohlcDeltaRef = useRef<HTMLSpanElement | null>(null);
+    const imperativeRafRef = useRef<number | null>(null);
+    const wheelSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const showLeftExecutionPaneRef = useRef<boolean>(false);
+    const latestPaintDataRef = useRef<{
+        bars: DemoMarketBar[];
+        gammaFlip: number;
+        callWall: number;
+        putWall: number;
+        maxPain: number;
+        anchorIndex: number;
+        profileStartIndex: number;
+        profileEndIndex: number;
+        extendLeft: boolean;
+        extendRight: boolean;
+    }>({
+        bars: [],
+        gammaFlip: 0,
+        callWall: 0,
+        putWall: 0,
+        maxPain: 0,
+        anchorIndex: 0,
+        profileStartIndex: 0,
+        profileEndIndex: 0,
+        extendLeft: false,
+        extendRight: false,
+    });
     const priceLinesRef = useRef<IPriceLine[]>([]);
     const profileRef = useRef<ReturnType<typeof createDemoVolumeProfile>>([]);
     const barsRef = useRef<DemoMarketBar[]>([]);
@@ -336,10 +380,10 @@ export default function MarketStructureChart({
     const cvdBarsRef = useRef<FlowCvdPoint[]>([]);
     const deltaBarsRef = useRef<Array<{ time: DemoMarketBar['time']; value: number }>>([]);
     const updateOverlayRef = useRef<() => void>(() => undefined);
+    const paintImperativeRef = useRef<() => void>(() => undefined);
     const overlayFrameRef = useRef<number | null>(null);
     const isDraggingChartRef = useRef(false);
     const chartContextRef = useRef('');
-    const profileContextRef = useRef('');
     const previousBarCountRef = useRef(0);
     const previousCvdCountRef = useRef(0);
     const previousDeltaCountRef = useRef(0);
@@ -370,16 +414,8 @@ export default function MarketStructureChart({
             provisionalTime: null,
         };
     });
-    const [profileRowCount, setProfileRowCount] = useState(1000);
-    const [profileWidthPercent, setProfileWidthPercent] = useState(40);
-    const [profileValueAreaPercent, setProfileValueAreaPercent] = useState(70);
-    const [profileOpacityPercent, setProfileOpacityPercent] = useState(45);
-    const [profileVolumeMode, setProfileVolumeMode] = useState<ProfileVolumeMode>('UP_DOWN');
-    const [profilePlacement, setProfilePlacement] = useState<ProfilePlacement>('RIGHT');
-    const [extendProfileRight, setExtendProfileRight] = useState(false);
-    const [isManualVpPlacement, setIsManualVpPlacement] = useState<boolean>(false);
     const [onChartFootprintZoom, setOnChartFootprintZoom] = useState<'AUTO' | FootprintZoomLevel>('AUTO');
-    const [tradeVpPlacement, setTradeVpPlacement] = useState<ProfilePlacement>('RIGHT');
+    const [tradeVpPlacement, setTradeVpPlacement] = useState<'LEFT' | 'RIGHT'>('RIGHT');
     const [onChartFlowOpacity, setOnChartFlowOpacity] = useState(85);
     const [syncedHoverPrice, setSyncedHoverPrice] = useState<number | null>(null);
     const [syncedHoverTime, setSyncedHoverTime] = useState<number | null>(null);
@@ -403,6 +439,11 @@ export default function MarketStructureChart({
         tpoSettings,
         storeAvwapSettings,
         storeVpSettings,
+        setVpSettings,
+        storeVpRange,
+        setVpRange,
+        vpActionRequest,
+        setActiveSettingsModal,
     } = useUx21Store(
         useShallow((s) => ({
             theme: s.theme,
@@ -415,6 +456,11 @@ export default function MarketStructureChart({
             tpoSettings: s.tpoSettings,
             storeAvwapSettings: s.avwapSettings,
             storeVpSettings: s.vpSettings,
+            setVpSettings: s.setVpSettings,
+            storeVpRange: s.vpRange,
+            setVpRange: s.setVpRange,
+            vpActionRequest: s.vpActionRequest,
+            setActiveSettingsModal: s.setActiveSettingsModal,
         })),
     );
     const [avwapSettings, setAvwapSettings] = useState<AvwapSettings>(() => loadPersistedAvwapSettings());
@@ -422,13 +468,6 @@ export default function MarketStructureChart({
     useEffect(() => {
         setAvwapSettings(storeAvwapSettings);
     }, [storeAvwapSettings]);
-    useEffect(() => {
-        setProfileRowCount(storeVpSettings.rowSize);
-        setProfileValueAreaPercent(storeVpSettings.valueAreaPercent);
-        setProfileVolumeMode(storeVpSettings.volumeMode);
-        setProfilePlacement(storeVpSettings.placement);
-        setProfileWidthPercent(storeVpSettings.widthPercent);
-    }, [storeVpSettings]);
     const [isAvwapHovered, setIsAvwapHovered] = useState<boolean>(false);
     const [selectedObject, setSelectedObject] = useState<'VP' | 'AVWAP' | null>(null);
     const [objectLocked, setObjectLocked] = useState(false);
@@ -450,9 +489,10 @@ export default function MarketStructureChart({
     const [drawingDrag, setDrawingDrag] = useState<DrawingDragState | null>(null);
     const [lastDeletedDrawing, setLastDeletedDrawing] = useState<DrawingObject | null>(null);
     const [fibSettingsOpen, setFibSettingsOpen] = useState(false);
-    const [hoverBar, setHoverBar] = useState<DemoMarketBar | null>(null);
     const [drawingStatus, setDrawingStatus] = useState('');
     const dragOriginRef = useRef<{ logical: number; start: number; end: number } | null>(null);
+    const dragTargetRafRef = useRef<number | null>(null);
+    const pendingDragPointerRef = useRef<number | null>(null);
     const pendingHoverRafRef = useRef<number | null>(null);
     const drawingDragRafRef = useRef<number | null>(null);
     const pendingDrawingDragPointRef = useRef<{ clientX: number; clientY: number } | null>(null);
@@ -658,9 +698,28 @@ export default function MarketStructureChart({
     const liquidityLevels = useMemo(() => selectLiquidityLevels(marketFeed.book), [marketFeed.book]);
     const rangeStartIndex = range ? nearestBarIndex(bars, range.startTime) : 0;
     const rangeEndIndex = range ? nearestBarIndex(bars, range.endTime) : Math.max(0, bars.length - 1);
-    const profileStartIndex = Math.min(rangeStartIndex, rangeEndIndex);
-    const profileEndIndex = extendProfileRight ? Math.max(0, bars.length - 1) : Math.max(rangeStartIndex, rangeEndIndex);
+    const profileStartIndex = storeVpSettings.extendLeft ? 0 : Math.min(rangeStartIndex, rangeEndIndex);
+    const profileEndIndex = storeVpSettings.extendRight ? Math.max(0, bars.length - 1) : Math.max(rangeStartIndex, rangeEndIndex);
     const selectedBarCount = bars.length ? profileEndIndex - profileStartIndex + 1 : 0;
+    const tfVisibilityKey = timeframe.toLowerCase() as keyof typeof storeVpSettings.visibleTimeframes;
+    const vpVisibleOnTimeframe = storeVpSettings.visibleTimeframes?.[tfVisibilityKey] ?? true;
+    const vpVisible = chartLayers.volumeProfile && !ivWallsOnlyMode && vpVisibleOnTimeframe;
+
+    useEffect(() => {
+        if (!range) return;
+        if (!storeVpRange || storeVpRange.startTime !== range.startTime || storeVpRange.endTime !== range.endTime) {
+            setVpRange(range);
+        }
+    }, [range, setVpRange, storeVpRange]);
+
+    useEffect(() => {
+        if (!storeVpRange) return;
+        setRange((prev) =>
+            prev && prev.startTime === storeVpRange.startTime && prev.endTime === storeVpRange.endTime
+                ? prev
+                : { startTime: storeVpRange.startTime, endTime: storeVpRange.endTime },
+        );
+    }, [storeVpRange]);
     const activeAnchorTime = avwapConfig.provisionalTime ?? avwapConfig.anchorTime;
     const anchorIndex = useMemo(() => {
         if (!bars.length) return 0;
@@ -783,14 +842,48 @@ export default function MarketStructureChart({
     const profileSourceBars = dataMode === 'LIVE' && intrabarProfileBars.length ? intrabarProfileBars : bars;
     const profileSourceStart = profileSourceBars === bars ? profileStartIndex : 0;
     const profileSourceEnd = profileSourceBars === bars ? profileEndIndex : Math.max(0, profileSourceBars.length - 1);
-    const profile = useMemo(() => createDemoVolumeProfile(profileSourceBars, profileSourceStart, profileSourceEnd, profileRowCount), [profileRowCount, profileSourceBars, profileSourceEnd, profileSourceStart]);
-    const profileLevels = useMemo(() => calculateVolumeProfileLevels(profile, profileValueAreaPercent / 100), [profile, profileValueAreaPercent]);
+    const profile = useMemo(
+        () =>
+            calculateBarApproximatedVolumeProfile(
+                profileSourceBars,
+                profileSourceStart,
+                profileSourceEnd,
+                { rowsLayout: storeVpSettings.rowsLayout, rowSize: storeVpSettings.rowSize },
+            ),
+        [profileSourceBars, profileSourceEnd, profileSourceStart, storeVpSettings.rowSize, storeVpSettings.rowsLayout],
+    );
+    const profileLevels = useMemo(
+        () => computeProfileLevels(profile, storeVpSettings.valueAreaPercent / 100),
+        [profile, storeVpSettings.valueAreaPercent],
+    );
+    const developingPoints = useMemo(() => {
+        if (!storeVpSettings.showDevelopingPoc && !storeVpSettings.showDevelopingVa) return [];
+        return calculateDevelopingVolumeProfile(
+            profileSourceBars,
+            profileSourceStart,
+            profileSourceEnd,
+            { rowsLayout: storeVpSettings.rowsLayout, rowSize: storeVpSettings.rowSize },
+            storeVpSettings.valueAreaPercent / 100,
+        );
+    }, [
+        profileSourceBars,
+        profileSourceEnd,
+        profileSourceStart,
+        storeVpSettings.rowSize,
+        storeVpSettings.rowsLayout,
+        storeVpSettings.showDevelopingPoc,
+        storeVpSettings.showDevelopingVa,
+        storeVpSettings.valueAreaPercent,
+    ]);
 
     const callWall = levelStrike(keyLevels.callWall) ?? numeric(summary.topPositiveGexStrike) ?? numeric(summary.callWall) ?? spot * 1.05;
     const putWall = levelStrike(keyLevels.putWall) ?? numeric(summary.topNegativeGexStrike) ?? numeric(summary.putWall) ?? spot * 0.95;
     const gammaFlip = levelStrike(keyLevels.gammaFlip) ?? numeric(summary.gammaFlip) ?? spot;
     const maxPain = levelStrike(keyLevels.primaryMaxPain) ?? numeric(summary.maxPainStrike) ?? spot;
     const positiveGamma = (numeric(summary.netGex, 0) ?? 0) >= 0;
+    const localSpotGexVal = numeric(summary.localSpotGex, 0) ?? 0;
+    const charmHedgeFlowVal = numeric(summary.charmHedgeFlowUsdPerDay, -(numeric(summary.totalCharmExposure, 0) ?? 0)) ?? 0;
+    const localPinActive = !positiveGamma && (localSpotGexVal >= 0 || charmHedgeFlowVal > 10_000_000);
     const secondaryLevels = useMemo(() => {
         const lowerBound = Math.min(putWall, gammaFlip, spot) * 0.99;
         const upperBound = Math.max(callWall, spot) * 1.02;
@@ -810,15 +903,14 @@ export default function MarketStructureChart({
             .filter((level, index, rows) => rows.findIndex((row) => Math.abs(row.price - level.price) < 1) === index)
             .slice(0, 2);
     }, [callWall, data.confluenceLevels, dataMode, gammaFlip, putWall, spot]);
-    const lastBar = hoverBar ?? bars.at(-1) ?? null;
+    const latestBar = bars.at(-1) ?? null;
     const lastCvd = useCapturedCvdInPane
         ? trueFlowSnapshot?.cvdSegments.at(-1)?.finalCumulativeDeltaNotionalUsd ?? 0
         : cvdBars.findLast(isCvdBar)?.close ?? 0;
     const lastDelta = deltaBars.at(-1)?.value ?? 0;
-    const maxProfile = Math.max(...profile.map((row) => profileVolumeMode === 'DELTA' ? Math.abs(row.delta) : row.volume), 1);
     const profileSourceLabel = dataMode === 'LIVE'
-        ? intrabarProfile.state === 'LIVE' && intrabarProfile.interval ? `${intrabarProfile.interval} INTRABARS` : `${timeframe} CHART BARS`
-        : `${timeframe} DEMO BARS`;
+        ? intrabarProfile.state === 'LIVE' && intrabarProfile.interval ? `${intrabarProfile.interval}` : timeframe
+        : timeframe;
     const chartContextKey = `${dataMode}:${timeframe}:${replayActive ? 'REPLAY' : 'LIVE'}`;
     const hasChartData = bars.length >= 2;
 
@@ -829,6 +921,19 @@ export default function MarketStructureChart({
         deltaBarsRef.current = deltaBars;
         profileRef.current = profile;
     }, [barTimes, bars, cvdBars, deltaBars, profile]);
+
+    latestPaintDataRef.current = {
+        bars,
+        gammaFlip,
+        callWall,
+        putWall,
+        maxPain,
+        anchorIndex,
+        profileStartIndex,
+        profileEndIndex,
+        extendLeft: storeVpSettings.extendLeft,
+        extendRight: storeVpSettings.extendRight,
+    };
 
     const calculateRangeForApproach = useCallback((mode: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD', currentBars: DemoMarketBar[]): ProfileRange | null => {
         if (!currentBars.length) return null;
@@ -893,21 +998,60 @@ export default function MarketStructureChart({
                         ? prev
                         : { startTime: nextStart, endTime: nextEnd },
                 );
-            } else if (extendProfileRight) {
+            } else if (storeVpSettings.extendRight) {
                 setRange((prev) => (!prev || prev.endTime === nowSec ? prev : { ...prev, endTime: nowSec }));
             }
         }
-        
-    }, [bars, calculateRangeForApproach, extendProfileRight, vpApproachMode, range]);
+    }, [bars, storeVpSettings.extendRight, vpApproachMode, range]);
 
     useEffect(() => {
         const hostEl = chartHostRef.current;
         if (!hostEl || !hasChartData) return;
         const chart = createChart(hostEl, chartOptions);
+        const scheduleImperativePaint = () => {
+            if (imperativeRafRef.current !== null) return;
+            imperativeRafRef.current = requestAnimationFrame(() => {
+                imperativeRafRef.current = null;
+                paintImperativeRef.current();
+            });
+        };
+        const scheduleOverlayUpdate = () => {
+            if (isDraggingChartRef.current || overlayFrameRef.current !== null) return;
+            overlayFrameRef.current = requestAnimationFrame(() => {
+                overlayFrameRef.current = null;
+                if (isDraggingChartRef.current) return;
+                updateOverlayRef.current();
+                const latestRange = lastKnownLogicalRangeRef.current;
+                if (latestRange && showLeftExecutionPaneRef.current) {
+                    setVisibleLogicalRangeState((prev) =>
+                        prev && Math.abs(prev.from - latestRange.from) < 1e-4 && Math.abs(prev.to - latestRange.to) < 1e-4
+                            ? prev
+                            : { from: latestRange.from, to: latestRange.to },
+                    );
+                }
+            });
+        };
         const onHostPointerDown = () => {
             isDraggingChartRef.current = true;
         };
+        const onHostPointerMove = () => {
+            // Repaints FRVP, TPO, Sessions & option walls at 60-120 FPS during BOTH X-pan and Y-price-scale drags
+            if (isDraggingChartRef.current) {
+                scheduleImperativePaint();
+            }
+        };
+        const onHostWheel = () => {
+            scheduleImperativePaint();
+            if (wheelSettleTimerRef.current !== null) clearTimeout(wheelSettleTimerRef.current);
+            wheelSettleTimerRef.current = setTimeout(() => {
+                wheelSettleTimerRef.current = null;
+                updateOverlayRef.current();
+                updateCvdResetMarkersRef.current();
+            }, 120);
+        };
         hostEl.addEventListener('pointerdown', onHostPointerDown, { capture: true });
+        hostEl.addEventListener('pointermove', onHostPointerMove, { passive: true });
+        hostEl.addEventListener('wheel', onHostWheel, { passive: true });
         chartGenerationRef.current += 1;
         if (chartSurfaceRef.current) chartSurfaceRef.current.dataset.chartGeneration = String(chartGenerationRef.current);
         const candles = chart.addSeries(CandlestickSeries, {
@@ -964,23 +1108,6 @@ export default function MarketStructureChart({
                 workspaceRectRef.current = { left: wr.left, top: wr.top, width: wr.width, height: wr.height };
             }
         };
-        const scheduleOverlayUpdate = () => {
-            if (isDraggingChartRef.current || overlayFrameRef.current !== null) return;
-            overlayFrameRef.current = requestAnimationFrame(() => {
-                overlayFrameRef.current = null;
-                if (isDraggingChartRef.current) return;
-                updateOverlayRef.current();
-                const latestRange = lastKnownLogicalRangeRef.current;
-                if (latestRange) {
-                    setVisibleLogicalRangeState((prev) =>
-                        prev && Math.abs(prev.from - latestRange.from) < 1e-4 && Math.abs(prev.to - latestRange.to) < 1e-4
-                            ? prev
-                            : { from: latestRange.from, to: latestRange.to },
-                    );
-                }
-                setCanvasSyncTick((t) => (t + 1) % 1_000_000);
-            });
-        };
         const handleVisibleRangeChange = (rangeValue: LogicalRange | null) => {
             if (rangeValue) {
                 lastKnownLogicalRangeRef.current = rangeValue;
@@ -989,7 +1116,11 @@ export default function MarketStructureChart({
                     chartSurfaceRef.current.dataset.visibleTo = rangeValue.to.toFixed(4);
                 }
             }
-            scheduleOverlayUpdate();
+            // Always repaint canvas overlays & DOM banners during drag/zoom with ZERO React state churn
+            scheduleImperativePaint();
+            if (!isDraggingChartRef.current) {
+                scheduleOverlayUpdate();
+            }
             const flowChart = cvdChartRef.current ?? deltaChartRef.current;
             if (rangeValue && flowChart && !rangeSyncRef.current) {
                 rangeSyncRef.current = true;
@@ -1001,6 +1132,20 @@ export default function MarketStructureChart({
             if (isDraggingChartRef.current) return;
             const point = param.seriesData.get(candles) as DemoMarketBar | undefined;
             const activeTime = param.time ? Number(param.time) : (point?.time ? Number(point.time) : null);
+            const activeBar = point ?? barsRef.current.at(-1) ?? null;
+
+            if (activeBar) {
+                if (ohlcOpenRef.current) ohlcOpenRef.current.textContent = activeBar.open.toFixed(1);
+                if (ohlcHighRef.current) ohlcHighRef.current.textContent = activeBar.high.toFixed(1);
+                if (ohlcLowRef.current) ohlcLowRef.current.textContent = activeBar.low.toFixed(1);
+                if (ohlcCloseRef.current) ohlcCloseRef.current.textContent = activeBar.close.toFixed(1);
+                if (ohlcDeltaRef.current) {
+                    const diff = activeBar.close - activeBar.open;
+                    ohlcDeltaRef.current.textContent = `${diff >= 0 ? '+' : ''}${diff.toFixed(1)}`;
+                    ohlcDeltaRef.current.className = diff >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]';
+                }
+            }
+
             let nextPrice: number | null = point?.close ?? null;
             if (param.point && priceSeriesRef.current) {
                 const p = priceSeriesRef.current.coordinateToPrice(param.point.y);
@@ -1009,11 +1154,10 @@ export default function MarketStructureChart({
             if (chartSurfaceRef.current) chartSurfaceRef.current.dataset.crosshairTime = activeTime ? String(activeTime) : '';
             if (orderFlowPaneRef.current) orderFlowPaneRef.current.dataset.crosshairTime = activeTime ? String(activeTime) : '';
 
-            if (pendingHoverRafRef.current === null) {
+            if (showLeftExecutionPaneRef.current && pendingHoverRafRef.current === null) {
                 pendingHoverRafRef.current = requestAnimationFrame(() => {
                     pendingHoverRafRef.current = null;
                     if (isDraggingChartRef.current) return;
-                    setHoverBar(point ?? null);
                     setSyncedHoverPrice(nextPrice);
                     setSyncedHoverTime(activeTime);
                 });
@@ -1055,18 +1199,24 @@ export default function MarketStructureChart({
         refreshCachedRects();
         const observer = new ResizeObserver(() => {
             refreshCachedRects();
+            scheduleImperativePaint();
             scheduleOverlayUpdate();
         });
         observer.observe(hostEl);
+        scheduleImperativePaint();
         scheduleOverlayUpdate();
 
         return () => {
             hostEl.removeEventListener('pointerdown', onHostPointerDown, { capture: true });
+            hostEl.removeEventListener('pointermove', onHostPointerMove);
+            hostEl.removeEventListener('wheel', onHostWheel);
             observer.disconnect();
             chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleRangeChange);
             chart.unsubscribeCrosshairMove(handleCrosshairMove);
             if (overlayFrameRef.current !== null) cancelAnimationFrame(overlayFrameRef.current);
+            if (imperativeRafRef.current !== null) cancelAnimationFrame(imperativeRafRef.current);
             if (pendingHoverRafRef.current !== null) cancelAnimationFrame(pendingHoverRafRef.current);
+            if (wheelSettleTimerRef.current !== null) clearTimeout(wheelSettleTimerRef.current);
             chart.remove(); priceChartRef.current = null; priceSeriesRef.current = null;
             boundsSeriesRef.current = null; priceLinesRef.current = [];
             prevBoundsRef.current = null; prevAvwapSigRef.current = ''; prevAvwapLenRef.current = 0; previousBarCountRef.current = 0;
@@ -1293,8 +1443,94 @@ export default function MarketStructureChart({
         plugin.setMarkers(markers);
     }, [bars, showStrategyMarkers, strategyMarkers]);
 
+    const paintImperativeOverlays = useCallback(() => {
+        vpCanvasRef.current?.draw();
+        tpoDeltaCanvasRef.current?.draw();
+        sessionsCanvasRef.current?.draw();
+
+        const chart = priceChartRef.current;
+        const candles = priceSeriesRef.current;
+        const d = latestPaintDataRef.current;
+        if (!chart || !candles || !d.bars.length) return;
+
+        const hostW = chartHostRectRef.current.width || 800;
+        const hostH = chartHostRectRef.current.height || 460;
+
+        const flipCoord = candles.priceToCoordinate(d.gammaFlip);
+        const resolvedFlipY = flipCoord !== null ? Number(flipCoord) : hostH * 0.52;
+        if (gammaTopRef.current) gammaTopRef.current.style.height = `${Math.max(0, resolvedFlipY)}px`;
+        if (gammaBottomRef.current) gammaBottomRef.current.style.top = `${Math.max(0, resolvedFlipY)}px`;
+
+        const callY = candles.priceToCoordinate(d.callWall);
+        if (callWallBannerRef.current) {
+            if (callY !== null) {
+                callWallBannerRef.current.style.top = `${Number(callY)}px`;
+                callWallBannerRef.current.style.display = '';
+            } else {
+                callWallBannerRef.current.style.display = 'none';
+            }
+        }
+        const putY = candles.priceToCoordinate(d.putWall);
+        if (putWallBannerRef.current) {
+            if (putY !== null) {
+                putWallBannerRef.current.style.top = `${Number(putY)}px`;
+                putWallBannerRef.current.style.display = '';
+            } else {
+                putWallBannerRef.current.style.display = 'none';
+            }
+        }
+        const mpY = candles.priceToCoordinate(d.maxPain);
+        if (maxPainBannerRef.current) {
+            if (mpY !== null) {
+                maxPainBannerRef.current.style.top = `${Number(mpY)}px`;
+                maxPainBannerRef.current.style.display = '';
+            } else {
+                maxPainBannerRef.current.style.display = 'none';
+            }
+        }
+
+        if (avwapAnchorRef.current) {
+            const bar = d.bars[Math.min(d.anchorIndex, d.bars.length - 1)];
+            const ax = bar ? chart.timeScale().timeToCoordinate(bar.time) : null;
+            const ay = bar ? candles.priceToCoordinate(bar.low) : null;
+            if (ax !== null && ay !== null && Number(ax) >= 0 && Number(ax) <= hostW) {
+                avwapAnchorRef.current.style.left = `${Number(ax)}px`;
+                avwapAnchorRef.current.style.top = `${Number(ay)}px`;
+                avwapAnchorRef.current.style.display = '';
+            } else {
+                avwapAnchorRef.current.style.display = 'none';
+            }
+        }
+
+        const ts = chart.timeScale();
+        const sIdx = Math.max(0, Math.min(d.bars.length - 1, d.profileStartIndex));
+        const eIdx = Math.max(sIdx, Math.min(d.bars.length - 1, d.profileEndIndex));
+        let sx = ts.logicalToCoordinate(sIdx as never);
+        let ex = ts.logicalToCoordinate(eIdx as never);
+        if (sx === null && d.bars[sIdx]) sx = ts.timeToCoordinate(d.bars[sIdx].time as never);
+        if (ex === null && d.bars[eIdx]) ex = ts.timeToCoordinate(d.bars[eIdx].time as never);
+        if (sx !== null && ex !== null) {
+            const spacing = eIdx > sIdx ? Math.abs(Number(ex) - Number(sx)) / (eIdx - sIdx) : 6;
+            const half = Math.max(1.5, Math.min(18, spacing * 0.5));
+            const leftPx = d.extendLeft ? 0 : Math.min(Number(sx), Number(ex)) - half;
+            const rightPx = d.extendRight ? hostW - 64 : Math.max(Number(sx), Number(ex)) + half;
+            const clampedW = Math.max(4, rightPx - leftPx);
+            if (vpHandlesBoxRef.current) {
+                vpHandlesBoxRef.current.style.left = `${leftPx}px`;
+                vpHandlesBoxRef.current.style.width = `${clampedW}px`;
+            }
+            if (vpHudRef.current) {
+                const hudLeft = Math.max(12, Math.min(Math.max(12, hostW - 390), leftPx));
+                vpHudRef.current.style.left = `${hudLeft}px`;
+            }
+        }
+    }, []);
+
+    paintImperativeRef.current = paintImperativeOverlays;
+
     useEffect(() => {
         updateOverlayRef.current = () => {
+            paintImperativeOverlays();
             const chart = priceChartRef.current;
             const candles = priceSeriesRef.current;
             const hostHeight = chartHostRectRef.current.height || 460;
@@ -1317,10 +1553,10 @@ export default function MarketStructureChart({
                 return direct === null ? null : Number(direct);
             };
             const anchorBar = bars[Math.min(anchorIndex, bars.length - 1)];
-            const startBar = bars[profileStartIndex];
-            const endBar = bars[profileEndIndex];
-            const startCenter = startBar ? chart.timeScale().timeToCoordinate(startBar.time) : null;
-            const endCenter = endBar ? chart.timeScale().timeToCoordinate(endBar.time) : null;
+            const startCenter = chart.timeScale().logicalToCoordinate(profileStartIndex as never)
+                ?? (bars[profileStartIndex] ? chart.timeScale().timeToCoordinate(bars[profileStartIndex].time) : null);
+            const endCenter = chart.timeScale().logicalToCoordinate(profileEndIndex as never)
+                ?? (bars[profileEndIndex] ? chart.timeScale().timeToCoordinate(bars[profileEndIndex].time) : null);
             const observedSpacing = startCenter !== null && endCenter !== null && profileEndIndex > profileStartIndex
                 ? Math.abs(Number(endCenter) - Number(startCenter)) / (profileEndIndex - profileStartIndex)
                 : 5;
@@ -1392,7 +1628,7 @@ export default function MarketStructureChart({
         return () => {
             cancelAnimationFrame(frame);
         };
-    }, [anchorIndex, barTimes, bars, callWall, chartLayers.footprint, chartLayers.liquidityHeatmap, chartLayers.tradeVolumeProfile, drawingDraft, drawings, gammaFlip, liquidityDensityMode, liquidityFeed.frames, maxPain, profile, profileEndIndex, profileLevels, profileStartIndex, putWall, secondaryLevels, timeframe, trueFlowSnapshot]);
+    }, [anchorIndex, barTimes, bars, callWall, chartLayers.footprint, chartLayers.liquidityHeatmap, chartLayers.tradeVolumeProfile, drawingDraft, drawings, gammaFlip, liquidityDensityMode, liquidityFeed.frames, maxPain, paintImperativeOverlays, profile, profileEndIndex, profileLevels, profileStartIndex, putWall, secondaryLevels, timeframe, trueFlowSnapshot]);
 
     useEffect(() => {
         if (drawings.length === 0 && !drawingDraft) {
@@ -1592,19 +1828,19 @@ export default function MarketStructureChart({
 
     useEffect(() => {
         if (!dragTarget || objectLocked) return;
-        const move = (event: PointerEvent) => {
+        const applyDrag = (clientX: number) => {
             const host = chartHostRef.current;
             const chart = priceChartRef.current;
             if (!host || !chart || !bars.length) return;
             const rect = chartHostRectRef.current;
-            const logical = chart.timeScale().coordinateToLogical(event.clientX - rect.left);
+            const logical = chart.timeScale().coordinateToLogical(clientX - rect.left);
             if (logical === null) return;
             const index = Math.max(0, Math.min(bars.length - 1, Math.round(logical)));
-            if (dragTarget === 'range-start') {
+            if (dragTarget === 'range-start' && !storeVpSettings.extendLeft) {
                 const next = Math.min(index, profileEndIndex - 1);
                 setRange((current) => current && ({ ...current, startTime: Number(bars[Math.max(0, next)].time) }));
             }
-            if (dragTarget === 'range-end' && !extendProfileRight) {
+            if (dragTarget === 'range-end' && !storeVpSettings.extendRight) {
                 const next = Math.max(index, profileStartIndex + 1);
                 setRange((current) => current && ({ ...current, endTime: Number(bars[Math.min(bars.length - 1, next)].time) }));
             }
@@ -1619,7 +1855,21 @@ export default function MarketStructureChart({
                 setRange({ startTime: Number(bars[start].time), endTime: Number(bars[start + width].time) });
             }
         };
+        const move = (event: PointerEvent) => {
+            pendingDragPointerRef.current = event.clientX;
+            if (dragTargetRafRef.current !== null) return;
+            dragTargetRafRef.current = requestAnimationFrame(() => {
+                dragTargetRafRef.current = null;
+                if (pendingDragPointerRef.current !== null) {
+                    applyDrag(pendingDragPointerRef.current);
+                }
+            });
+        };
         const up = () => {
+            if (dragTargetRafRef.current !== null) {
+                cancelAnimationFrame(dragTargetRafRef.current);
+                dragTargetRafRef.current = null;
+            }
             if (dragTarget === 'anchor') {
                 setAvwapConfig((prev) => {
                     const finalTime = prev.provisionalTime ?? prev.anchorTime;
@@ -1635,16 +1885,21 @@ export default function MarketStructureChart({
             }
             setDragTarget(null);
             dragOriginRef.current = null;
+            pendingDragPointerRef.current = null;
         };
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up);
         window.addEventListener('pointercancel', up);
         return () => {
+            if (dragTargetRafRef.current !== null) {
+                cancelAnimationFrame(dragTargetRafRef.current);
+                dragTargetRafRef.current = null;
+            }
             window.removeEventListener('pointermove', move);
             window.removeEventListener('pointerup', up);
             window.removeEventListener('pointercancel', up);
         };
-    }, [bars, dragTarget, extendProfileRight, objectLocked, profileEndIndex, profileStartIndex]);
+    }, [bars, dragTarget, objectLocked, profileEndIndex, profileStartIndex, storeVpSettings.extendLeft, storeVpSettings.extendRight]);
 
     function beginAvwapDrag(event: React.PointerEvent<HTMLElement>) {
         event.preventDefault();
@@ -1666,7 +1921,6 @@ export default function MarketStructureChart({
     function beginProfileDrag(event: React.PointerEvent<HTMLElement>, target: 'range-start' | 'range-end' | 'range-body') {
         event.stopPropagation();
         setVpApproachMode('FREE_HOLD');
-        setIsManualVpPlacement(true);
         setSelectedObject('VP');
         setSelectedDrawingId(null);
         if (objectLocked || !chartHostRef.current || !priceChartRef.current) return;
@@ -1675,29 +1929,6 @@ export default function MarketStructureChart({
         if (logical === null) return;
         dragOriginRef.current = { logical, start: profileStartIndex, end: profileEndIndex };
         setDragTarget(target);
-    }
-
-    function setProfileToThousandBars() {
-        if (!bars.length) return;
-        const end = bars.length - 1;
-        const start = Math.max(0, end - 999);
-        setExtendProfileRight(false);
-        setRange({ startTime: Number(bars[start].time), endTime: Number(bars[end].time) });
-    }
-
-    function setProfileToAllLoadedBars() {
-        if (!bars.length) return;
-        setExtendProfileRight(false);
-        setRange({ startTime: Number(bars[0].time), endTime: Number(bars[bars.length - 1].time) });
-    }
-
-    function setProfileToVisibleBars() {
-        const visible = priceChartRef.current?.timeScale().getVisibleLogicalRange();
-        if (!visible || !bars.length) return;
-        const start = Math.max(0, Math.min(bars.length - 1, Math.floor(visible.from)));
-        const end = Math.max(start + 1, Math.min(bars.length - 1, Math.ceil(visible.to)));
-        setExtendProfileRight(false);
-        setRange({ startTime: Number(bars[start].time), endTime: Number(bars[end].time) });
     }
 
     function resetChartViewAndObjects() {
@@ -1823,24 +2054,56 @@ export default function MarketStructureChart({
 
     const handleSelectVpApproach = useCallback((mode: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD') => {
         setVpApproachMode(mode);
-        setIsManualVpPlacement(true);
+        if (storeVpSettings.extendLeft || storeVpSettings.extendRight) {
+            setVpSettings({ ...storeVpSettings, extendLeft: false, extendRight: false });
+        }
         if (!bars.length) return;
         const newRange = calculateRangeForApproach(mode, bars);
         if (newRange) {
             setRange(newRange);
         }
-    }, [bars, calculateRangeForApproach, setVpApproachMode]);
+    }, [bars, calculateRangeForApproach, setVpApproachMode, setVpSettings, storeVpSettings]);
 
     const handleFitVpToVisibleViewport = useCallback(() => {
         if (!bars.length || !priceChartRef.current) return;
         const logicalRange = priceChartRef.current.timeScale().getVisibleLogicalRange();
         if (!logicalRange) return;
         const startIdx = Math.max(0, Math.min(bars.length - 1, Math.floor(logicalRange.from)));
-        const endIdx = Math.max(0, Math.min(bars.length - 1, Math.ceil(logicalRange.to)));
+        const endIdx = Math.max(startIdx + 1, Math.min(bars.length - 1, Math.ceil(logicalRange.to)));
+        if (storeVpSettings.extendLeft || storeVpSettings.extendRight) {
+            setVpSettings({ ...storeVpSettings, extendLeft: false, extendRight: false });
+        }
         setRange({ startTime: Number(bars[startIdx].time), endTime: Number(bars[endIdx].time) });
         setVpApproachMode('FREE_HOLD');
-        setIsManualVpPlacement(true);
-    }, [bars]);
+    }, [bars, setVpApproachMode, setVpSettings, storeVpSettings]);
+
+    useEffect(() => {
+        if (!vpActionRequest) return;
+        if (vpActionRequest.type === 'FIT_VISIBLE') {
+            handleFitVpToVisibleViewport();
+        } else if (vpActionRequest.type === 'PRESET' && vpActionRequest.preset) {
+            handleSelectVpApproach(vpActionRequest.preset);
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [vpActionRequest?.nonce]);
+
+    const sessionTimeToX = useCallback((time: number): number | null => {
+        const chart = priceChartRef.current;
+        const b = barsRef.current;
+        if (!chart || !b.length) return null;
+        const logical = timeToLogicalIndex(barTimesRef.current, time, TIMEFRAME_SECONDS[timeframe]);
+        if (logical !== null) {
+            const coord = chart.timeScale().logicalToCoordinate(logical as any);
+            if (coord !== null && Number.isFinite(Number(coord))) return Number(coord);
+        }
+        const coord = chart.timeScale().timeToCoordinate(time as any);
+        return coord === null ? null : Number(coord);
+    }, [timeframe]);
+
+    const sessionPriceToY = useCallback((price: number): number | null => {
+        const coord = priceSeriesRef.current?.priceToCoordinate(price);
+        return coord === null || coord === undefined ? null : Number(coord);
+    }, []);
 
     function handleDrawing(event: React.PointerEvent<HTMLDivElement>) {
         if (activeTool === 'cursor') return;
@@ -1970,17 +2233,17 @@ export default function MarketStructureChart({
             if (!isDraggingChartRef.current) return;
             isDraggingChartRef.current = false;
             requestAnimationFrame(() => {
+                paintImperativeRef.current();
                 updateOverlayRef.current();
                 updateCvdResetMarkersRef.current();
                 const latestRange = lastKnownLogicalRangeRef.current;
-                if (latestRange) {
+                if (latestRange && showLeftExecutionPaneRef.current) {
                     setVisibleLogicalRangeState((prev) =>
                         prev && Math.abs(prev.from - latestRange.from) < 1e-4 && Math.abs(prev.to - latestRange.to) < 1e-4
                             ? prev
                             : { from: latestRange.from, to: latestRange.to },
                     );
                 }
-                setCanvasSyncTick((t) => (t + 1) % 1_000_000);
             });
         };
         window.addEventListener('pointerup', endDrag);
@@ -2139,17 +2402,12 @@ export default function MarketStructureChart({
         );
     }
 
-    const valueAreaTop = overlayLayout.vahY === null || overlayLayout.valY === null ? null : Math.min(overlayLayout.vahY, overlayLayout.valY);
-    const valueAreaHeight = overlayLayout.vahY === null || overlayLayout.valY === null ? 0 : Math.abs(overlayLayout.valY - overlayLayout.vahY);
     const profileLeft = overlayLayout.profileLeftX === null || overlayLayout.profileRightX === null
         ? null
         : Math.min(overlayLayout.profileLeftX, overlayLayout.profileRightX);
     const profileWidth = overlayLayout.profileLeftX === null || overlayLayout.profileRightX === null
         ? 0
-        : Math.max(2, Math.abs(overlayLayout.profileRightX - overlayLayout.profileLeftX));
-    const profileRowHeight = overlayLayout.profileRows.length > 1
-        ? Math.max(1, Math.abs(overlayLayout.profileRows[1].y - overlayLayout.profileRows[0].y))
-        : 6;
+        : Math.max(4, Math.abs(overlayLayout.profileRightX - overlayLayout.profileLeftX));
     const selectedDrawingAnchor = selectedDrawingView
         ? selectedDrawingView.points.length >= 2
             ? {
@@ -2166,6 +2424,7 @@ export default function MarketStructureChart({
         ? constrainToolbarPosition(selectedDrawingAnchor, overlayLayout)
         : { left: 0, top: 0 };
     const showLeftExecutionPane = chartLayers.leftExecutionPane !== false;
+    showLeftExecutionPaneRef.current = showLeftExecutionPane;
 
     return (
         <div ref={workspaceContainerRef} className="flex h-full min-h-0 flex-col bg-[#080d14]">
@@ -2243,12 +2502,12 @@ export default function MarketStructureChart({
                     className="absolute inset-0"
                     onPointerDown={handleBlankChartPointerDown}
                 />
-                {lastBar && <div className="pointer-events-none absolute left-3 top-2 z-40 flex max-w-[54%] items-center gap-2 overflow-hidden whitespace-nowrap rounded bg-[var(--bg-canvas)]/90 border border-[var(--border-subtle)] px-2.5 py-1 font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
-                    <span>O <b className="text-[var(--text-primary)]">{lastBar.open.toFixed(1)}</b></span>
-                    <span>H <b className="text-[var(--bull)]">{lastBar.high.toFixed(1)}</b></span>
-                    <span>L <b className="text-[var(--bear)]">{lastBar.low.toFixed(1)}</b></span>
-                    <span>C <b className="text-sky-400">{lastBar.close.toFixed(1)}</b></span>
-                    <span className={lastBar.close >= lastBar.open ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}>{lastBar.close >= lastBar.open ? '+' : ''}{(lastBar.close - lastBar.open).toFixed(1)}</span>
+                {latestBar && <div className="pointer-events-none absolute left-3 top-2 z-40 flex max-w-[54%] items-center gap-2 overflow-hidden whitespace-nowrap rounded bg-[var(--bg-canvas)]/90 border border-[var(--border-subtle)] px-2.5 py-1 font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
+                    <span>O <b ref={ohlcOpenRef} className="text-[var(--text-primary)]">{latestBar.open.toFixed(1)}</b></span>
+                    <span>H <b ref={ohlcHighRef} className="text-[var(--bull)]">{latestBar.high.toFixed(1)}</b></span>
+                    <span>L <b ref={ohlcLowRef} className="text-[var(--bear)]">{latestBar.low.toFixed(1)}</b></span>
+                    <span>C <b ref={ohlcCloseRef} className="text-sky-400">{latestBar.close.toFixed(1)}</b></span>
+                    <span ref={ohlcDeltaRef} className={latestBar.close >= latestBar.open ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}>{latestBar.close >= latestBar.open ? '+' : ''}{(latestBar.close - latestBar.open).toFixed(1)}</span>
                     {(ivWallsOnlyMode || showHistoricalIvWalls) && (
                         <span className="ml-2 pl-2 border-l border-[var(--border-subtle)] text-[var(--gold)]">
                             IV Call ${Math.round(ivWallSnapshot.callIvWall).toLocaleString()} · Put ${Math.round(ivWallSnapshot.putIvWall).toLocaleString()}
@@ -2258,9 +2517,9 @@ export default function MarketStructureChart({
                 </div>}
 
                 <TpoAndDeltaProfileCanvas
+                    ref={tpoDeltaCanvasRef}
                     bars={bars}
-                    priceSeries={priceSeriesRef.current}
-                    viewportVersion={canvasSyncTick}
+                    priceSeriesRef={priceSeriesRef}
                     tpoSettings={tpoSettings}
                     showTpo={!ivWallsOnlyMode && showTpoProfile}
                     showDeltaProfile={!ivWallsOnlyMode && showDeltaProfile}
@@ -2269,22 +2528,10 @@ export default function MarketStructureChart({
 
                 {!ivWallsOnlyMode && chartLayers.sessions !== false && (
                     <TradingSessionsOverlay
+                        ref={sessionsCanvasRef}
                         sessions={sessions}
-                        timeToX={(time) => {
-                            const chart = priceChartRef.current;
-                            if (!chart || !bars.length) return null;
-                            const logical = timeToLogicalIndex(barTimes, time, TIMEFRAME_SECONDS[timeframe]);
-                            if (logical !== null) {
-                                const coord = chart.timeScale().logicalToCoordinate(logical as any);
-                                if (coord !== null && Number.isFinite(Number(coord))) return Number(coord);
-                            }
-                            const coord = chart.timeScale().timeToCoordinate(time as any);
-                            return coord === null ? null : Number(coord);
-                        }}
-                        priceToY={(price) => {
-                            const coord = priceSeriesRef.current?.priceToCoordinate(price);
-                            return coord === null ? null : Number(coord);
-                        }}
+                        timeToX={sessionTimeToX}
+                        priceToY={sessionPriceToY}
                         lastBarX={(() => {
                             const chart = priceChartRef.current;
                             const last = bars.at(-1);
@@ -2333,81 +2580,85 @@ export default function MarketStructureChart({
                 )}
 
                 {chartLayers.gammaRegime && <div className="pointer-events-none absolute inset-0 z-10">
-                    <div className={cn('absolute inset-x-0 top-0 border-b border-emerald-400/25 bg-emerald-400/[0.045]', positiveGamma && 'bg-emerald-400/[0.075]')} style={{ height: Math.max(0, overlayLayout.flipY) }}><span className="absolute left-3 top-[74px] rounded border border-emerald-400/20 bg-[#07120f]/90 px-2 py-1 text-[10px] font-bold text-emerald-300">POSITIVE GAMMA · MEAN-REVERSION</span></div>
-                    <div className={cn('absolute inset-x-0 bottom-0 border-t border-rose-400/20 bg-rose-400/[0.035]', !positiveGamma && 'bg-rose-400/[0.07]')} style={{ top: Math.max(0, overlayLayout.flipY) }}><span className="absolute bottom-8 left-3 rounded border border-rose-400/20 bg-[#140a0e]/90 px-2 py-1 text-[10px] font-bold text-rose-300">NEGATIVE GAMMA · EXPANSION</span></div>
+                    <div ref={gammaTopRef} className={cn('absolute inset-x-0 top-0 border-b border-emerald-400/25 bg-emerald-400/[0.045]', positiveGamma && 'bg-emerald-400/[0.075]')} style={{ height: Math.max(0, overlayLayout.flipY) }}><span className="absolute left-3 top-[74px] rounded border border-emerald-400/20 bg-[#07120f]/90 px-2 py-1 text-[10px] font-bold text-emerald-300">POSITIVE GAMMA · MEAN-REVERSION</span></div>
+                    <div ref={gammaBottomRef} className={cn('absolute inset-x-0 bottom-0 border-t border-rose-400/20 bg-rose-400/[0.035]', !positiveGamma && 'bg-rose-400/[0.07]')} style={{ top: Math.max(0, overlayLayout.flipY) }}><span className="absolute bottom-8 left-3 rounded border border-rose-400/20 bg-[#140a0e]/90 px-2 py-1 text-[10px] font-bold text-rose-300">{localPinActive ? 'NEGATIVE GAMMA · LOCAL PIN' : 'NEGATIVE GAMMA · EXPANSION'}</span></div>
                 </div>}
 
-                {chartLayers.walls && overlayLayout.callY !== null && <div className="pointer-events-none absolute inset-x-0 z-20 h-2 -translate-y-1/2 border-y border-emerald-300/35 bg-emerald-400/15" style={{ top: overlayLayout.callY }}><span className="absolute right-16 -top-5 rounded bg-[#07130f]/95 px-2 py-0.5 text-[9px] font-bold text-emerald-300">CALL WALL {money(callWall)} · {dteFilter}</span></div>}
-                {chartLayers.walls && overlayLayout.putY !== null && <div className="pointer-events-none absolute inset-x-0 z-20 h-2 -translate-y-1/2 border-y border-rose-300/35 bg-rose-400/15" style={{ top: overlayLayout.putY }}><span className="absolute right-16 top-2 rounded bg-[#160a0f]/95 px-2 py-0.5 text-[9px] font-bold text-rose-300">PUT WALL {money(putWall)} · {dteFilter}</span></div>}
+                {chartLayers.walls && overlayLayout.callY !== null && <div ref={callWallBannerRef} className="pointer-events-none absolute inset-x-0 z-20 h-2 -translate-y-1/2 border-y border-emerald-300/35 bg-emerald-400/15" style={{ top: overlayLayout.callY }}><span className="absolute right-16 -top-5 rounded bg-[#07130f]/95 px-2 py-0.5 text-[9px] font-bold text-emerald-300">CALL WALL {money(callWall)} · {dteFilter}</span></div>}
+                {chartLayers.walls && overlayLayout.putY !== null && <div ref={putWallBannerRef} className="pointer-events-none absolute inset-x-0 z-20 h-2 -translate-y-1/2 border-y border-rose-300/35 bg-rose-400/15" style={{ top: overlayLayout.putY }}><span className="absolute right-16 top-2 rounded bg-[#160a0f]/95 px-2 py-0.5 text-[9px] font-bold text-rose-300">PUT WALL {money(putWall)} · {dteFilter}</span></div>}
                 {chartLayers.secondaryWalls && overlayLayout.secondaryRows.map((level) => <div key={`${level.price}-${level.dte}`} className="pointer-events-none absolute inset-x-0 z-20 border-t border-dashed border-zinc-400/45" style={{ top: level.y }}><span className="absolute right-16 -top-4 text-[8px] font-semibold text-zinc-400">{money(level.price)} · {level.dte}D</span></div>)}
-                {chartLayers.maxPain && overlayLayout.maxPainY !== null && <div className="pointer-events-none absolute inset-x-0 z-20 border-t border-dotted border-zinc-300/45" style={{ top: overlayLayout.maxPainY }}><span className="absolute left-[52%] -top-4 text-[8px] font-semibold text-zinc-300">MAX PAIN {money(maxPain)}</span></div>}
+                {chartLayers.maxPain && overlayLayout.maxPainY !== null && <div ref={maxPainBannerRef} className="pointer-events-none absolute inset-x-0 z-20 border-t border-dotted border-zinc-300/45" style={{ top: overlayLayout.maxPainY }}><span className="absolute left-[52%] -top-4 text-[8px] font-semibold text-zinc-300">MAX PAIN {money(maxPain)}</span></div>}
 
-                {chartLayers.volumeProfile && profileLeft !== null && <div
-                    className={cn('pointer-events-none absolute bottom-7 top-0 z-20 border-x border-cyan-400/35 bg-cyan-400/[0.02] transition-colors', selectedObject === 'VP' && 'ring-1 ring-inset ring-cyan-300/35')}
-                    style={{ left: profileLeft, width: profileWidth }}
-                    data-testid="fixed-range-volume-profile"
-                    data-selected-bars={selectedBarCount}
-                    data-row-count={profileRowCount}
-                    data-start-index={profileStartIndex}
-                    data-end-index={profileEndIndex}
-                    data-placement={profilePlacement}
-                    data-opacity={profileOpacityPercent}
-                    data-left-coordinate={overlayLayout.profileLeftX ?? ''}
-                    data-right-coordinate={overlayLayout.profileRightX ?? ''}
-                >
-                    {valueAreaTop !== null && <div className="pointer-events-none absolute inset-x-0 bg-sky-400/[0.045]" style={{ top: valueAreaTop, height: valueAreaHeight, opacity: profileOpacityPercent / 100 }} />}
-                    <FixedRangeVolumeProfileCanvas
-                        profile={profile}
-                        profileRows={overlayLayout.profileRows}
-                        maxProfile={maxProfile}
-                        profileWidthPercent={profileWidthPercent}
-                        profileRowHeight={profileRowHeight}
-                        profilePlacement={profilePlacement}
-                        profileVolumeMode={profileVolumeMode}
-                        profileLevels={profileLevels}
-                        opacityPercent={profileOpacityPercent}
-                        width={profileWidth}
-                        height={overlayLayout.height}
-                        className="pointer-events-none absolute inset-0"
-                    />
-                    {[
-                        ['VAH', profileLevels?.vah, overlayLayout.vahY, 'border-sky-300/50 text-sky-200'],
-                        ['POC', profileLevels?.poc, overlayLayout.pocY, 'border-rose-300/70 text-rose-300'],
-                        ['VAL', profileLevels?.val, overlayLayout.valY, 'border-sky-300/50 text-sky-200'],
-                    ].map(([label, price, y, classes]) => typeof y === 'number' && typeof price === 'number' ? <div key={String(label)} className={cn('pointer-events-none absolute inset-x-0 border-t', String(classes).split(' ')[0])} style={{ top: y }}><span className={cn('absolute -top-4 bg-[#08101a]/95 px-1 text-[8px] font-semibold', profilePlacement === 'RIGHT' ? 'right-1' : 'left-1', String(classes).split(' ')[1])}>{label} {Math.round(price).toLocaleString()}</span></div> : null)}
-                    {!objectLocked && (
-                        <>
-                            <div
-                                role="separator"
-                                aria-label="Adjust volume profile start"
-                                title="Hover and drag to extend or move Volume Profile start boundary"
-                                onPointerDown={(event) => beginProfileDrag(event, 'range-start')}
-                                className="pointer-events-auto absolute inset-y-0 -left-2 z-30 w-4 cursor-ew-resize transition-colors hover:bg-cyan-400/20"
-                            />
-                            {!extendProfileRight && (
-                                <div
-                                    role="separator"
-                                    aria-label="Adjust volume profile end"
-                                    title="Hover and drag to extend or move Volume Profile end boundary"
-                                    onPointerDown={(event) => beginProfileDrag(event, 'range-end')}
-                                    className="pointer-events-auto absolute inset-y-0 -right-2 z-30 w-4 cursor-ew-resize transition-colors hover:bg-cyan-400/20"
-                                />
-                            )}
-                            <div
-                                role="button"
-                                tabIndex={0}
-                                aria-label="Drag volume profile range"
-                                title="Hover and drag to slide Volume Profile range"
-                                onClick={(event) => { event.stopPropagation(); setSelectedObject('VP'); setSelectedDrawingId(null); }}
-                                onPointerDown={(event) => beginProfileDrag(event, 'range-body')}
-                                className="pointer-events-auto absolute inset-x-2 top-0 z-20 h-6 cursor-move transition-colors hover:bg-cyan-400/10"
-                            />
-                        </>
-                    )}
-                </div>}
+                <FixedRangeVolumeProfileCanvas
+                    ref={vpCanvasRef}
+                    chartRef={priceChartRef}
+                    priceSeriesRef={priceSeriesRef}
+                    bars={bars}
+                    barTimes={barTimes}
+                    timeframeSeconds={TIMEFRAME_SECONDS[timeframe]}
+                    profile={profile}
+                    profileLevels={profileLevels}
+                    developingPoints={developingPoints}
+                    rangeStartIndex={profileStartIndex}
+                    rangeEndIndex={profileEndIndex}
+                    settings={storeVpSettings}
+                    visible={vpVisible}
+                    theme={theme}
+                />
 
-                {chartLayers.volumeProfile && (
+                {vpVisible && profileLeft !== null && (
                     <div
+                        ref={vpHandlesBoxRef}
+                        className={cn('pointer-events-none absolute bottom-7 top-0 z-20', selectedObject === 'VP' && 'ring-1 ring-inset ring-[#2962FF]/45')}
+                        style={{ left: profileLeft, width: profileWidth }}
+                        data-testid="fixed-range-volume-profile"
+                        data-selected-bars={selectedBarCount}
+                        data-row-count={storeVpSettings.rowSize}
+                        data-start-index={profileStartIndex}
+                        data-end-index={profileEndIndex}
+                        data-placement={storeVpSettings.placement}
+                        data-opacity={storeVpSettings.valueAreaUpOpacity}
+                        data-left-coordinate={overlayLayout.profileLeftX ?? ''}
+                        data-right-coordinate={overlayLayout.profileRightX ?? ''}
+                    >
+                        {!objectLocked && (
+                            <>
+                                {!storeVpSettings.extendLeft && (
+                                    <div
+                                        role="separator"
+                                        aria-label="Adjust volume profile start"
+                                        title="Drag to adjust FRVP start anchor"
+                                        onPointerDown={(event) => beginProfileDrag(event, 'range-start')}
+                                        className="pointer-events-auto absolute inset-y-0 -left-2 z-30 w-4 cursor-ew-resize transition-colors hover:bg-[#2962FF]/20"
+                                    />
+                                )}
+                                {!storeVpSettings.extendRight && (
+                                    <div
+                                        role="separator"
+                                        aria-label="Adjust volume profile end"
+                                        title="Drag to adjust FRVP end anchor"
+                                        onPointerDown={(event) => beginProfileDrag(event, 'range-end')}
+                                        className="pointer-events-auto absolute inset-y-0 -right-2 z-30 w-4 cursor-ew-resize transition-colors hover:bg-[#2962FF]/20"
+                                    />
+                                )}
+                                <div
+                                    role="button"
+                                    tabIndex={0}
+                                    aria-label="Drag volume profile range"
+                                    title="Drag to slide FRVP range (double-click for TradingView Settings)"
+                                    onClick={(event) => { event.stopPropagation(); setSelectedObject('VP'); setSelectedDrawingId(null); }}
+                                    onDoubleClick={(event) => { event.stopPropagation(); setSelectedObject('VP'); setActiveSettingsModal('VP'); }}
+                                    onPointerDown={(event) => beginProfileDrag(event, 'range-body')}
+                                    className="pointer-events-auto absolute inset-x-2 top-0 z-20 h-6 cursor-move transition-colors hover:bg-[#2962FF]/10"
+                                />
+                            </>
+                        )}
+                    </div>
+                )}
+
+                {vpVisible && (
+                    <div
+                        ref={vpHudRef}
                         className="pointer-events-auto absolute top-10 z-30 flex items-center gap-1"
                         style={{
                             left: profileLeft !== null
@@ -2416,7 +2667,7 @@ export default function MarketStructureChart({
                         }}
                         data-testid="vp-floating-hud"
                     >
-                        <div className="flex items-center gap-0.5 rounded border border-cyan-400/25 bg-[#070e17]/95 p-0.5 shadow-md" data-testid="vp-approach-buttons">
+                        <div className="flex items-center gap-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 p-0.5 shadow-md backdrop-blur-sm" data-testid="vp-approach-buttons">
                             {(['DAILY', 'WEEKLY', 'PREV_SESSION', 'FREE_HOLD'] as const).map((mode) => (
                                 <button
                                     key={mode}
@@ -2425,10 +2676,10 @@ export default function MarketStructureChart({
                                     title={`Switch to ${mode} Volume Profile`}
                                     onClick={(e) => { e.stopPropagation(); handleSelectVpApproach(mode); }}
                                     className={cn(
-                                        'rounded px-1.5 py-0.5 font-mono text-[8.5px] font-bold transition-colors',
+                                        'rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold transition-colors',
                                         vpApproachMode === mode
-                                            ? 'bg-cyan-500/25 text-cyan-300 ring-1 ring-cyan-400/50'
-                                            : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/5',
+                                            ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]/40'
+                                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
                                     )}
                                 >
                                     {mode === 'PREV_SESSION' ? 'PREV' : mode === 'FREE_HOLD' ? 'FREE' : mode}
@@ -2440,43 +2691,56 @@ export default function MarketStructureChart({
                             data-testid="vp-fit-viewport-btn"
                             title="Fit Volume Profile to visible chart viewport"
                             onClick={(e) => { e.stopPropagation(); handleFitVpToVisibleViewport(); }}
-                            className="rounded border border-cyan-400/25 bg-[#09101a]/95 px-1.5 py-1 font-mono text-[8.5px] font-bold text-cyan-300 hover:bg-cyan-400/15 shadow-md"
+                            className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] font-semibold text-[var(--accent)] hover:bg-[var(--bg-hover)] shadow-md"
                         >
                             FIT VIEW
                         </button>
                         <button
                             type="button"
-                            title="Hover and drag to move Volume Profile, or click for controls"
+                            title="Drag to move FRVP range or double-click for TradingView Settings"
                             onClick={(event) => { event.stopPropagation(); setSelectedObject('VP'); setSelectedDrawingId(null); }}
+                            onDoubleClick={(event) => { event.stopPropagation(); setActiveSettingsModal('VP'); }}
                             onPointerDown={(event) => beginProfileDrag(event, 'range-body')}
-                            className="flex cursor-move items-center gap-1 rounded border border-cyan-400/25 bg-[#09101a]/95 px-2 py-1 text-[8.5px] font-semibold text-cyan-200 hover:border-cyan-400/45 shadow-md"
+                            className="flex cursor-move items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-2 py-1 font-mono text-[9px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)]/50 shadow-md"
                         >
-                            FIXED RANGE VP ({vpApproachMode === 'PREV_SESSION' ? 'PREV' : vpApproachMode === 'FREE_HOLD' ? 'FREE' : vpApproachMode}) · {selectedBarCount} BARS · {profileSourceLabel} · Coverage 96%
+                            FRVP · {storeVpSettings.rowsLayout === 'TICKS_PER_ROW' ? `$${storeVpSettings.rowSize}T` : `${storeVpSettings.rowSize}R`} · {selectedBarCount}B ({profileSourceLabel})
                         </button>
                         <button
                             type="button"
                             data-testid="vp-placement-toggle"
                             title="Toggle Volume Profile Left / Right placement"
-                            onClick={(event) => { event.stopPropagation(); setProfilePlacement((prev) => prev === 'RIGHT' ? 'LEFT' : 'RIGHT'); }}
-                            className="rounded border border-cyan-400/25 bg-[#09101a]/95 px-1.5 py-1 font-mono text-[8.5px] font-bold text-cyan-200 hover:bg-cyan-400/15 shadow-md"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                setVpSettings({
+                                    ...storeVpSettings,
+                                    placement: storeVpSettings.placement === 'RIGHT' ? 'LEFT' : 'RIGHT',
+                                });
+                            }}
+                            className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] shadow-md"
                         >
-                            {profilePlacement}
+                            {storeVpSettings.placement}
                         </button>
                         <button
                             type="button"
                             data-testid="vp-quick-settings-trigger"
-                            title="Configure Volume Profile Rows (1,000), Opacity, Side & Bars"
-                            onClick={(event) => { event.stopPropagation(); setSelectedObject('VP'); setSelectedDrawingId(null); setSettingsOpen(true); }}
-                            className="flex items-center gap-1 rounded border border-cyan-400/25 bg-[#09101a]/95 px-1.5 py-1 font-mono text-[8.5px] text-zinc-300 hover:bg-white/10 shadow-md"
+                            title="Open TradingView Fixed Range Volume Profile Settings"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                setSelectedObject('VP');
+                                setSelectedDrawingId(null);
+                                setActiveSettingsModal('VP');
+                            }}
+                            className="flex items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 px-1.5 py-1 font-mono text-[9px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] shadow-md"
                         >
-                            <Settings className="size-2.5 text-cyan-300" />
-                            <span>{profileOpacityPercent}%</span>
+                            <Settings className="size-3 text-[var(--accent)]" />
+                            <span>{storeVpSettings.valueAreaUpOpacity}%</span>
                         </button>
                     </div>
                 )}
 
                 {chartLayers.avwap && overlayLayout.anchorX !== null && overlayLayout.anchorY !== null && overlayLayout.anchorX >= 0 && overlayLayout.anchorX <= (chartHostRef.current?.clientWidth || 800) && (
                     <div
+                        ref={avwapAnchorRef}
                         className="group absolute z-40"
                         style={{ left: overlayLayout.anchorX, top: overlayLayout.anchorY }}
                         onMouseEnter={() => setIsAvwapHovered(true)}
@@ -2514,25 +2778,20 @@ export default function MarketStructureChart({
                 >
                     <button type="button" aria-label={`Move ${selectedObject}`} onPointerDown={(event) => selectedObject === 'VP' ? beginProfileDrag(event, 'range-body') : beginAvwapDrag(event)} className="rounded p-1.5 text-zinc-400 hover:bg-white/5 hover:text-zinc-100"><Move className="size-3.5" /></button>
                     <button type="button" aria-label={objectLocked ? `Unlock ${selectedObject}` : `Lock ${selectedObject}`} onClick={() => setObjectLocked((locked) => !locked)} className="rounded p-1.5 text-zinc-400 hover:bg-white/5 hover:text-zinc-100">{objectLocked ? <Lock className="size-3.5" /> : <Unlock className="size-3.5" />}</button>
+                    {selectedObject === 'VP' ? (
+                        <button
+                            type="button"
+                            aria-label="VP settings"
+                            onClick={() => setActiveSettingsModal('VP')}
+                            className="rounded p-1.5 text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
+                        >
+                            <Settings className="size-3.5" />
+                        </button>
+                    ) : (
                     <Popover.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
                         <Popover.Trigger asChild><button type="button" aria-label={`${selectedObject} settings`} className="rounded p-1.5 text-zinc-400 hover:bg-white/5 hover:text-zinc-100"><Settings className="size-3.5" /></button></Popover.Trigger>
                         <Popover.Portal><Popover.Content side="bottom" align="center" sideOffset={8} className="z-50 w-72 rounded-md border border-[#33445a] bg-[#0b121c] p-3 text-[10px] text-zinc-300 shadow-lg">
-                            {selectedObject === 'VP' ? <div className="space-y-3">
-                                <div className="flex items-center justify-between"><span className="font-semibold text-zinc-100">Fixed Range Volume Profile</span><span className="font-mono tabular-nums text-cyan-300">{selectedBarCount} bars</span></div>
-                                <div className="grid grid-cols-3 gap-1.5">
-                                    <button type="button" onClick={setProfileToThousandBars} className="rounded border border-cyan-400/35 bg-cyan-400/10 px-1.5 py-1.5 font-semibold text-cyan-200 hover:bg-cyan-400/20">1,000 bars</button>
-                                    <button type="button" onClick={setProfileToVisibleBars} className="rounded border border-[#33445a] px-1.5 py-1.5 hover:bg-white/5">Visible range</button>
-                                    <button type="button" onClick={setProfileToAllLoadedBars} className="rounded border border-[#33445a] px-1.5 py-1.5 hover:bg-white/5">Use all loaded</button>
-                                </div>
-                                <label htmlFor="profile-rows" className="grid grid-cols-[1fr_112px] items-center gap-3"><span className="text-zinc-400">Number of rows</span><select id="profile-rows" value={profileRowCount} onChange={(event) => setProfileRowCount(Number(event.target.value))} className="h-8 rounded border border-[#33445a] bg-[#080d14] px-2"><option value={24}>24</option><option value={48}>48</option><option value={72}>72</option><option value={100}>100</option><option value={250}>250</option><option value={500}>500</option><option value={1000}>1000</option></select></label>
-                                <label htmlFor="profile-volume-mode" className="grid grid-cols-[1fr_112px] items-center gap-3"><span className="text-zinc-400">Volume</span><select id="profile-volume-mode" value={profileVolumeMode} onChange={(event) => setProfileVolumeMode(event.target.value as ProfileVolumeMode)} className="h-8 rounded border border-[#33445a] bg-[#080d14] px-2"><option value="TOTAL">Total</option><option value="UP_DOWN">Up / Down</option><option value="DELTA">Delta</option></select></label>
-                                <label htmlFor="profile-placement" className="grid grid-cols-[1fr_112px] items-center gap-3"><span className="text-zinc-400">Placement (Side)</span><select id="profile-placement" value={profilePlacement} onChange={(event) => setProfilePlacement(event.target.value as ProfilePlacement)} className="h-8 rounded border border-[#33445a] bg-[#080d14] px-2"><option value="RIGHT">Right-sided</option><option value="LEFT">Left-sided</option></select></label>
-                                <label htmlFor="profile-opacity" className="block"><span className="mb-1 flex justify-between text-zinc-400"><span>Bar opacity</span><span className="font-mono tabular-nums text-zinc-200">{profileOpacityPercent}%</span></span><input id="profile-opacity" data-testid="vp-opacity-slider" type="range" min="10" max="100" step="5" value={profileOpacityPercent} onChange={(event) => setProfileOpacityPercent(Number(event.target.value))} className="w-full accent-cyan-400" /></label>
-                                <label htmlFor="profile-width" className="block"><span className="mb-1 flex justify-between text-zinc-400"><span>Width (% of box)</span><span className="font-mono tabular-nums text-zinc-200">{profileWidthPercent}%</span></span><input id="profile-width" type="range" min="10" max="100" step="5" value={profileWidthPercent} onChange={(event) => setProfileWidthPercent(Number(event.target.value))} className="w-full accent-cyan-400" /></label>
-                                <label htmlFor="profile-value-area" className="block"><span className="mb-1 flex justify-between text-zinc-400"><span>Value area volume</span><span className="font-mono tabular-nums text-zinc-200">{profileValueAreaPercent}%</span></span><input id="profile-value-area" type="range" min="50" max="99" step="1" value={profileValueAreaPercent} onChange={(event) => setProfileValueAreaPercent(Number(event.target.value))} className="w-full accent-cyan-400" /></label>
-                                <label className="flex items-center justify-between gap-3"><span className="text-zinc-400">Extend right with new bars</span><input type="checkbox" checked={extendProfileRight} onChange={(event) => setExtendProfileRight(event.target.checked)} className="size-4 accent-cyan-400" /></label>
-                                <p className="text-pretty text-[9px] leading-4 text-zinc-500">Source: {profileSourceLabel}. Default span is 1,000 bars. Live mode selects the finest bounded Binance interval below 5,000 intrabars.</p>
-                            </div> : (
+                            {(
                                 <div className="space-y-3">
                                     <div className="flex items-center justify-between">
                                         <span className="font-semibold text-zinc-100">Anchored VWAP Settings</span>
@@ -2654,6 +2913,7 @@ export default function MarketStructureChart({
                             <Popover.Arrow className="fill-[#33445a]" />
                         </Popover.Content></Popover.Portal>
                     </Popover.Root>
+                    )}
                     <button type="button" aria-label={`Hide ${selectedObject}`} onClick={() => toggleChartLayer(selectedObject === 'VP' ? 'volumeProfile' : 'avwap')} className="rounded p-1.5 text-zinc-400 hover:bg-white/5 hover:text-zinc-100"><Eye className="size-3.5" /></button>
                     <button type="button" aria-label={`Remove ${selectedObject}`} onClick={() => { toggleChartLayer(selectedObject === 'VP' ? 'volumeProfile' : 'avwap'); setSelectedObject(null); }} className="rounded p-1.5 text-rose-300 hover:bg-rose-400/10"><Trash2 className="size-3.5" /></button>
                 </div>}

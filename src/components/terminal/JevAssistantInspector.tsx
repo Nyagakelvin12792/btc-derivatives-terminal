@@ -4,7 +4,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
     Activity,
     ArrowUpRight,
-    Bot,
     CheckCircle2,
     Lock,
     Radar,
@@ -13,6 +12,7 @@ import {
     Target,
     X,
 } from 'lucide-react';
+import { JevReticleIcon } from '../icons/TerminalIcons';
 import type { BinanceMarketFeed } from '../../lib/binance/use-market-feed';
 import { useUx21Store } from '../../lib/dashboard/store';
 import { usePaperLedgerStore } from '../../lib/execution/paper-store';
@@ -142,6 +142,9 @@ export default function JevAssistantInspector({
             ivSnapshot: ivSnap,
             gexCallWall: data?.keyLevels?.callWall?.strike ?? ivSnap.callIvWall,
             gexPutWall: data?.keyLevels?.putWall?.strike ?? ivSnap.putIvWall,
+            localSpotGexUsd: data?.summary?.localSpotGex ?? 0,
+            charmHedgeFlowUsdPerDay:
+                data?.summary?.charmHedgeFlowUsdPerDay ?? -(data?.summary?.totalCharmExposure ?? 0),
             macroHandoff,
             amt: {
                 poc,
@@ -227,7 +230,7 @@ export default function JevAssistantInspector({
             {/* Header */}
             <div className="flex items-center justify-between px-3 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
                 <div className="flex items-center gap-2">
-                    <Bot className="w-4 h-4 text-[var(--gold)]" />
+                    <JevReticleIcon className="w-4 h-4 text-[var(--gold)]" />
                     <div>
                         <div className="text-xs font-bold">Jev Assistant</div>
                         <div className="text-[10px] font-mono text-[var(--text-muted)]">AMT-GEX-SVAF Unified v1</div>

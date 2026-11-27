@@ -9,6 +9,7 @@ import {
 import { DEFAULT_TPO_SETTINGS, type TpoSettings } from '../indicators/tpo-profile';
 import {
     DEFAULT_VOLUME_PROFILE_SETTINGS,
+    VolumeProfileSettingsSchema,
     loadPersistedVolumeProfileSettings,
     savePersistedVolumeProfileSettings,
     type VolumeProfileSettings,
@@ -18,6 +19,17 @@ import type { StrategyTradeMarker } from '../strategy/backtest-runner';
 export type TerminalThemeMode = 'dark' | 'light';
 export type TopWorkspaceTab = 'CHART' | 'OPTIONS_3D' | 'MACRO' | 'FOOTPRINT';
 export type IndicatorSettingsModalKind = 'VP' | 'TPO' | 'AVWAP' | 'POSITION' | null;
+
+export interface VpCoordinateRange {
+    startTime: number;
+    endTime: number;
+}
+
+export interface VpActionRequest {
+    type: 'FIT_VISIBLE' | 'PRESET';
+    preset?: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD';
+    nonce: number;
+}
 
 export interface Ux21StoreState {
     theme: TerminalThemeMode;
@@ -32,6 +44,8 @@ export interface Ux21StoreState {
     jevDrawerOpen: boolean;
     activeSettingsModal: IndicatorSettingsModalKind;
     vpSettings: VolumeProfileSettings;
+    vpRange: VpCoordinateRange | null;
+    vpActionRequest: VpActionRequest | null;
     tpoSettings: TpoSettings;
     avwapSettings: AvwapSettings;
     strategyMarkers: StrategyTradeMarker[];
@@ -50,6 +64,8 @@ export interface Ux21StoreState {
     setJevDrawerOpen: (open: boolean) => void;
     setActiveSettingsModal: (kind: IndicatorSettingsModalKind) => void;
     setVpSettings: (next: VolumeProfileSettings) => void;
+    setVpRange: (range: VpCoordinateRange | null) => void;
+    requestVpAction: (type: 'FIT_VISIBLE' | 'PRESET', preset?: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD') => void;
     setTpoSettings: (next: TpoSettings) => void;
     setAvwapSettings: (next: AvwapSettings) => void;
     setStrategyMarkers: (markers: StrategyTradeMarker[]) => void;
@@ -63,13 +79,15 @@ export const useUx21Store = create<Ux21StoreState>()(
             ivWallsOnlyMode: false,
             showHistoricalIvWalls: true,
             showTpoProfile: true,
-            showDeltaProfile: true,
+            showDeltaProfile: false,
             showStrategyMarkers: true,
             showWatchZones: true,
             strategyDrawerOpen: false,
             jevDrawerOpen: true,
             activeSettingsModal: null,
             vpSettings: loadPersistedVolumeProfileSettings(),
+            vpRange: null,
+            vpActionRequest: null,
             tpoSettings: { ...DEFAULT_TPO_SETTINGS, enabled: true },
             avwapSettings: loadPersistedAvwapSettings(),
             strategyMarkers: [],
@@ -89,8 +107,17 @@ export const useUx21Store = create<Ux21StoreState>()(
             setActiveSettingsModal: (activeSettingsModal) => set({ activeSettingsModal }),
             setVpSettings: (vpSettings) => {
                 savePersistedVolumeProfileSettings(vpSettings);
-                set({ vpSettings });
+                set({ vpSettings, showDeltaProfile: vpSettings.showDeltaProfile });
             },
+            setVpRange: (vpRange) => set({ vpRange }),
+            requestVpAction: (type, preset) =>
+                set((s) => ({
+                    vpActionRequest: {
+                        type,
+                        preset,
+                        nonce: (s.vpActionRequest?.nonce ?? 0) + 1,
+                    },
+                })),
             setTpoSettings: (tpoSettings) => set({ tpoSettings }),
             setAvwapSettings: (avwapSettings) => {
                 savePersistedAvwapSettings(avwapSettings);
@@ -100,7 +127,7 @@ export const useUx21Store = create<Ux21StoreState>()(
         }),
         {
             name: 'btc-terminal-ux21-v1',
-            version: 1,
+            version: 2,
             partialize: (state) => ({
                 theme: state.theme,
                 topWorkspace: state.topWorkspace,
@@ -116,10 +143,11 @@ export const useUx21Store = create<Ux21StoreState>()(
             }),
             merge: (persisted, current) => {
                 const p = (persisted as Partial<Ux21StoreState> | undefined) ?? {};
+                const parsedVp = VolumeProfileSettingsSchema.safeParse(p.vpSettings);
                 return {
                     ...current,
                     ...p,
-                    vpSettings: p.vpSettings ?? DEFAULT_VOLUME_PROFILE_SETTINGS,
+                    vpSettings: parsedVp.success ? parsedVp.data : DEFAULT_VOLUME_PROFILE_SETTINGS,
                     tpoSettings: p.tpoSettings ?? current.tpoSettings,
                     avwapSettings: p.avwapSettings ?? DEFAULT_AVWAP_SETTINGS,
                 };

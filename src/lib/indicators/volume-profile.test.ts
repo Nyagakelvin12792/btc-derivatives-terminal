@@ -4,6 +4,7 @@ import {
     calculateBarApproximatedVolumeProfile,
     calculateCapturedTradeVolumeProfile,
     calculateDeltaProfile,
+    calculateDevelopingVolumeProfile,
     calculateVolumeProfileLevels,
     type VolumeProfileRow,
 } from './volume-profile';
@@ -106,5 +107,27 @@ describe('UX20.3-MATH-02 Volume Profile, AVWAP Zero-Volume, and Options Exposure
         expect(deltaProf.strongestPositivePrice).toBe(100.5);
         expect(deltaProf.strongestNegativePrice).toBe(99.5);
         expect(deltaProf.trappedShortLevels).toContain(99.5);
+    });
+
+    it('supports TICKS_PER_ROW bucketing and stepped Developing POC/VA calculation (UX21.1)', () => {
+        const bars = [
+            { time: 1_700_000_000 as UTCTimestamp, open: 60010, high: 60190, low: 60000, close: 60150, volume: 120 },
+            { time: 1_700_003_600 as UTCTimestamp, open: 60150, high: 60290, low: 60100, close: 60120, volume: 220 },
+            { time: 1_700_007_200 as UTCTimestamp, open: 60120, high: 60350, low: 60080, close: 60300, volume: 180 },
+        ];
+        const tickRows = calculateBarApproximatedVolumeProfile(bars, 0, 2, {
+            rowsLayout: 'TICKS_PER_ROW',
+            rowSize: 100,
+        });
+        expect(tickRows.length).toBe(4);
+        expect(tickRows[0].low).toBe(60000);
+        expect(tickRows[0].high).toBe(60100);
+        expect(tickRows.reduce((s, r) => s + r.volume, 0)).toBeCloseTo(520, 6);
+
+        const dev = calculateDevelopingVolumeProfile(bars, 0, 2, 12, 0.7);
+        expect(dev).toHaveLength(3);
+        expect(dev[2].time).toBe(1_700_007_200);
+        expect(dev[2].vah).toBeGreaterThanOrEqual(dev[2].poc);
+        expect(dev[2].val).toBeLessThanOrEqual(dev[2].poc);
     });
 });

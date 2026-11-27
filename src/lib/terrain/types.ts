@@ -105,8 +105,10 @@ export interface TerrainSummary {
     totalCallGex: number;
     totalPutGex: number;
     netGex: number;
+    localSpotGex?: number;
     totalVannaExposure: number;
     totalCharmExposure: number;
+    charmHedgeFlowUsdPerDay?: number;
     totalOpenInterest: number;
     gammaFlip: number;
     maxPainStrike: number;

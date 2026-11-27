@@ -405,6 +405,10 @@ export function evaluateAmtGexSvafUnified(packet: CognitivePacketV1): AmtGexSvaf
         };
     }
 
+    const localPinActive =
+        options.netGexUsd < 0 &&
+        ((options.localSpotGexUsd ?? 0) >= 0 || (options.charmHedgeFlowUsdPerDay ?? 0) > 10_000_000);
+
     const observableValues: ObservableGateValue[] = [
         {
             key: 'svaf_macro',
@@ -428,8 +432,11 @@ export function evaluateAmtGexSvafUnified(packet: CognitivePacketV1): AmtGexSvaf
         {
             key: 'gex_regime',
             label: 'Dealer Net GEX',
-            valueText: `$${(options.netGexUsd / 1e6).toFixed(1)}M (${options.gexRegime === 'POSITIVE_GAMMA' ? '+Γ Revert' : '-Γ Expand'})`,
-            thresholdText: `Flip $${Math.round(options.gammaFlip).toLocaleString()}`,
+            valueText: `$${(options.netGexUsd / 1e6).toFixed(1)}M (${options.gexRegime === 'POSITIVE_GAMMA' ? '+Γ Revert' : localPinActive ? '-Γ · Local Pin' : '-Γ Expand'})`,
+            thresholdText:
+                options.localSpotGexUsd !== undefined && options.localSpotGexUsd !== 0
+                    ? `Flip $${Math.round(options.gammaFlip).toLocaleString()} · Local ±2.5% $${(options.localSpotGexUsd / 1e6).toFixed(1)}M`
+                    : `Flip $${Math.round(options.gammaFlip).toLocaleString()}`,
             status: aboveGammaFlip ? 'BULL' : 'BEAR',
         },
         {
@@ -477,7 +484,7 @@ export function evaluateAmtGexSvafUnified(packet: CognitivePacketV1): AmtGexSvaf
 
     const assistantNarrative =
         verdict === 'STAND_DOWN'
-            ? `STAND DOWN — Layer 0 circuit breaker active (${macro.blackoutSeverity}). Wait for macro/credit stabilization before deploying capital.`
+            ? `STAND DOWN — Layer 0 HALT (${macro.svafRegime}, Bias ${macro.biasScore >= 0 ? '+' : ''}${macro.biasScore}, Calendar: ${macro.blackoutSeverity}). Wait for macro/credit stabilization before deploying capital.`
             : verdict === 'LONG_SETUP'
               ? `LONG_SETUP (${longScore}/100, ${tradePlan?.modeLabel}): ${gate2Options.summary}. Watch TP1 $${tradePlan?.tp1.toLocaleString()} / TP2 $${tradePlan?.tp2.toLocaleString()} with SL $${tradePlan?.stopLoss.toLocaleString()}.`
               : verdict === 'SHORT_SETUP'

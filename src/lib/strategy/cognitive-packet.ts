@@ -25,6 +25,7 @@ export interface CognitivePacketV1 {
     options: {
         spotPrice: number;
         netGexUsd: number;
+        localSpotGexUsd?: number;
         gexRegime: GexDealerRegime;
         gammaFlip: number;
         callWall: number;
@@ -38,6 +39,7 @@ export interface CognitivePacketV1 {
         maxPain: number;
         vannaDirection: 'SUPPORTIVE_BID' | 'SUPPLY_DRAG' | 'NEUTRAL';
         charmDrift: 'PINNING' | 'UNPINNING' | 'NEUTRAL';
+        charmHedgeFlowUsdPerDay?: number;
     };
     amt: {
         poc: number;
@@ -105,6 +107,8 @@ export function assembleCognitivePacket(params: {
     >;
     gexCallWall?: number;
     gexPutWall?: number;
+    localSpotGexUsd?: number;
+    charmHedgeFlowUsdPerDay?: number;
     macroHandoff?: SvafOptionsHandoffV1 | null;
     amt: {
         poc: number;
@@ -172,6 +176,7 @@ export function assembleCognitivePacket(params: {
         options: {
             spotPrice,
             netGexUsd: ivSnapshot.netGex,
+            localSpotGexUsd: params.localSpotGexUsd ?? 0,
             gexRegime,
             gammaFlip: ivSnapshot.gammaFlip,
             callWall,
@@ -185,6 +190,7 @@ export function assembleCognitivePacket(params: {
             maxPain: ivSnapshot.maxPain,
             vannaDirection,
             charmDrift,
+            charmHedgeFlowUsdPerDay: params.charmHedgeFlowUsdPerDay ?? -ivSnapshot.netCharm,
         },
         amt: {
             poc: amt.poc,

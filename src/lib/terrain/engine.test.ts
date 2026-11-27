@@ -381,6 +381,31 @@ describe('Terrain Data Contract V2', () => {
         expect(Math.abs(response.keyLevels.putWall.exposure)).toBeGreaterThan(Math.abs(visibleOnlyResponse.keyLevels.putWall.exposure));
         expect(response.keyLevels.gammaFlip).toEqual(expectedFullChainGammaFlip);
     });
+
+    it('separates Call Wall vs Put Wall by net dealer GEX sign around spot and computes localSpotGex', () => {
+        // Reproduces live collision case: 60000 has high Call OI (100) AND even higher Put OI (220),
+        // making 60000 net negative GEX below spot 60500. Call Wall must resolve above/at spot where
+        // net GEX is positive (68000), while Put Wall resolves at most-negative net GEX <= spot (58000).
+        const response = buildTerrainDataContract({
+            spotPrice: 60500,
+            now,
+            dataMode: 'LIVE',
+            options: [
+                option({ instrument: 'BTC-27MAR26-58000-P', strike: 58000, type: 'put', openInterest: 300, ivPercent: 52, dte: 14 }),
+                option({ instrument: 'BTC-27MAR26-60000-C', strike: 60000, type: 'call', openInterest: 100, ivPercent: 50, dte: 14 }),
+                option({ instrument: 'BTC-27MAR26-60000-P', strike: 60000, type: 'put', openInterest: 220, ivPercent: 50, dte: 14 }),
+                option({ instrument: 'BTC-27MAR26-61000-C', strike: 61000, type: 'call', openInterest: 260, ivPercent: 49, dte: 14 }),
+                option({ instrument: 'BTC-27MAR26-61000-P', strike: 61000, type: 'put', openInterest: 10, ivPercent: 49, dte: 14 }),
+                option({ instrument: 'BTC-27MAR26-68000-C', strike: 68000, type: 'call', openInterest: 500, ivPercent: 51, dte: 30 }),
+            ],
+        });
+
+        expect(response.keyLevels.callWall.strike).toBe(68000);
+        expect(response.keyLevels.putWall.strike).toBe(58000);
+        expect(response.keyLevels.callWall.strike).not.toBe(response.keyLevels.putWall.strike);
+        expect(typeof response.summary.localSpotGex).toBe('number');
+        expect(response.summary.charmHedgeFlowUsdPerDay).toBeCloseTo(-response.summary.totalCharmExposure, 8);
+    });
 });
 
 function terrainCell(params: {

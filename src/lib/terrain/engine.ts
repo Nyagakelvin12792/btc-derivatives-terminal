@@ -201,8 +201,8 @@ export function buildTerrainDataContract(params: {
     const strikes = sortedUnique(displayedExposures.map(({ option }) => option.strike));
     const dtes = expiries.map((expiry) => round(expiry.dte, 3));
 
-    const callWall = calculateCallWall(exposures);
-    const putWall = calculatePutWall(exposures);
+    const callWall = calculateCallWall(exposures, params.spotPrice);
+    const putWall = calculatePutWall(exposures, params.spotPrice);
     const maxPainByExpiry = calculateMaxPainByExpiry(params.options);
     const primaryMaxPain = maxPainByExpiry[0] ?? null;
     const gammaFlip = calculatePortfolioGammaFlip(params.options, params.spotPrice);
@@ -230,6 +230,12 @@ export function buildTerrainDataContract(params: {
     const totalPutGex = sum(exposures.filter(({ option }) => option.type === 'put').map(({ gexExposure }) => gexExposure));
     const totalVannaExposure = sum(exposures.map(({ vannaExposure }) => vannaExposure));
     const totalCharmExposure = sum(exposures.map(({ charmExposure }) => charmExposure));
+    const localSpotGex = sum(
+        exposures
+            .filter(({ option }) => Math.abs(option.strike - params.spotPrice) / Math.max(1, params.spotPrice) <= 0.025)
+            .map(({ gexExposure }) => gexExposure),
+    );
+    const charmHedgeFlowUsdPerDay = -totalCharmExposure;
     const totalOpenInterest = sum(exposures.map(({ option }) => option.openInterest));
 
     return {
@@ -242,8 +248,10 @@ export function buildTerrainDataContract(params: {
             totalCallGex,
             totalPutGex,
             netGex: totalCallGex + totalPutGex,
+            localSpotGex,
             totalVannaExposure,
             totalCharmExposure,
+            charmHedgeFlowUsdPerDay,
             totalOpenInterest,
             gammaFlip: gammaFlip.strike,
             maxPainStrike: primaryMaxPain?.strike ?? params.spotPrice,
@@ -299,31 +307,71 @@ function calculateContractExposure(option: NormalizedDeribitOption, spotPrice: n
     };
 }
 
-function calculateCallWall(exposures: readonly ContractExposure[]): KeyLevel {
-    const byStrike = new Map<number, number>();
-    for (const exposure of exposures) {
-        if (exposure.option.type !== 'call') continue;
-        byStrike.set(exposure.option.strike, (byStrike.get(exposure.option.strike) ?? 0) + Math.max(0, exposure.gexExposure));
-    }
-    return maxMapEntry(byStrike, 0);
+interface StrikeGexAggregate {
+    strike: number;
+    callGex: number;
+    putGex: number;
+    netGex: number;
 }
 
-function calculatePutWall(exposures: readonly ContractExposure[]): KeyLevel {
-    const byStrike = new Map<number, number>();
+function aggregateStrikeGex(exposures: readonly ContractExposure[]): StrikeGexAggregate[] {
+    const byStrike = new Map<number, StrikeGexAggregate>();
     for (const exposure of exposures) {
-        if (exposure.option.type !== 'put') continue;
-        byStrike.set(exposure.option.strike, (byStrike.get(exposure.option.strike) ?? 0) + exposure.gexExposure);
+        const strike = exposure.option.strike;
+        const entry = byStrike.get(strike) ?? { strike, callGex: 0, putGex: 0, netGex: 0 };
+        if (exposure.option.type === 'call') entry.callGex += exposure.gexExposure;
+        else entry.putGex += exposure.gexExposure;
+        entry.netGex += exposure.gexExposure;
+        byStrike.set(strike, entry);
     }
-    const fallback: number = exposures[0]?.option.strike ?? 0;
-    let bestStrike: number = fallback;
-    let bestExposure = 0;
-    for (const [strike, exposure] of byStrike.entries()) {
-        if (Math.abs(exposure) > Math.abs(bestExposure)) {
-            bestStrike = strike;
-            bestExposure = exposure;
-        }
-    }
-    return { strike: bestStrike, exposure: bestExposure };
+    return Array.from(byStrike.values());
+}
+
+/**
+ * Resolves dominant Call Wall strictly by net-positive dealer GEX above/at spot
+ * (avoiding ATM put-dominated strikes colliding with Put Wall), falling back cleanly
+ * across global net-positive and gross call GEX strikes.
+ */
+function calculateCallWall(exposures: readonly ContractExposure[], spotPrice: number): KeyLevel {
+    const strikes = aggregateStrikeGex(exposures);
+    if (strikes.length === 0) return { strike: 0, exposure: 0 };
+
+    const pickMaxNet = (list: readonly StrikeGexAggregate[]) =>
+        list.reduce<StrikeGexAggregate | null>((best, row) => (!best || row.netGex > best.netGex ? row : best), null);
+    const pickMaxCall = (list: readonly StrikeGexAggregate[]) =>
+        list.reduce<StrikeGexAggregate | null>((best, row) => (!best || row.callGex > best.callGex ? row : best), null);
+
+    const best =
+        pickMaxNet(strikes.filter((s) => s.strike >= spotPrice && s.netGex > 0)) ??
+        pickMaxNet(strikes.filter((s) => s.netGex > 0)) ??
+        pickMaxCall(strikes.filter((s) => s.strike >= spotPrice && s.callGex > 0)) ??
+        pickMaxCall(strikes);
+
+    if (!best) return { strike: 0, exposure: 0 };
+    return { strike: best.strike, exposure: best.netGex > 0 ? best.netGex : best.callGex };
+}
+
+/**
+ * Resolves dominant Put Wall strictly by most negative net dealer GEX at/below spot,
+ * falling back cleanly across global net-negative and gross put GEX strikes.
+ */
+function calculatePutWall(exposures: readonly ContractExposure[], spotPrice: number): KeyLevel {
+    const strikes = aggregateStrikeGex(exposures);
+    if (strikes.length === 0) return { strike: 0, exposure: 0 };
+
+    const pickMinNet = (list: readonly StrikeGexAggregate[]) =>
+        list.reduce<StrikeGexAggregate | null>((best, row) => (!best || row.netGex < best.netGex ? row : best), null);
+    const pickMinPut = (list: readonly StrikeGexAggregate[]) =>
+        list.reduce<StrikeGexAggregate | null>((best, row) => (!best || row.putGex < best.putGex ? row : best), null);
+
+    const best =
+        pickMinNet(strikes.filter((s) => s.strike <= spotPrice && s.netGex < 0)) ??
+        pickMinNet(strikes.filter((s) => s.netGex < 0)) ??
+        pickMinPut(strikes.filter((s) => s.strike <= spotPrice && s.putGex < 0)) ??
+        pickMinPut(strikes);
+
+    if (!best) return { strike: 0, exposure: 0 };
+    return { strike: best.strike, exposure: best.netGex < 0 ? best.netGex : best.putGex };
 }
 
 export function calculatePortfolioGammaFlip(options: readonly NormalizedDeribitOption[], spotPrice: number): GammaFlipLevel {
@@ -806,18 +854,6 @@ function sortedExpiries(values: readonly { expiry: string; expiryDate: Date; dte
         .sort((a, b) => a.expiryDate.getTime() - b.expiryDate.getTime())
         .slice(0, 10)
         .map(({ expiry, dte }) => ({ expiry, dte }));
-}
-
-function maxMapEntry(map: Map<number, number>, fallbackStrike: number): KeyLevel {
-    let strike = fallbackStrike;
-    let exposure = 0;
-    for (const [candidateStrike, candidateExposure] of map.entries()) {
-        if (candidateExposure > exposure) {
-            strike = candidateStrike;
-            exposure = candidateExposure;
-        }
-    }
-    return { strike, exposure };
 }
 
 function average(total: number, count: number): number {

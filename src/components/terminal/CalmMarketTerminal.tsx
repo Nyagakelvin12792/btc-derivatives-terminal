@@ -11,28 +11,18 @@ import { Command } from 'cmdk';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import {
     Activity,
-    AlignVerticalSpaceAround,
     BarChart3,
-    Bot,
     Boxes,
-    ChevronDown,
     CircleHelp,
     Command as CommandIcon,
     Eye,
     EyeOff,
-    FlaskConical,
-    Globe,
     Layers3,
     LayoutDashboard,
-    Lock,
-    Minus,
     Moon,
     Mountain,
-    MousePointer2,
-    MoveVertical,
     PanelRightOpen,
     Pause,
-    Pencil,
     Pin,
     Play,
     RotateCcw,
@@ -40,14 +30,31 @@ import {
     Settings,
     SlidersHorizontal,
     Sparkles,
-    Square,
     Sun,
-    TrendingDown,
-    TrendingUp,
-    Type,
     Waves,
     X,
 } from 'lucide-react';
+import {
+    BrandBtcMark,
+    CandlesTabIcon,
+    FootprintLadderTabIcon,
+    IndicatorsFxIcon,
+    JevReticleIcon,
+    LayersStackIcon,
+    MacroYieldTabIcon,
+    StrategyCurveIcon,
+    SurfaceMeshTabIcon,
+    TvCrosshairIcon,
+    TvFibIcon,
+    TvHorizLineIcon,
+    TvLongPosIcon,
+    TvRectIcon,
+    TvShortPosIcon,
+    TvTextIcon,
+    TvTrendlineIcon,
+    TvVertLineIcon,
+    TvVolumeProfileIcon,
+} from '../icons/TerminalIcons';
 import IndicatorSettingsModal from './IndicatorSettingsModal';
 import MacroSvafWorkspace from './MacroSvafWorkspace';
 import DenseFootprintWorkspace from './DenseFootprintWorkspace';
@@ -127,15 +134,15 @@ const TIMEFRAMES: ChartTimeframe[] = ['1m', '5m', '15m', '1H', '4H', '1D'];
 const BINANCE_INTERVALS: Record<ChartTimeframe, BinanceInterval> = { '1m': '1m', '5m': '5m', '15m': '15m', '1H': '1h', '4H': '4h', '1D': '1d' };
 
 export const DRAWING_TOOLS: Array<{ id: ChartTool; label: string; icon: React.ElementType; tone?: 'long' | 'short' }> = [
-    { id: 'cursor', label: 'Cursor', icon: MousePointer2 },
-    { id: 'trendline', label: 'Trend line', icon: Pencil },
-    { id: 'horizontal', label: 'Horizontal line', icon: Minus },
-    { id: 'vertical', label: 'Vertical line', icon: MoveVertical },
-    { id: 'rectangle', label: 'Rectangle', icon: Square },
-    { id: 'fibonacci', label: 'Fibonacci retracement', icon: AlignVerticalSpaceAround },
-    { id: 'long-position', label: 'Long position', icon: TrendingUp, tone: 'long' },
-    { id: 'short-position', label: 'Short position', icon: TrendingDown, tone: 'short' },
-    { id: 'text', label: 'Text note', icon: Type },
+    { id: 'cursor', label: 'Cursor', icon: TvCrosshairIcon },
+    { id: 'trendline', label: 'Trend line', icon: TvTrendlineIcon },
+    { id: 'horizontal', label: 'Horizontal line', icon: TvHorizLineIcon },
+    { id: 'vertical', label: 'Vertical line', icon: TvVertLineIcon },
+    { id: 'rectangle', label: 'Rectangle', icon: TvRectIcon },
+    { id: 'fibonacci', label: 'Fibonacci retracement', icon: TvFibIcon },
+    { id: 'long-position', label: 'Long position', icon: TvLongPosIcon, tone: 'long' },
+    { id: 'short-position', label: 'Short position', icon: TvShortPosIcon, tone: 'short' },
+    { id: 'text', label: 'Text note', icon: TvTextIcon },
 ];
 
 function subscribeDesktop(callback: () => void) {
@@ -309,6 +316,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         jevDrawerOpen,
         setJevDrawerOpen,
         setActiveSettingsModal,
+        vpSettings,
+        setVpSettings,
     } = useUx21Store(
         useShallow((s) => ({
             theme: s.theme,
@@ -328,6 +337,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             jevDrawerOpen: s.jevDrawerOpen,
             setJevDrawerOpen: s.setJevDrawerOpen,
             setActiveSettingsModal: s.setActiveSettingsModal,
+            vpSettings: s.vpSettings,
+            setVpSettings: s.setVpSettings,
         })),
     );
     useEffect(() => {
@@ -641,7 +652,9 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                 <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3">
                     {/* Left: Brand + Ticker + GEX Regime Pill */}
                     <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[var(--gold)] font-mono font-black text-black text-xs">₿</div>
+                        <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--gold)]/15 text-[var(--gold)] border border-[var(--gold)]/35">
+                            <BrandBtcMark className="size-4" />
+                        </div>
                         <span className="hidden text-xs font-bold tracking-tight sm:inline">BTCUSDT</span>
                         <span className="font-mono text-sm font-semibold tabular-nums md:text-base">
                             {displayedSpot.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
@@ -667,10 +680,10 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                         data-testid="primary-workspace-tabs"
                     >
                         {([
-                            { id: 'CHART', label: 'Chart', icon: BarChart3 },
-                            { id: 'OPTIONS_3D', label: 'Options & 3D', icon: Mountain },
-                            { id: 'MACRO', label: 'Macro', icon: Globe },
-                            { id: 'FOOTPRINT', label: 'Footprint', icon: Layers3 },
+                            { id: 'CHART', label: 'Chart', icon: CandlesTabIcon },
+                            { id: 'OPTIONS_3D', label: 'Options & 3D', icon: SurfaceMeshTabIcon },
+                            { id: 'MACRO', label: 'Macro', icon: MacroYieldTabIcon },
+                            { id: 'FOOTPRINT', label: 'Footprint', icon: FootprintLadderTabIcon },
                         ] as const).map(({ id, label, icon: Icon }) => {
                             const active = topWorkspace === id;
                             return (
@@ -727,7 +740,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                     : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
                             )}
                         >
-                            <FlaskConical className="size-3" />
+                            <StrategyCurveIcon className="size-3.5" />
                             <span className="hidden lg:inline">Strategy</span>
                         </button>
 
@@ -742,7 +755,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                     : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
                             )}
                         >
-                            <Bot className="size-3" />
+                            <JevReticleIcon className="size-3.5" />
                             <span className="hidden lg:inline">Jev</span>
                         </button>
 
@@ -805,14 +818,15 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                     <Popover.Root>
                         <Popover.Trigger asChild>
                             <button type="button" className="flex h-7 shrink-0 items-center gap-1.5 rounded px-2 text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]">
-                                <Activity className="size-3.5 text-[var(--accent)]" />Indicators
+                                <IndicatorsFxIcon className="size-3.5 text-[var(--accent)]" />Indicators
                             </button>
                         </Popover.Trigger>
                         <Popover.Portal>
                             <Popover.Content sideOffset={6} className="z-50 w-72 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5 shadow-2xl space-y-1.5 text-xs">
                                 <div className="px-1.5 py-1 text-[10px] font-mono font-bold text-[var(--text-muted)] uppercase">TradingView Studies &amp; Settings</div>
                                 {[
-                                    { label: 'Volume & Delta Profile', active: chartLayers.volumeProfile, onToggle: () => { toggleChartLayer('volumeProfile'); setShowDeltaProfile(!showDeltaProfile); }, settingsKey: 'VP' as const },
+                                    { label: 'Fixed Range Volume Profile', active: chartLayers.volumeProfile, onToggle: () => toggleChartLayer('volumeProfile'), settingsKey: 'VP' as const },
+                                    { label: 'Right-Rail Delta Profile', active: showDeltaProfile, onToggle: () => setShowDeltaProfile(!showDeltaProfile), settingsKey: 'VP' as const },
                                     { label: 'TPO Market Profile (30m)', active: showTpoProfile, onToggle: () => setShowTpoProfile(!showTpoProfile), settingsKey: 'TPO' as const },
                                     { label: 'Anchored VWAP (1σ/2σ/3σ)', active: chartLayers.avwap, onToggle: () => toggleChartLayer('avwap'), settingsKey: 'AVWAP' as const },
                                     { label: 'Position Simulator & Risk', active: true, onToggle: () => setActiveSettingsModal('POSITION'), settingsKey: 'POSITION' as const },
@@ -845,7 +859,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                     <Popover.Root>
                         <Popover.Trigger asChild>
                             <button type="button" className="flex h-7 shrink-0 items-center gap-1.5 rounded px-2 text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]">
-                                <Layers3 className="size-3.5 text-[var(--accent)]" />Layers
+                                <LayersStackIcon className="size-3.5 text-[var(--accent)]" />Layers
                             </button>
                         </Popover.Trigger>
                         <Popover.Portal>
@@ -1012,11 +1026,11 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                         <button
                                             type="button"
                                             aria-label="Chart Object Settings"
-                                            title="Indicator Settings (3-Tab Modal)"
+                                            title="Fixed Range Volume Profile Settings (TradingView Style)"
                                             onClick={() => setActiveSettingsModal('VP')}
                                             className="flex size-8 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                                         >
-                                            <Settings className="size-3.5" />
+                                            <TvVolumeProfileIcon className="size-3.5" />
                                         </button>
                                     </nav>
 
@@ -1044,10 +1058,21 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                             onToggleVolumeProfile={() => toggleChartLayer('volumeProfile')}
                                             vpPreset={vpApproachMode === 'FREE_HOLD' ? 'FREE' : vpApproachMode}
                                             onSelectVpPreset={(preset) => setVpApproachMode(preset === 'FREE' ? 'FREE_HOLD' : preset)}
-                                            vpSide="RIGHT"
-                                            onToggleVpSide={() => undefined}
-                                            vpOpacityPct={45}
-                                            onChangeVpOpacityPct={() => undefined}
+                                            vpSide={vpSettings.placement}
+                                            onToggleVpSide={() =>
+                                                setVpSettings({
+                                                    ...vpSettings,
+                                                    placement: vpSettings.placement === 'RIGHT' ? 'LEFT' : 'RIGHT',
+                                                })
+                                            }
+                                            vpOpacityPct={vpSettings.valueAreaUpOpacity}
+                                            onChangeVpOpacityPct={(pct) =>
+                                                setVpSettings({
+                                                    ...vpSettings,
+                                                    valueAreaUpOpacity: pct,
+                                                    valueAreaDownOpacity: pct,
+                                                })
+                                            }
                                             onStartTwoClickFreeVp={() => setVpApproachMode('FREE_HOLD')}
                                             isSelectingFreeVpRange={false}
                                             footprintPreset={footprintPreset}

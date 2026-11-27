@@ -9,11 +9,11 @@ import {
     ChevronDown,
     Eye,
     EyeOff,
-    FlaskConical,
     Play,
     ShieldCheck,
     X,
 } from 'lucide-react';
+import { StrategyCurveIcon } from '../icons/TerminalIcons';
 import type { BinanceInterval } from '../../lib/binance/types';
 import { useUx21Store } from '../../lib/dashboard/store';
 import { formatProfitFactor } from '../../lib/execution/portfolio-analytics';
@@ -222,7 +222,7 @@ export default function StrategyTesterDock() {
             {/* Top Toolbar */}
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
                 <div className="flex items-center gap-2">
-                    <FlaskConical className="w-4 h-4 text-[var(--gold)]" />
+                    <StrategyCurveIcon className="w-4 h-4 text-[var(--gold)]" />
                     <span className="text-xs font-bold">Strategy Tester</span>
                     <div className="flex items-center rounded-lg bg-[var(--bg-canvas)] p-0.5 border border-[var(--border-subtle)] text-[11px] font-mono">
                         {([
