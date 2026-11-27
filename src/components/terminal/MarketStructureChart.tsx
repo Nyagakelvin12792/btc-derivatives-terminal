@@ -56,6 +56,7 @@ import { buildCvdBars, buildDeltaHistogram, selectLiquidityLevels, type CvdAncho
 import type { BinanceMarketFeed } from '../../lib/binance/use-market-feed';
 import type { BinanceLiquidityHeatmapFeed } from '../../lib/binance/use-liquidity-heatmap';
 import type { TrueFlowSnapshotV1 } from '../../lib/orderflow/true-flow-contracts';
+import type { NetDriftSummaryV1 } from '../../lib/options/net-drift';
 import { isCvdBar, projectCapturedCvdToChartTimes, type FlowCvdPoint } from './true-cvd-chart-data';
 import { useBinanceVolumeProfile } from '../../lib/binance/use-volume-profile';
 import { useShallow } from 'zustand/react/shallow';
@@ -179,6 +180,8 @@ interface MarketStructureChartProps {
     onRegisterPositionUpdater?: (updater: ((prices: PositionPrices, drawingId?: string) => void) | null) => void;
     riskSettings?: PositionRiskSettings;
     trueFlowSnapshot?: TrueFlowSnapshotV1 | null;
+    netDrift?: NetDriftSummaryV1 | null;
+    netDriftLoading?: boolean;
     priceScaleFit?: PriceScaleFitMode;
     overlayDensity?: OverlayDensityMode;
     showSessionHighLowLines?: boolean;
@@ -320,6 +323,8 @@ export default function MarketStructureChart({
     onRegisterPositionUpdater,
     riskSettings: propRiskSettings,
     trueFlowSnapshot,
+    netDrift = null,
+    netDriftLoading = false,
     priceScaleFit = 'CANDLE_FIT',
     overlayDensity = 'STANDARD',
     showSessionHighLowLines = false,
@@ -4168,6 +4173,9 @@ export default function MarketStructureChart({
                     onResizeHeight={handleResizeStudyPane}
                     onResetChartAndObjects={resetChartViewAndObjects}
                     trueFlowSnapshot={hasTrueCvd ? trueFlowSnapshot : null}
+                    netDrift={netDrift}
+                    netDriftLoading={netDriftLoading}
+                    theme={theme}
                 />
             )}
 

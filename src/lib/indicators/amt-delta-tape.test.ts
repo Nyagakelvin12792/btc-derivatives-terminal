@@ -74,4 +74,62 @@ describe('Auction Market Theory (AMT) Live Right-Scale Delta & Range Trace (UX22
     expect(Number.isFinite(res.deltaChange)).toBe(true);
     expect(typeof res.expansionState).toBe('string');
   });
+
+  it('tracks historical Push-Line excursions and changes color state when revisits break max/min or absorb', () => {
+    const t0 = Date.UTC(2026, 10, 26, 0, 0, 0) / 1000;
+    const mkBar = (
+      idx: number,
+      open: number,
+      high: number,
+      low: number,
+      close: number,
+      volume: number
+    ): DemoMarketBar => ({
+      time: (t0 + idx * 3600) as DemoMarketBar['time'],
+      open,
+      high,
+      low,
+      close,
+      volume,
+    });
+
+    const bars: DemoMarketBar[] = [
+      // Visit 1 at 60,000..60,500: strong buyer push
+      mkBar(0, 60_000, 60_500, 60_000, 60_480, 1_200),
+      // Move away to 61,500..62,000 (>= 2 bars gap)
+      mkBar(1, 61_500, 62_000, 61_500, 61_900, 500),
+      mkBar(2, 61_600, 62_100, 61_600, 62_000, 500),
+      mkBar(3, 61_700, 62_100, 61_700, 61_800, 500),
+      // Revisit at 60,000..60,500: massive sell breaks prior min -> REVISIT_NEW_MIN
+      mkBar(4, 60_490, 60_500, 60_000, 60_010, 4_500),
+      // Visit 1 at 58,000..58,500: strong positive push, move away, partial pullback -> REVISIT_ABSORB_SELL
+      mkBar(5, 58_000, 58_500, 58_000, 58_490, 2_500),
+      mkBar(6, 59_000, 59_400, 59_000, 59_300, 300),
+      mkBar(7, 59_100, 59_500, 59_100, 59_200, 300),
+      mkBar(8, 58_450, 58_500, 58_000, 58_050, 900),
+    ];
+
+    const res = calculateAmtDeltaTape(
+      bars,
+      { ...DEFAULT_AMT_DELTA_SETTINGS, rowCount: 24, showPushLine: true },
+      { minPrice: 57_800, maxPrice: 62_200 }
+    );
+
+    const revisitFlipRow = res.rows.find(
+      (r) => r.priceMid >= 60_000 && r.priceMid <= 60_500 && r.visitCount >= 2
+    );
+    expect(revisitFlipRow).toBeDefined();
+    expect(revisitFlipRow!.peakPositiveDelta).toBeGreaterThan(0);
+    expect(revisitFlipRow!.peakNegativeDelta).toBeLessThan(0);
+    expect(revisitFlipRow!.pushLineState).toBe('REVISIT_NEW_MIN');
+    expect(res.revisitFlipCount).toBeGreaterThanOrEqual(1);
+
+    const absorbRow = res.rows.find(
+      (r) => r.priceMid >= 58_000 && r.priceMid <= 58_500 && r.visitCount >= 2
+    );
+    expect(absorbRow).toBeDefined();
+    expect(absorbRow!.peakPositiveDelta).toBeGreaterThan(absorbRow!.netDelta);
+    expect(absorbRow!.revisitRetreatRatio).toBeGreaterThan(0);
+    expect(absorbRow!.pushLineState).toBe('REVISIT_ABSORB_SELL');
+  });
 });

@@ -15,15 +15,16 @@ export const AmtDeltaSettingsSchema = z.object({
   showDailyRangeTrace: z.boolean().default(true),
   showWeeklyRangeTrace: z.boolean().default(true),
   showAbsorptionBadges: z.boolean().default(true),
-  rowCount: z.number().min(12).max(96).default(28),
+  showPushLine: z.boolean().default(true),
+  rowCount: z.number().min(12).max(96).default(40),
   liveWindowBars: z.number().min(10).max(240).default(48),
-  stripWidthPx: z.number().min(60).max(160).default(96),
+  stripWidthPx: z.number().min(60).max(180).default(118),
 });
 
 export type AmtDeltaSettings = z.infer<typeof AmtDeltaSettingsSchema>;
 
 export const DEFAULT_AMT_DELTA_SETTINGS: AmtDeltaSettings = AmtDeltaSettingsSchema.parse({});
-export const AMT_DELTA_SETTINGS_STORAGE_KEY = 'btc-terminal-amt-delta-v1';
+export const AMT_DELTA_SETTINGS_STORAGE_KEY = 'btc-terminal-amt-delta-v2';
 
 export type AmtPriceSignalKind =
   | 'NONE'
@@ -31,6 +32,15 @@ export type AmtPriceSignalKind =
   | 'ABSORPTION_ASK'
   | 'REJECTION_HIGH'
   | 'REJECTION_LOW';
+
+export type AmtPushLineState =
+  | 'NEUTRAL'
+  | 'BUY_EXTREME'
+  | 'SELL_EXTREME'
+  | 'REVISIT_NEW_MAX'
+  | 'REVISIT_NEW_MIN'
+  | 'REVISIT_ABSORB_BUY'
+  | 'REVISIT_ABSORB_SELL';
 
 export type AmtExpansionState =
   | 'EXPANDING_BUY'
@@ -65,6 +75,12 @@ export interface AmtDeltaHistogramRow {
   recentDeltaChange: number;
   totalVolume: number;
   signal: AmtPriceSignalKind;
+  peakPositiveDelta: number;
+  peakNegativeDelta: number;
+  peakAbsExtent: number;
+  visitCount: number;
+  pushLineState: AmtPushLineState;
+  revisitRetreatRatio: number;
 }
 
 export interface AmtRangeTraceEvent {
@@ -91,6 +107,8 @@ export interface AmtDeltaTapeResult {
   expansionState: AmtExpansionState;
   rows: AmtDeltaHistogramRow[];
   maxAbsDelta: number;
+  maxPeakExtent: number;
+  revisitFlipCount: number;
   dailyRange: AmtRangeSummary | null;
   weeklyRange: AmtRangeSummary | null;
   rangeTraceEvents: AmtRangeTraceEvent[];
@@ -201,6 +219,8 @@ export function calculateAmtDeltaTape(
       expansionState: 'NEUTRAL',
       rows: [],
       maxAbsDelta: 1,
+      maxPeakExtent: 1,
+      revisitFlipCount: 0,
       dailyRange: null,
       weeklyRange: null,
       rangeTraceEvents: [],
@@ -255,6 +275,12 @@ export function calculateAmtDeltaTape(
   const rowRecentDelta = new Float64Array(rowCount);
   const rowUpperWickRejection = new Float64Array(rowCount);
   const rowLowerWickRejection = new Float64Array(rowCount);
+  const rowRunningDelta = new Float64Array(rowCount);
+  const rowPeakPositive = new Float64Array(rowCount);
+  const rowPeakNegative = new Float64Array(rowCount);
+  const rowPrevTouchedBar = new Int32Array(rowCount).fill(-1);
+  const rowVisitCount = new Int32Array(rowCount);
+  const rowPushStates: AmtPushLineState[] = new Array(rowCount).fill('NEUTRAL');
 
   let cumulativeDelta = 0;
   let absDeltaSum = 0;
@@ -295,6 +321,34 @@ export function calculateAmtDeltaTape(
     for (let r = rLow; r <= rHigh; r += 1) {
       rowBuys[r] += buySlice;
       rowSells[r] += sellSlice;
+
+      if (rowPrevTouchedBar[r] === -1 || i - rowPrevTouchedBar[r] >= 2) {
+        rowVisitCount[r] += 1;
+      }
+      rowPrevTouchedBar[r] = i;
+
+      rowRunningDelta[r] += deltaSlice;
+      const curDelta = rowRunningDelta[r];
+      const peakPos = rowPeakPositive[r];
+      const peakNeg = rowPeakNegative[r];
+
+      if (rowVisitCount[r] <= 1) {
+        rowPushStates[r] = curDelta >= 0 ? 'BUY_EXTREME' : 'SELL_EXTREME';
+      } else {
+        if (curDelta > peakPos && curDelta > 0) {
+          rowPushStates[r] = 'REVISIT_NEW_MAX';
+        } else if (curDelta < peakNeg && curDelta < 0) {
+          rowPushStates[r] = 'REVISIT_NEW_MIN';
+        } else if (peakPos >= Math.abs(peakNeg) && peakPos > 0 && curDelta < peakPos * 0.75) {
+          rowPushStates[r] = curDelta < 0 ? 'REVISIT_NEW_MIN' : 'REVISIT_ABSORB_SELL';
+        } else if (Math.abs(peakNeg) > peakPos && curDelta > peakNeg * 0.75) {
+          rowPushStates[r] = curDelta > 0 ? 'REVISIT_NEW_MAX' : 'REVISIT_ABSORB_BUY';
+        }
+      }
+
+      if (curDelta > rowPeakPositive[r]) rowPeakPositive[r] = curDelta;
+      if (curDelta < rowPeakNegative[r]) rowPeakNegative[r] = curDelta;
+
       if (i >= recentThresholdIdx) {
         rowRecentDelta[r] += deltaSlice;
       }
@@ -342,6 +396,8 @@ export function calculateAmtDeltaTape(
 
   const meanAbsRowDelta = activeRowCount > 0 ? totalAbsRowDelta / activeRowCount : 0;
   const rows: AmtDeltaHistogramRow[] = [];
+  let maxPeakExtent = Math.max(1e-6, maxAbsDelta);
+  let revisitFlipCount = 0;
 
   for (let r = 0; r < rowCount; r += 1) {
     const priceLow = priceMin + r * step;
@@ -352,6 +408,23 @@ export function calculateAmtDeltaTape(
     const netDelta = buyVolume - sellVolume;
     const recentDelta = rowRecentDelta[r];
     const totalVolume = buyVolume + sellVolume;
+
+    const peakPositiveDelta = rowPeakPositive[r];
+    const peakNegativeDelta = rowPeakNegative[r];
+    const peakAbsExtent = Math.max(
+      Math.abs(netDelta),
+      peakPositiveDelta,
+      Math.abs(peakNegativeDelta)
+    );
+    if (peakAbsExtent > maxPeakExtent) maxPeakExtent = peakAbsExtent;
+    const pushLineState = rowPushStates[r];
+    if (pushLineState === 'REVISIT_NEW_MAX' || pushLineState === 'REVISIT_NEW_MIN') {
+      revisitFlipCount += 1;
+    }
+    const revisitRetreatRatio =
+      peakAbsExtent > 0
+        ? Math.max(0, Math.min(1, (peakAbsExtent - Math.abs(netDelta)) / peakAbsExtent))
+        : 0;
 
     let signal: AmtPriceSignalKind = 'NONE';
     if (settings.showAbsorptionBadges && meanAbsRowDelta > 0) {
@@ -377,6 +450,12 @@ export function calculateAmtDeltaTape(
       recentDeltaChange: recentDelta,
       totalVolume,
       signal,
+      peakPositiveDelta,
+      peakNegativeDelta,
+      peakAbsExtent,
+      visitCount: rowVisitCount[r],
+      pushLineState,
+      revisitRetreatRatio,
     });
   }
 
@@ -451,6 +530,8 @@ export function calculateAmtDeltaTape(
     expansionState,
     rows,
     maxAbsDelta,
+    maxPeakExtent,
+    revisitFlipCount,
     dailyRange,
     weeklyRange,
     rangeTraceEvents,

@@ -76,6 +76,7 @@ import { cn } from '../../lib/ui/cn';
 import { useBinanceMarketFeed } from '../../lib/binance/use-market-feed';
 import { useBinanceLiquidityHeatmap } from '../../lib/binance/use-liquidity-heatmap';
 import { useBinanceAggregateTradeCapture } from '../../lib/orderflow/use-aggregate-trade-capture';
+import { useNetDrift } from '../../lib/options/use-net-drift';
 import type { BinanceInterval } from '../../lib/binance/types';
 import MarketStructureChart from './MarketStructureChart';
 import type { ChartTimeframe, ChartTool } from './types';
@@ -130,7 +131,7 @@ const WORKSPACES: Array<{ id: WorkspaceTab; label: string; icon: React.ElementTy
 ];
 
 const DTE_FILTERS = ['0-2D', '7D', '14D', '30D', 'ALL'] as const;
-const ORDER_FLOW_TABS = ['CVD', 'DELTA', 'BOOK', 'LIQUIDITY'] as const;
+const ORDER_FLOW_TABS = ['CVD', 'DELTA', 'NET_DRIFT', 'BOOK', 'LIQUIDITY'] as const;
 const TIMEFRAMES: ChartTimeframe[] = ['1m', '5m', '15m', '1H', '4H', '1D'];
 const BINANCE_INTERVALS: Record<ChartTimeframe, BinanceInterval> = { '1m': '1m', '5m': '5m', '15m': '15m', '1H': '1h', '4H': '4h', '1D': '1d' };
 
@@ -379,6 +380,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
     const aggregateTradeFeed = useBinanceAggregateTradeCapture(dataMode === 'LIVE', {
         trueFlowInterval: BINANCE_INTERVALS[timeframe],
     });
+    const netDrift = useNetDrift(dteFilter, dataMode === 'LIVE');
     const activeTrueFlow = trueFlowSnapshot
         ?? (dataMode === 'LIVE' && aggregateTradeFeed.capability === 'ENABLED'
             ? aggregateTradeFeed.trueFlow
@@ -700,6 +702,43 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                         >
                             {metrics.longGamma ? '+Γ MEAN-REV' : '-Γ EXPAND'}
                         </span>
+                        {dataMode === 'LIVE' && (
+                            <button
+                                type="button"
+                                data-testid="top-net-drift-badge"
+                                title={
+                                    netDrift.data
+                                        ? `Call Drift: ${Math.round(netDrift.data.callDriftUsd).toLocaleString()} USD | Put Drift: ${Math.round(netDrift.data.putDriftUsd).toLocaleString()} USD — Click to open Net Drift study`
+                                        : 'Live Deribit Options Net Drift — Click to inspect'
+                                }
+                                onClick={() => {
+                                    if (topWorkspace !== 'CHART') setTopWorkspace('CHART');
+                                    setActiveOrderFlowStudy('NET_DRIFT');
+                                    setStudyPaneOpen(true);
+                                }}
+                                className={cn(
+                                    'hidden xl:inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[10px] font-bold transition-colors cursor-pointer',
+                                    !netDrift.data
+                                        ? 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)]'
+                                        : netDrift.data.netDriftUsd >= 0
+                                          ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-400 hover:bg-emerald-500/20'
+                                          : 'border-rose-500/35 bg-rose-500/12 text-rose-400 hover:bg-rose-500/20',
+                                )}
+                            >
+                                <span>
+                                    DRIFT{' '}
+                                    {netDrift.data
+                                        ? `${netDrift.data.netDriftUsd >= 0 ? '+' : '-'}$${
+                                              Math.abs(netDrift.data.netDriftUsd) >= 1_000_000
+                                                  ? `${(Math.abs(netDrift.data.netDriftUsd) / 1_000_000).toFixed(1)}M`
+                                                  : Math.abs(netDrift.data.netDriftUsd) >= 1_000
+                                                    ? `${(Math.abs(netDrift.data.netDriftUsd) / 1_000).toFixed(0)}K`
+                                                    : Math.abs(netDrift.data.netDriftUsd).toFixed(0)
+                                          }`
+                                        : '…'}
+                                </span>
+                            </button>
+                        )}
                     </div>
 
                     {/* Center: Primary 4 Segmented Workspaces */}
@@ -1173,6 +1212,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                             onRegisterPositionUpdater={handleRegisterPositionUpdater}
                                             riskSettings={riskSettings}
                                             trueFlowSnapshot={activeTrueFlow}
+                                            netDrift={netDrift.data}
+                                            netDriftLoading={netDrift.loading}
                                             priceScaleFit={priceScaleFit}
                                             overlayDensity={overlayDensity}
                                             showSessionHighLowLines={showSessionHighLowLines}

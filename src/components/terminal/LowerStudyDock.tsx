@@ -4,9 +4,9 @@ import React, { useRef } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { cn } from '../../lib/ui/cn';
 
-export type OrderFlowStudy = 'CVD' | 'DELTA' | 'BOOK' | 'LIQUIDITY';
+export type OrderFlowStudy = 'CVD' | 'DELTA' | 'NET_DRIFT' | 'BOOK' | 'LIQUIDITY';
 
-export const ORDER_FLOW_STUDIES: readonly OrderFlowStudy[] = ['CVD', 'DELTA', 'BOOK', 'LIQUIDITY'] as const;
+export const ORDER_FLOW_STUDIES: readonly OrderFlowStudy[] = ['CVD', 'DELTA', 'NET_DRIFT', 'BOOK', 'LIQUIDITY'] as const;
 
 export interface StudyTabTransition {
     nextStudy: OrderFlowStudy;
@@ -28,7 +28,9 @@ export function resolveStudyTabClick(
 }
 
 export function formatStudyTabLabel(study: OrderFlowStudy): string {
-    return study === 'CVD' ? 'CVD' : study.charAt(0) + study.slice(1).toLowerCase();
+    if (study === 'CVD') return 'CVD';
+    if (study === 'NET_DRIFT') return 'Net Drift';
+    return study.charAt(0) + study.slice(1).toLowerCase();
 }
 
 export interface LowerStudyDockProps {

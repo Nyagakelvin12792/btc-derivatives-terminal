@@ -6,7 +6,9 @@ import type { CvdAnchor, LiquidityLevel } from '../../lib/binance/analytics';
 import type { BinanceMarketFeed } from '../../lib/binance/use-market-feed';
 import { cn } from '../../lib/ui/cn';
 import LiquidityPanel, { formatCompactUsd } from './LiquidityPanel';
+import NetDriftPanel from './NetDriftPanel';
 import type { OrderFlowStudy } from './LowerStudyDock';
+import type { NetDriftSummaryV1 } from '../../lib/options/net-drift';
 import type { TrueFlowSnapshotV1 } from '../../lib/orderflow/true-flow-contracts';
 
 export type CvdAnchorOption = 'AUTO' | CvdAnchor;
@@ -150,6 +152,9 @@ export interface LowerStudyPaneProps {
     paneHeight: number;
     maxPaneHeight: number;
     trueFlowSnapshot?: TrueFlowSnapshotV1 | null;
+    netDrift?: NetDriftSummaryV1 | null;
+    netDriftLoading?: boolean;
+    theme?: 'dark' | 'light';
     cvdSourceMode?: CvdSourceMode;
     onCvdSourceModeChange?: (mode: CvdSourceMode) => void;
     onCvdAnchorChange: (anchor: CvdAnchorOption) => void;
@@ -173,6 +178,9 @@ export default function LowerStudyPane({
     paneHeight,
     maxPaneHeight,
     trueFlowSnapshot,
+    netDrift = null,
+    netDriftLoading = false,
+    theme = 'dark',
     cvdSourceMode = 'HISTORICAL',
     onCvdSourceModeChange,
     onCvdAnchorChange,
@@ -212,18 +220,22 @@ export default function LowerStudyPane({
         ? 'Cumulative Volume Delta'
         : activeStudy === 'DELTA'
             ? 'Aggressor Volume Delta'
-            : activeStudy === 'BOOK'
-                ? 'BTCUSDT Order Book'
-                : 'Observed Liquidity';
+            : activeStudy === 'NET_DRIFT'
+                ? 'Live Options Net Drift'
+                : activeStudy === 'BOOK'
+                    ? 'BTCUSDT Order Book'
+                    : 'Observed Liquidity';
 
     const showingCapturedCvd = activeStudy === 'CVD' && Boolean(trueFlowSnapshot) && cvdSourceMode === 'CAPTURED';
 
     const sourceDescription = dataMode === 'LIVE'
-        ? activeStudy === 'BOOK' || activeStudy === 'LIQUIDITY'
-            ? 'Binance Spot L2 · top 20 depth'
-            : showingCapturedCvd
-                ? 'Binance Spot aggregate trades · current continuity segment'
-                : 'Binance aggressor volume · bar precision'
+        ? activeStudy === 'NET_DRIFT'
+            ? 'Deribit live options trades · real aggressor flow'
+            : activeStudy === 'BOOK' || activeStudy === 'LIQUIDITY'
+                ? 'Binance Spot L2 · top 20 depth'
+                : showingCapturedCvd
+                    ? 'Binance Spot aggregate trades · current continuity segment'
+                    : 'Binance aggressor volume · bar precision'
         : 'demo fixture';
 
     return (
@@ -274,6 +286,16 @@ export default function LowerStudyPane({
                             )}
                         >
                             {formatCompactUsd(lastDelta)}
+                        </span>
+                    )}
+                    {activeStudy === 'NET_DRIFT' && netDrift && (
+                        <span
+                            className={cn(
+                                'shrink-0 font-mono text-xs font-semibold tabular-nums',
+                                netDrift.netDriftUsd >= 0 ? 'text-emerald-300' : 'text-rose-300',
+                            )}
+                        >
+                            {formatCompactUsd(netDrift.netDriftUsd)}
                         </span>
                     )}
                     {activeStudy === 'CVD' && trueFlowSnapshot && onCvdSourceModeChange && (
@@ -390,6 +412,14 @@ export default function LowerStudyPane({
                         className="size-full"
                         role="img"
                         aria-label={`${dataMode === 'LIVE' ? 'Live' : 'Demo'} aggressor volume delta histogram`}
+                    />
+                )}
+                {activeStudy === 'NET_DRIFT' && (
+                    <NetDriftPanel
+                        data={netDrift}
+                        loading={netDriftLoading}
+                        dataMode={dataMode}
+                        theme={theme}
                     />
                 )}
                 {activeStudy === 'BOOK' && <BookPanel marketFeed={marketFeed} dataMode={dataMode} />}

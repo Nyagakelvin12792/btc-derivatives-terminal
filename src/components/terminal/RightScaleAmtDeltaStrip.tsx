@@ -6,6 +6,7 @@ import type {
   AmtDeltaSettings,
   AmtDeltaTapeResult,
   AmtExpansionState,
+  AmtPushLineState,
 } from '../../lib/indicators/amt-delta-tape';
 import { hexToRgba } from './profile-canvas-utils';
 
@@ -55,6 +56,29 @@ function formatStateMeta(state: AmtExpansionState): {
       return { label: 'REJ LOW', toneClass: 'text-emerald-400 bg-emerald-500/15 border-emerald-500/35' };
     default:
       return { label: 'BALANCED', toneClass: 'text-[var(--text-secondary)] bg-[var(--bg-elevated)] border-[var(--border-subtle)]' };
+  }
+}
+
+function resolvePushLineStyle(state: AmtPushLineState, isLight: boolean): {
+  color: string;
+  width: number;
+  isFlip: boolean;
+} {
+  switch (state) {
+    case 'REVISIT_NEW_MAX':
+      return { color: isLight ? '#059669' : '#00F5A0', width: 2.5, isFlip: true };
+    case 'REVISIT_NEW_MIN':
+      return { color: isLight ? '#DC2626' : '#FF2E5B', width: 2.5, isFlip: true };
+    case 'REVISIT_ABSORB_BUY':
+      return { color: '#06B6D4', width: 2, isFlip: false };
+    case 'REVISIT_ABSORB_SELL':
+      return { color: '#F59E0B', width: 2, isFlip: false };
+    case 'BUY_EXTREME':
+      return { color: '#10B981', width: 1.6, isFlip: false };
+    case 'SELL_EXTREME':
+      return { color: '#F43F5E', width: 1.6, isFlip: false };
+    default:
+      return { color: 'rgba(148,163,184,0.45)', width: 1.25, isFlip: false };
   }
 }
 
@@ -148,8 +172,17 @@ const RightScaleAmtDeltaStrip = forwardRef<
     ctx.lineTo(axisRightX - 0.5, plotBottom);
     ctx.stroke();
 
-    // 1. Price-aligned Live Delta Strip + ΔΔ expansion core + ABS/REJ signals
-    const maxAbs = Math.max(1e-6, data.maxAbsDelta);
+    // 1. Price-aligned Developing Delta Histogram + Ghost Retraction + Push-Line Contour
+    const maxScale = Math.max(1e-6, data.maxPeakExtent || data.maxAbsDelta);
+    const usableBarSpan = Math.max(24, stripWidth - 18);
+    const pushSegments: Array<{
+      yTop: number;
+      yBot: number;
+      pushX: number;
+      state: AmtPushLineState;
+      isFlip: boolean;
+    }> = [];
+
     for (let i = 0; i < data.rows.length; i += 1) {
       const row = data.rows[i];
       const yTop = p.priceToY(row.priceHigh);
@@ -158,23 +191,57 @@ const RightScaleAmtDeltaStrip = forwardRef<
       if (yBot < 0 || yTop > plotBottom) continue;
 
       const rowY = Math.max(0, Math.min(yTop, yBot));
-      const rowH = Math.max(2, Math.abs(yBot - yTop) - 1);
-      const frac = Math.min(1, Math.abs(row.netDelta) / maxAbs);
-      const barW = Math.max(2, frac * (stripWidth - 18));
+      const rowYBottom = Math.min(plotBottom, Math.max(yTop, yBot));
+      const rowH = Math.max(2, Math.abs(rowYBottom - rowY) - 1);
+
+      const barFrac = Math.min(1, Math.abs(row.netDelta) / maxScale);
+      const barW = Math.max(2, barFrac * usableBarSpan);
+      const barLeftX = axisRightX - 2 - barW;
+
+      const peakFrac = Math.min(1, Math.max(barFrac, row.peakAbsExtent / maxScale));
+      const pushW = Math.max(barW, peakFrac * usableBarSpan);
+      const pushX = axisRightX - 2 - pushW;
+
       const isPos = row.netDelta >= 0;
       const baseColor = isPos ? bullColor : bearColor;
 
-      // Ambient cumulative delta volume bar
-      ctx.fillStyle = hexToRgba(baseColor, 0.28);
-      ctx.fillRect(axisRightX - 2 - barW, rowY, barW, rowH);
+      // Ghost retraction trail showing absorbed/retracted orderflow inside pushed peak
+      if (p.settings.showPushLine !== false && barLeftX - pushX >= 1.5) {
+        const trailColor =
+          row.pushLineState === 'REVISIT_ABSORB_BUY' || row.pushLineState === 'SELL_EXTREME'
+            ? '#06B6D4'
+            : '#F59E0B';
+        ctx.fillStyle = hexToRgba(trailColor, p.theme === 'light' ? 0.16 : 0.18);
+        ctx.fillRect(pushX, rowY, barLeftX - pushX, rowH);
+      }
+
+      // Developing cumulative delta bar
+      ctx.fillStyle = hexToRgba(baseColor, p.theme === 'light' ? 0.34 : 0.3);
+      ctx.fillRect(barLeftX, rowY, barW, rowH);
 
       // Live delta-change (ΔΔ) expansion inner core
       if (Math.abs(row.recentDeltaChange) > 0) {
-        const pulseFrac = Math.min(1, Math.abs(row.recentDeltaChange) / maxAbs);
-        const pulseW = Math.max(2, Math.min(barW, pulseFrac * (stripWidth - 16)));
+        const pulseFrac = Math.min(1, Math.abs(row.recentDeltaChange) / maxScale);
+        const pulseW = Math.max(2, Math.min(barW, pulseFrac * usableBarSpan));
         const pulseColor = row.recentDeltaChange >= 0 ? bullColor : bearColor;
-        ctx.fillStyle = hexToRgba(pulseColor, 0.85);
-        ctx.fillRect(axisRightX - 2 - pulseW, rowY + Math.max(0, rowH * 0.22), pulseW, Math.max(1.5, rowH * 0.56));
+        ctx.fillStyle = hexToRgba(pulseColor, 0.88);
+        ctx.fillRect(
+          axisRightX - 2 - pulseW,
+          rowY + Math.max(0, rowH * 0.22),
+          pulseW,
+          Math.max(1.5, rowH * 0.56)
+        );
+      }
+
+      if (p.settings.showPushLine !== false && row.totalVolume > 0) {
+        pushSegments.push({
+          yTop: rowY,
+          yBot: rowYBottom,
+          pushX,
+          state: row.pushLineState,
+          isFlip:
+            row.pushLineState === 'REVISIT_NEW_MAX' || row.pushLineState === 'REVISIT_NEW_MIN',
+        });
       }
 
       // Absorption / Rejection callout pill
@@ -198,7 +265,8 @@ const RightScaleAmtDeltaStrip = forwardRef<
 
         ctx.font = '600 8.5px "JetBrains Mono", ui-monospace, monospace';
         const pillW = ctx.measureText(tag).width + 6;
-        const pillX = Math.max(12, axisRightX - 4 - barW - pillW - 4);
+        const leftMostEdge = p.settings.showPushLine !== false ? Math.min(barLeftX, pushX) : barLeftX;
+        const pillX = Math.max(12, leftMostEdge - pillW - 5);
         const pillY = rowY + rowH / 2 - 6;
 
         ctx.fillStyle = hexToRgba(pillColor, p.theme === 'dark' ? 0.22 : 0.14);
@@ -213,6 +281,40 @@ const RightScaleAmtDeltaStrip = forwardRef<
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
         ctx.fillText(tag, pillX + 3, pillY + 6.5);
+      }
+    }
+
+    // 1b. Draw Continuous Historical Push-Line Contour & Revisit Max/Min Flip Nodes
+    if (p.settings.showPushLine !== false && pushSegments.length > 0) {
+      pushSegments.sort((a, b) => a.yTop - b.yTop);
+      for (let i = 0; i < pushSegments.length; i += 1) {
+        const seg = pushSegments[i];
+        const prev = i > 0 ? pushSegments[i - 1] : null;
+        const style = resolvePushLineStyle(seg.state, p.theme === 'light');
+
+        ctx.save();
+        ctx.strokeStyle = style.color;
+        ctx.lineWidth = style.width;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        if (prev && Math.abs(seg.yTop - prev.yBot) <= 6) {
+          ctx.moveTo(prev.pushX, prev.yBot);
+          ctx.lineTo(seg.pushX, seg.yTop);
+        } else {
+          ctx.moveTo(seg.pushX, seg.yTop);
+        }
+        ctx.lineTo(seg.pushX, seg.yBot);
+        ctx.stroke();
+
+        if (style.isFlip) {
+          const midY = (seg.yTop + seg.yBot) / 2;
+          ctx.fillStyle = style.color;
+          ctx.beginPath();
+          ctx.arc(seg.pushX, midY, 2.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
       }
     }
 
@@ -507,7 +609,48 @@ const RightScaleAmtDeltaStrip = forwardRef<
                   >
                     ABS/REJ
                   </button>
+
+                  <button
+                    type="button"
+                    data-testid="amt-toggle-push-line"
+                    onClick={() =>
+                      onSettingsChange({
+                        ...settings,
+                        showPushLine: settings.showPushLine === false,
+                      })
+                    }
+                    title="Toggle Historical Delta Push-Line Contour"
+                    className={`rounded border px-1.5 py-0.5 transition cursor-pointer ${
+                      settings.showPushLine !== false
+                        ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-300'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)]'
+                    }`}
+                  >
+                    PUSH
+                  </button>
                 </div>
+
+                {settings.showPushLine !== false && (
+                  <div
+                    data-testid="amt-push-flips-badge"
+                    className="mt-1 flex items-center justify-between border-t border-[var(--border-subtle)]/55 pt-1 font-mono text-[8.5px] text-[var(--text-muted)]"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <span className="inline-flex items-center gap-0.5">
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#00F5A0]" />Max
+                      </span>
+                      <span className="inline-flex items-center gap-0.5">
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#FF2E5B]" />Min
+                      </span>
+                      <span className="inline-flex items-center gap-0.5">
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#F59E0B]" />Abs
+                      </span>
+                    </span>
+                    <span className="text-[var(--text-secondary)]">
+                      Flips: {activeData.revisitFlipCount}
+                    </span>
+                  </div>
+                )}
               </>
             )}
           </div>

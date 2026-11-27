@@ -199,8 +199,116 @@ export async function fetchDeribitDvolHistory(
     return candles;
 }
 
+export interface DeribitOptionTrade {
+    tradeId: string;
+    timestampMs: number;
+    instrumentName: string;
+    strike: number;
+    optionType: 'call' | 'put';
+    expiryStr: string;
+    direction: 'buy' | 'sell';
+    amountBtc: number;
+    priceBtc: number;
+    indexPriceUsd: number;
+    premiumUsd: number;
+    ivPct: number;
+}
+
+const optionTradesCache = new Map<number, { expiresAtMs: number; trades: DeribitOptionTrade[] }>();
+const OPTION_TRADES_CACHE_TTL_MS = 10_000;
+const OPTION_INSTRUMENT_REGEX = /^BTC-([0-9]{1,2}[A-Z]{3}[0-9]{2})-(\d+)-(C|P)$/i;
+
+/**
+ * Fetches recent live BTC option trades from Deribit public API (true buy/sell aggressor flow).
+ * Costs $0.00 and requires no authentication.
+ */
+export async function fetchDeribitOptionTrades(
+    count = 500,
+    nowMs = Date.now(),
+): Promise<DeribitOptionTrade[]> {
+    const safeCount = Math.max(20, Math.min(1000, Math.round(count)));
+    const cached = optionTradesCache.get(safeCount);
+    if (cached && cached.expiresAtMs > nowMs && cached.trades.length > 0) {
+        return cached.trades;
+    }
+
+    const url = `${DERIBIT_BASE_URL}/get_last_trades_by_currency?currency=BTC&kind=option&count=${safeCount}`;
+    const parseTrades = (payload: { result?: { trades?: unknown[] } } | null): DeribitOptionTrade[] => {
+        const rawTrades = Array.isArray(payload?.result?.trades) ? payload.result.trades : [];
+        const parsed: DeribitOptionTrade[] = [];
+        for (const item of rawTrades) {
+            if (!item || typeof item !== 'object') continue;
+            const t = item as Record<string, unknown>;
+            const instrumentName = String(t.instrument_name ?? '');
+            const match = OPTION_INSTRUMENT_REGEX.exec(instrumentName);
+            if (!match) continue;
+            const expiryStr = match[1].toUpperCase();
+            const strike = Number(match[2]);
+            const optionType: 'call' | 'put' = match[3].toUpperCase() === 'C' ? 'call' : 'put';
+            const timestampMs = Number(t.timestamp);
+            const direction: 'buy' | 'sell' = t.direction === 'sell' ? 'sell' : 'buy';
+            const amountBtc = Number(t.amount);
+            const priceBtc = Number(t.price);
+            const indexPriceUsd = Number(t.index_price);
+            const ivPct = Number(t.iv ?? 0);
+            const tradeId = String(t.trade_id ?? `${timestampMs}-${instrumentName}-${amountBtc}`);
+            if (
+                !Number.isFinite(timestampMs) ||
+                !Number.isFinite(strike) ||
+                !Number.isFinite(amountBtc) ||
+                !Number.isFinite(priceBtc) ||
+                !Number.isFinite(indexPriceUsd) ||
+                amountBtc <= 0 ||
+                indexPriceUsd <= 0
+            ) {
+                continue;
+            }
+            const premiumUsd = amountBtc * priceBtc * indexPriceUsd;
+            parsed.push({
+                tradeId,
+                timestampMs,
+                instrumentName,
+                strike,
+                optionType,
+                expiryStr,
+                direction,
+                amountBtc,
+                priceBtc,
+                indexPriceUsd,
+                premiumUsd: Number.isFinite(premiumUsd) ? premiumUsd : 0,
+                ivPct: Number.isFinite(ivPct) ? ivPct : 0,
+            });
+        }
+        parsed.sort((a, b) => a.timestampMs - b.timestampMs);
+        return parsed;
+    };
+
+    let trades: DeribitOptionTrade[] = [];
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            const payload = (await fetchJson(url)) as { result?: { trades?: unknown[] } } | null;
+            trades = parseTrades(payload);
+            if (trades.length > 0) break;
+        } catch {
+            // Transient upstream error; single retry
+        }
+        if (attempt === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 450));
+        }
+    }
+
+    if (trades.length > 0) {
+        optionTradesCache.set(safeCount, {
+            expiresAtMs: nowMs + OPTION_TRADES_CACHE_TTL_MS,
+            trades,
+        });
+    }
+    return trades;
+}
+
 export function clearDeribitOptionChainCacheForTests(): void {
     chainCache = null;
     inFlightChain = null;
     dvolHistoryCache.clear();
+    optionTradesCache.clear();
 }

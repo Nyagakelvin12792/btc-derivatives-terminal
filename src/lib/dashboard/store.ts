@@ -65,8 +65,8 @@ export interface TerminalState {
     setInspectorTab: (tab: 'OPTIONS' | 'DECISION' | 'RISK' | 'DATA') => void;
     studyPaneOpen: boolean;
     setStudyPaneOpen: (open: boolean) => void;
-    activeOrderFlowStudy: 'CVD' | 'DELTA' | 'BOOK' | 'LIQUIDITY';
-    setActiveOrderFlowStudy: (study: 'CVD' | 'DELTA' | 'BOOK' | 'LIQUIDITY') => void;
+    activeOrderFlowStudy: 'CVD' | 'DELTA' | 'NET_DRIFT' | 'BOOK' | 'LIQUIDITY';
+    setActiveOrderFlowStudy: (study: 'CVD' | 'DELTA' | 'NET_DRIFT' | 'BOOK' | 'LIQUIDITY') => void;
     dteFilter: '0-2D' | '7D' | '14D' | '30D' | 'ALL';
     setDteFilter: (filter: '0-2D' | '7D' | '14D' | '30D' | 'ALL') => void;
     optionsDisplay: 'GEX' | 'OI';

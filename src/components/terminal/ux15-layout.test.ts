@@ -58,6 +58,7 @@ describe('UX15.0 lower study dock and pane helpers', () => {
     it('formats tab labels consistently', () => {
         expect(formatStudyTabLabel('CVD')).toBe('CVD');
         expect(formatStudyTabLabel('DELTA')).toBe('Delta');
+        expect(formatStudyTabLabel('NET_DRIFT')).toBe('Net Drift');
         expect(formatStudyTabLabel('BOOK')).toBe('Book');
         expect(formatStudyTabLabel('LIQUIDITY')).toBe('Liquidity');
     });
