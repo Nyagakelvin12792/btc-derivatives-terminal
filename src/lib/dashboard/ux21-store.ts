@@ -298,7 +298,7 @@ export const useUx21Store = create<Ux21StoreState>()(
         }),
         {
             name: 'btc-terminal-ux21-v1',
-            version: 4,
+            version: 5,
             partialize: (state) => ({
                 theme: state.theme,
                 topWorkspace: state.topWorkspace,
@@ -319,6 +319,14 @@ export const useUx21Store = create<Ux21StoreState>()(
             }),
             migrate: (persisted, version) => {
                 const p = (persisted as Partial<Ux21StoreState> | undefined) ?? {};
+                const migratedAmt =
+                    version < 5
+                        ? {
+                              ...DEFAULT_AMT_DELTA_SETTINGS,
+                              enabled: p.amtDeltaSettings?.enabled ?? true,
+                              scope: p.amtDeltaSettings?.scope ?? DEFAULT_AMT_DELTA_SETTINGS.scope,
+                          }
+                        : (p.amtDeltaSettings ?? DEFAULT_AMT_DELTA_SETTINGS);
                 return {
                     theme: p.theme ?? 'dark',
                     topWorkspace: p.topWorkspace ?? 'CHART',
@@ -334,7 +342,7 @@ export const useUx21Store = create<Ux21StoreState>()(
                     tpoSettings: p.tpoSettings ?? { ...DEFAULT_TPO_SETTINGS, enabled: true },
                     avwapSettings: p.avwapSettings ?? DEFAULT_AVWAP_SETTINGS,
                     luxSessionsSettings: p.luxSessionsSettings ?? DEFAULT_LUX_SESSIONS_SETTINGS,
-                    amtDeltaSettings: p.amtDeltaSettings ?? DEFAULT_AMT_DELTA_SETTINGS,
+                    amtDeltaSettings: migratedAmt,
                     savedRiskPosition: p.savedRiskPosition ?? null,
                 };
             },

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import type {
   AmtDeltaScope,
   AmtDeltaSettings,
@@ -66,19 +67,19 @@ function resolvePushLineStyle(state: AmtPushLineState, isLight: boolean): {
 } {
   switch (state) {
     case 'REVISIT_NEW_MAX':
-      return { color: isLight ? '#059669' : '#00F5A0', width: 2.5, isFlip: true };
+      return { color: isLight ? '#059669' : '#00F5A0', width: 2, isFlip: true };
     case 'REVISIT_NEW_MIN':
-      return { color: isLight ? '#DC2626' : '#FF2E5B', width: 2.5, isFlip: true };
+      return { color: isLight ? '#DC2626' : '#FF2E5B', width: 2, isFlip: true };
     case 'REVISIT_ABSORB_BUY':
-      return { color: '#06B6D4', width: 2, isFlip: false };
+      return { color: '#06B6D4', width: 1.6, isFlip: false };
     case 'REVISIT_ABSORB_SELL':
-      return { color: '#F59E0B', width: 2, isFlip: false };
+      return { color: '#F59E0B', width: 1.6, isFlip: false };
     case 'BUY_EXTREME':
-      return { color: '#10B981', width: 1.6, isFlip: false };
+      return { color: '#10B981', width: 1.4, isFlip: false };
     case 'SELL_EXTREME':
-      return { color: '#F43F5E', width: 1.6, isFlip: false };
+      return { color: '#F43F5E', width: 1.4, isFlip: false };
     default:
-      return { color: 'rgba(148,163,184,0.45)', width: 1.25, isFlip: false };
+      return { color: 'rgba(148,163,184,0.45)', width: 1.1, isFlip: false };
   }
 }
 
@@ -105,7 +106,7 @@ const RightScaleAmtDeltaStrip = forwardRef<
   ref
 ) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [hudExpanded, setHudExpanded] = useState(true);
+  const [hudExpanded, setHudExpanded] = useState(false);
 
   const latestRef = useRef({
     theme,
@@ -157,12 +158,10 @@ const RightScaleAmtDeltaStrip = forwardRef<
     const plotBottom = h - 26;
     const axisRightX = Math.max(180, w - p.rightGutterPx);
     const stripWidth = p.settings.stripWidthPx;
-    const stripLeftX = Math.max(80, axisRightX - stripWidth);
 
     const bullColor = '#10B981';
     const bearColor = '#F43F5E';
-    const textMuted = p.theme === 'dark' ? '#94A3B8' : '#475569';
-    const guideStroke = p.theme === 'dark' ? 'rgba(148,163,184,0.22)' : 'rgba(15,23,42,0.18)';
+    const guideStroke = p.theme === 'dark' ? 'rgba(148,163,184,0.18)' : 'rgba(15,23,42,0.14)';
 
     // Vertical spine flush against the price axis
     ctx.strokeStyle = guideStroke;
@@ -174,7 +173,7 @@ const RightScaleAmtDeltaStrip = forwardRef<
 
     // 1. Price-aligned Developing Delta Histogram + Ghost Retraction + Push-Line Contour
     const maxScale = Math.max(1e-6, data.maxPeakExtent || data.maxAbsDelta);
-    const usableBarSpan = Math.max(24, stripWidth - 18);
+    const usableBarSpan = Math.max(18, stripWidth - 6);
     const pushSegments: Array<{
       yTop: number;
       yBot: number;
@@ -311,14 +310,14 @@ const RightScaleAmtDeltaStrip = forwardRef<
           const midY = (seg.yTop + seg.yBot) / 2;
           ctx.fillStyle = style.color;
           ctx.beginPath();
-          ctx.arc(seg.pushX, midY, 2.4, 0, Math.PI * 2);
+          ctx.arc(seg.pushX, midY, 1.8, 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
       }
     }
 
-    // 2. Daily & Weekly Range Reference Levels right beside the price axis
+    // 2. Compact Daily & Weekly Range Reference Levels right beside the strip (when enabled)
     const drawRangeLevel = (
       price: number,
       tag: string,
@@ -331,7 +330,7 @@ const RightScaleAmtDeltaStrip = forwardRef<
       const startX = Math.max(16, axisRightX - extentPx);
 
       ctx.save();
-      ctx.strokeStyle = hexToRgba(color, 0.65);
+      ctx.strokeStyle = hexToRgba(color, 0.6);
       ctx.lineWidth = 1;
       ctx.setLineDash(dashed);
       ctx.beginPath();
@@ -340,87 +339,80 @@ const RightScaleAmtDeltaStrip = forwardRef<
       ctx.stroke();
       ctx.restore();
 
-      ctx.font = '600 8.5px "JetBrains Mono", ui-monospace, monospace';
-      const labelW = ctx.measureText(tag).width + 6;
-      const labelX = Math.max(12, startX - labelW - 4);
+      ctx.font = '600 8px "JetBrains Mono", ui-monospace, monospace';
+      const labelW = ctx.measureText(tag).width + 5;
+      const labelX = Math.max(12, startX - labelW - 3);
       ctx.fillStyle = p.theme === 'dark' ? 'rgba(13, 18, 28, 0.86)' : 'rgba(255, 255, 255, 0.9)';
-      ctx.strokeStyle = hexToRgba(color, 0.55);
+      ctx.strokeStyle = hexToRgba(color, 0.5);
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.roundRect(labelX, y - 6.5, labelW, 13, 3);
+      ctx.roundRect(labelX, y - 5.5, labelW, 11, 3);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = color;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(tag, labelX + 3, y);
+      ctx.fillText(tag, labelX + 2.5, y);
     };
 
     if (p.settings.showDailyRangeTrace && data.dailyRange) {
-      drawRangeLevel(data.dailyRange.high, 'D-H', '#38BDF8', [4, 3], 210);
-      drawRangeLevel(data.dailyRange.eq, 'D-EQ', '#94A3B8', [2, 3], 180);
-      drawRangeLevel(data.dailyRange.low, 'D-L', '#38BDF8', [4, 3], 210);
+      const dExtent = stripWidth + 24;
+      drawRangeLevel(data.dailyRange.high, 'D-H', '#38BDF8', [4, 3], dExtent);
+      drawRangeLevel(data.dailyRange.eq, 'D-EQ', '#94A3B8', [2, 3], dExtent);
+      drawRangeLevel(data.dailyRange.low, 'D-L', '#38BDF8', [4, 3], dExtent);
     }
 
     if (p.settings.showWeeklyRangeTrace && data.weeklyRange) {
-      drawRangeLevel(data.weeklyRange.high, 'W-H', '#F59E0B', [2, 2], 250);
-      drawRangeLevel(data.weeklyRange.eq, 'W-EQ', '#D97706', [1, 3], 220);
-      drawRangeLevel(data.weeklyRange.low, 'W-L', '#F59E0B', [2, 2], 250);
+      const wExtent = stripWidth + 36;
+      drawRangeLevel(data.weeklyRange.high, 'W-H', '#F59E0B', [2, 2], wExtent);
+      drawRangeLevel(data.weeklyRange.eq, 'W-EQ', '#D97706', [1, 3], wExtent);
+      drawRangeLevel(data.weeklyRange.low, 'W-L', '#F59E0B', [2, 2], wExtent);
     }
 
-    // 3. Buyer/Seller Range Trace Events on visible candles
-    for (let i = 0; i < data.rangeTraceEvents.length; i += 1) {
-      const ev = data.rangeTraceEvents[i];
-      const x = p.timeToX(ev.timeSec);
-      const y = p.priceToY(ev.price);
-      if (x === null || y === null) continue;
-      if (x < 24 || x > axisRightX - 18 || y < 12 || y > plotBottom - 12) continue;
+    // 3. Buyer/Seller Range Trace Events on visible candles (when D or W trace enabled)
+    if (p.settings.showDailyRangeTrace || p.settings.showWeeklyRangeTrace) {
+      for (let i = 0; i < data.rangeTraceEvents.length; i += 1) {
+        const ev = data.rangeTraceEvents[i];
+        const x = p.timeToX(ev.timeSec);
+        const y = p.priceToY(ev.price);
+        if (x === null || y === null) continue;
+        if (x < 24 || x > axisRightX - 18 || y < 12 || y > plotBottom - 12) continue;
 
-      const evColor = ev.side === 'BUYERS' ? '#10B981' : '#F43F5E';
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(Math.PI / 4);
-      ctx.fillStyle = evColor;
-      ctx.strokeStyle = p.theme === 'dark' ? '#090D16' : '#FFFFFF';
-      ctx.lineWidth = 1;
-      ctx.fillRect(-3.5, -3.5, 7, 7);
-      ctx.strokeRect(-3.5, -3.5, 7, 7);
-      ctx.restore();
+        const evColor = ev.side === 'BUYERS' ? '#10B981' : '#F43F5E';
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = evColor;
+        ctx.strokeStyle = p.theme === 'dark' ? '#090D16' : '#FFFFFF';
+        ctx.lineWidth = 1;
+        ctx.fillRect(-3, -3, 6, 6);
+        ctx.strokeRect(-3, -3, 6, 6);
+        ctx.restore();
 
-      const actionShort = ev.action === 'ABSORPTION' ? 'ABS' : ev.action === 'REJECTION' ? 'REJ' : 'ACC';
-      const badge = `${ev.levelTag}·${ev.side === 'BUYERS' ? 'B' : 'S'}:${actionShort}`;
-      ctx.font = '600 8px "JetBrains Mono", ui-monospace, monospace';
-      ctx.fillStyle = evColor;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(badge, x, y - 6);
+        if (p.settings.showAbsorptionBadges) {
+          const actionShort = ev.action === 'ABSORPTION' ? 'ABS' : ev.action === 'REJECTION' ? 'REJ' : 'ACC';
+          const badge = `${ev.levelTag}·${ev.side === 'BUYERS' ? 'B' : 'S'}:${actionShort}`;
+          ctx.font = '600 8px "JetBrains Mono", ui-monospace, monospace';
+          ctx.fillStyle = evColor;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(badge, x, y - 5);
+        }
+      }
     }
 
-    // 4. Live price crosshair connector tick
+    // 4. Subtle live price spine tick across the strip
     const latestY = p.priceToY(data.latestPrice);
     if (latestY !== null && latestY >= 8 && latestY <= plotBottom - 8) {
       const deltaColor = data.deltaChange >= 0 ? bullColor : bearColor;
-      ctx.strokeStyle = hexToRgba(deltaColor, 0.7);
+      ctx.strokeStyle = hexToRgba(deltaColor, 0.72);
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(stripLeftX + 12, latestY);
+      ctx.moveTo(Math.max(12, axisRightX - stripWidth), latestY);
       ctx.lineTo(axisRightX - 1, latestY);
       ctx.stroke();
-
-      ctx.font = '700 8.5px "JetBrains Mono", ui-monospace, monospace';
-      ctx.fillStyle = deltaColor;
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(`ΔΔ ${formatCompactSigned(data.deltaChange)}`, axisRightX - 4, latestY - 2);
     }
-
-    // Subtle footer signature
-    ctx.font = '600 8px "JetBrains Mono", ui-monospace, monospace';
-    ctx.fillStyle = textMuted;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'bottom';
-    ctx.fillText('AMT Δ', axisRightX - 4, plotBottom - 3);
   };
 
   useImperativeHandle(ref, () => ({
@@ -449,42 +441,60 @@ const RightScaleAmtDeltaStrip = forwardRef<
       {settings.enabled && (
         <div
           data-testid="amt-right-scale-hud"
-          className="pointer-events-auto absolute right-[76px] top-[34px] z-20 flex flex-col gap-1 select-none"
+          className="pointer-events-auto absolute right-[76px] top-2 z-20 flex flex-col gap-1 select-none"
         >
-          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/86 px-2.5 py-1.5 shadow-md backdrop-blur-md">
-            <div className="flex items-center justify-between gap-2">
+          <div
+            className={`rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/86 shadow-sm backdrop-blur-md ${
+              hudExpanded ? 'px-2.5 py-1.5' : 'px-2 py-0.5'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-1.5">
               <button
                 type="button"
+                data-testid="amt-hud-expand-toggle"
                 onClick={() => setHudExpanded((v) => !v)}
-                className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wide text-[var(--text-primary)] cursor-pointer"
+                className="flex items-center gap-1.5 text-[9.5px] font-semibold tracking-wide text-[var(--text-primary)] cursor-pointer"
+                title={hudExpanded ? 'Collapse AMT telemetry' : 'Expand AMT tape controls'}
               >
-                <span className="font-mono text-[9.5px] text-[var(--text-muted)]">AMT</span>
-                <span className={`rounded border px-1.5 py-0.2 font-mono text-[9px] font-semibold ${stateMeta.toneClass}`}>
+                <span className="font-mono text-[9px] text-[var(--text-muted)]">AMT</span>
+                <span className={`rounded border px-1 py-0.2 font-mono text-[8.5px] font-semibold ${stateMeta.toneClass}`}>
                   {stateMeta.label}
                 </span>
+                {!hudExpanded && (
+                  <span className="font-mono text-[8.5px] text-[var(--text-secondary)]">
+                    {settings.scope === 'DAILY' ? 'DAY' : settings.scope === 'WEEKLY' ? 'WK' : 'LIVE'}
+                  </span>
+                )}
+                {hudExpanded ? (
+                  <ChevronUp className="h-3 w-3 text-[var(--text-muted)]" />
+                ) : (
+                  <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
+                )}
               </button>
 
-              <div className="flex items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5 font-mono text-[9px]">
-                {(['LIVE', 'DAILY', 'WEEKLY'] as const).map((sc) => {
-                  const active = settings.scope === sc;
-                  const lbl = sc === 'DAILY' ? 'DAY' : sc === 'WEEKLY' ? 'WK' : 'LIVE';
-                  return (
-                    <button
-                      key={sc}
-                      type="button"
-                      data-testid={`amt-scope-${sc.toLowerCase()}`}
-                      onClick={() => setScope(sc)}
-                      className={`rounded px-1.5 py-0.5 transition cursor-pointer ${
-                        active
-                          ? 'bg-[var(--accent)] text-white font-semibold'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {lbl}
-                    </button>
-                  );
-                })}
-              </div>
+              {hudExpanded && (
+                <div className="flex items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5 font-mono text-[9px]">
+                  {(['LIVE', 'DAILY', 'WEEKLY'] as const).map((sc) => {
+                    const active = settings.scope === sc;
+                    const lbl = sc === 'DAILY' ? 'DAY' : sc === 'WEEKLY' ? 'WK' : 'LIVE';
+                    return (
+                      <button
+                        key={sc}
+                        type="button"
+                        data-testid={`amt-scope-${sc.toLowerCase()}`}
+                        onClick={() => setScope(sc)}
+                        className={`rounded px-1.5 py-0.5 transition cursor-pointer ${
+                          active
+                            ? 'bg-[var(--accent)] text-white font-semibold'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {hudExpanded && activeData && (
@@ -633,7 +643,7 @@ const RightScaleAmtDeltaStrip = forwardRef<
                 {settings.showPushLine !== false && (
                   <div
                     data-testid="amt-push-flips-badge"
-                    className="mt-1 flex items-center justify-between border-t border-[var(--border-subtle)]/55 pt-1 font-mono text-[8.5px] text-[var(--text-muted)]"
+                    className="mt-1 flex items-center justify-between gap-2 border-t border-[var(--border-subtle)]/55 pt-1 font-mono text-[8.5px] text-[var(--text-muted)]"
                   >
                     <span className="flex items-center gap-1.5">
                       <span className="inline-flex items-center gap-0.5">
@@ -646,9 +656,32 @@ const RightScaleAmtDeltaStrip = forwardRef<
                         <span className="h-1.5 w-1.5 rounded-full bg-[#F59E0B]" />Abs
                       </span>
                     </span>
-                    <span className="text-[var(--text-secondary)]">
-                      Flips: {activeData.revisitFlipCount}
-                    </span>
+                    <div className="flex items-center gap-1">
+                      <span>Flips: {activeData.revisitFlipCount}</span>
+                      <div className="ml-1 flex items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5 text-[8px]">
+                        {([
+                          { lbl: 'S', px: 42 },
+                          { lbl: 'M', px: 54 },
+                          { lbl: 'L', px: 88 },
+                        ] as const).map((wOpt) => (
+                          <button
+                            key={wOpt.lbl}
+                            type="button"
+                            data-testid={`amt-width-${wOpt.lbl.toLowerCase()}`}
+                            onClick={() =>
+                              onSettingsChange({ ...settings, stripWidthPx: wOpt.px })
+                            }
+                            className={`rounded px-1 py-0.2 cursor-pointer ${
+                              settings.stripWidthPx === wOpt.px
+                                ? 'bg-[var(--accent)] text-white font-semibold'
+                                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {wOpt.lbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 )}
               </>

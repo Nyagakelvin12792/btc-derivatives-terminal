@@ -20,10 +20,18 @@ describe('Auction Market Theory (AMT) Live Right-Scale Delta & Range Trace (UX22
       };
     });
 
+    expect(DEFAULT_AMT_DELTA_SETTINGS.stripWidthPx).toBe(54);
+    expect(DEFAULT_AMT_DELTA_SETTINGS.showDailyRangeTrace).toBe(false);
+    expect(DEFAULT_AMT_DELTA_SETTINGS.showWeeklyRangeTrace).toBe(false);
+    expect(DEFAULT_AMT_DELTA_SETTINGS.showAbsorptionBadges).toBe(false);
+    expect(DEFAULT_AMT_DELTA_SETTINGS.showPushLine).toBe(true);
+
     const liveRes = calculateAmtDeltaTape(bars, {
       ...DEFAULT_AMT_DELTA_SETTINGS,
       scope: 'LIVE',
       liveWindowBars: 24,
+      showDailyRangeTrace: true,
+      showWeeklyRangeTrace: true,
     });
     expect(liveRes.scope).toBe('LIVE');
     expect(liveRes.rows.length).toBe(DEFAULT_AMT_DELTA_SETTINGS.rowCount);

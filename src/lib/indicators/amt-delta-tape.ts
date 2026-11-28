@@ -12,19 +12,19 @@ export type AmtDeltaScope = z.infer<typeof AmtDeltaScopeSchema>;
 export const AmtDeltaSettingsSchema = z.object({
   enabled: z.boolean().default(true),
   scope: AmtDeltaScopeSchema.default('LIVE'),
-  showDailyRangeTrace: z.boolean().default(true),
-  showWeeklyRangeTrace: z.boolean().default(true),
-  showAbsorptionBadges: z.boolean().default(true),
+  showDailyRangeTrace: z.boolean().default(false),
+  showWeeklyRangeTrace: z.boolean().default(false),
+  showAbsorptionBadges: z.boolean().default(false),
   showPushLine: z.boolean().default(true),
   rowCount: z.number().min(12).max(96).default(40),
   liveWindowBars: z.number().min(10).max(240).default(48),
-  stripWidthPx: z.number().min(60).max(180).default(118),
+  stripWidthPx: z.number().min(36).max(160).default(54),
 });
 
 export type AmtDeltaSettings = z.infer<typeof AmtDeltaSettingsSchema>;
 
 export const DEFAULT_AMT_DELTA_SETTINGS: AmtDeltaSettings = AmtDeltaSettingsSchema.parse({});
-export const AMT_DELTA_SETTINGS_STORAGE_KEY = 'btc-terminal-amt-delta-v2';
+export const AMT_DELTA_SETTINGS_STORAGE_KEY = 'btc-terminal-amt-delta-v3';
 
 export type AmtPriceSignalKind =
   | 'NONE'
