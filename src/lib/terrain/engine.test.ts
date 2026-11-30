@@ -406,6 +406,67 @@ describe('Terrain Data Contract V2', () => {
         expect(typeof response.summary.localSpotGex).toBe('number');
         expect(response.summary.charmHedgeFlowUsdPerDay).toBeCloseTo(-response.summary.totalCharmExposure, 8);
     });
+
+    it('matches Deribit Black-76 r=0 parity, computes forward-exact GEX, and resolves bisection + single-regime gamma flip', () => {
+        // Live Deribit parity check: BTC-24SEP27-60000-C (F = 61817.85, K = 60000, iv = 47.34%, ~298.35 DTE -> delta ~ 0.6117, gamma ~ 1.44e-5)
+        const refNow = new Date('2026-11-29T23:28:30.000Z');
+        const sepExp = new Date('2027-09-24T08:00:00.000Z');
+        const sepDte = (sepExp.getTime() - refNow.getTime()) / (1000 * 60 * 60 * 24);
+        const forward = 61_817.85;
+        const spot = 59_271.01;
+        const liveContractRes = buildTerrainDataContract({
+            spotPrice: spot,
+            now: refNow,
+            dataMode: 'LIVE',
+            options: [
+                {
+                    ...option({
+                        instrument: 'BTC-24SEP27-60000-C',
+                        strike: 60_000,
+                        type: 'call',
+                        openInterest: 112.1,
+                        ivPercent: 47.34,
+                        expiryStr: '24SEP27',
+                        expiryDate: sepExp,
+                        dte: sepDte,
+                    }),
+                    underlyingPrice: forward,
+                } as unknown as NormalizedDeribitOption,
+            ],
+        });
+        const top = liveContractRes.keyContracts[0];
+        expect(top.rawDelta).toBeCloseTo(0.6117, 2);
+        expect(top.rawGamma).toBeCloseTo(0.0000145, 5);
+        // Forward-exact GEX = +1 * rawGamma * OI * F * S * 0.01 (not S^2)
+        const expectedForwardExactGex = top.rawGamma * 112.1 * forward * spot * 0.01;
+        expect(top.gexExposure).toBeCloseTo(expectedForwardExactGex, 2);
+
+        // Bisection Gamma Flip < $0.10 accuracy on a symmetric short-dated book with crossing at exact strike = 62,500:
+        // Equal OI & IV puts at 60,000 and calls at 65,000 -> net GEX = 0 near geometric mean sqrt(60000*65000) ~ 62449.98
+        const balancedBook = [
+            option({ instrument: 'BTC-05DEC26-60000-P', strike: 60_000, type: 'put', openInterest: 100, ivPercent: 55, expiryStr: '05DEC26', dte: 5 }),
+            option({ instrument: 'BTC-05DEC26-65000-C', strike: 65_000, type: 'call', openInterest: 100, ivPercent: 55, expiryStr: '05DEC26', dte: 5 }),
+        ];
+        const flip = calculatePortfolioGammaFlip(balancedBook, 62_500);
+        expect(flip.crossings.length).toBeGreaterThanOrEqual(1);
+        const exactFlip = flip.strike;
+        const gexAtFlip = balancedBook.reduce((acc, opt) => {
+            const g = buildTerrainDataContract({ spotPrice: exactFlip, now, dataMode: 'LIVE', options: [opt] }).summary.netGex;
+            return acc + g;
+        }, 0);
+        // Residual net GEX at bisection flip must be negligible (< $50 vs ~$1M book exposure)
+        expect(Math.abs(gexAtFlip)).toBeLessThan(50);
+
+        // Single-regime puts-only book (zero crossings): fallback must stay inside active OI strike band, NOT dead edge 0.7*S / 1.3*S
+        const purePutBook = [
+            option({ instrument: 'BTC-05DEC26-64000-P', strike: 64_000, type: 'put', openInterest: 250, ivPercent: 55, expiryStr: '05DEC26', dte: 7 }),
+            option({ instrument: 'BTC-05DEC26-66000-P', strike: 66_000, type: 'put', openInterest: 150, ivPercent: 55, expiryStr: '05DEC26', dte: 7 }),
+        ];
+        const putOnlyFlip = calculatePortfolioGammaFlip(purePutBook, 68_000);
+        expect(putOnlyFlip.crossings).toEqual([]);
+        expect(putOnlyFlip.strike).toBeGreaterThanOrEqual(64_000);
+        expect(putOnlyFlip.strike).toBeLessThanOrEqual(66_000);
+    });
 });
 
 function terrainCell(params: {

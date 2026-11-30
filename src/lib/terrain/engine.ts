@@ -24,7 +24,7 @@ import {
     type VannaContourPrimitive,
 } from './types';
 
-const RISK_FREE_RATE = 0.04;
+const DERIBIT_BLACK76_RATE = 0;
 const GEX_UNIT = 'USD hedge-notional change per 1% BTC spot move';
 const VANNA_UNIT = 'USD hedge-notional change per 1 volatility-point IV move';
 const CHARM_UNIT = 'USD hedge-notional change per calendar day';
@@ -86,10 +86,18 @@ export function calculateGexExposureUsdPerOnePercentMove(
     rawGamma: number,
     openInterestBtc: number,
     spotUsd: number,
-    type: OptionType
+    type: OptionType,
+    forwardUsd: number = spotUsd
 ): number {
-    if (!validExposureInput(rawGamma, openInterestBtc, spotUsd) || rawGamma < 0) return 0;
-    return positionSign(type) * rawGamma * openInterestBtc * spotUsd * spotUsd * 0.01;
+    if (
+        !validExposureInput(rawGamma, openInterestBtc, spotUsd) ||
+        !Number.isFinite(forwardUsd) ||
+        forwardUsd <= 0 ||
+        rawGamma < 0
+    ) {
+        return 0;
+    }
+    return positionSign(type) * rawGamma * openInterestBtc * forwardUsd * spotUsd * 0.01;
 }
 
 export function calculateVannaExposureUsdPerVolPoint(
@@ -293,14 +301,14 @@ export function buildDemoTerrainDataContract(spotPrice: number, now: Date): Terr
 
 function calculateContractExposure(option: NormalizedDeribitOption, spotPrice: number): ContractExposure {
     const forward = option.underlyingPrice ?? spotPrice;
-    const greeks = calculateBlack76Greeks(forward, option.strike, option.tte, option.ivDecimal, RISK_FREE_RATE, option.type);
+    const greeks = calculateBlack76Greeks(forward, option.strike, option.tte, option.ivDecimal, DERIBIT_BLACK76_RATE, option.type);
     return {
         option,
         rawDelta: greeks.delta,
         rawGamma: greeks.gamma,
         rawVanna: greeks.vanna,
         rawCharm: greeks.charm,
-        gexExposure: calculateGexExposureUsdPerOnePercentMove(greeks.gamma, option.openInterest, spotPrice, option.type),
+        gexExposure: calculateGexExposureUsdPerOnePercentMove(greeks.gamma, option.openInterest, spotPrice, option.type, forward),
         vannaExposure: calculateVannaExposureUsdPerVolPoint(greeks.vanna, option.openInterest, spotPrice, option.type),
         charmExposure: calculateCharmExposureUsdPerDay(greeks.charm, option.openInterest, spotPrice, option.type),
         openInterestUsd: option.openInterest * spotPrice,
@@ -375,23 +383,107 @@ function calculatePutWall(exposures: readonly ContractExposure[], spotPrice: num
 }
 
 export function calculatePortfolioGammaFlip(options: readonly NormalizedDeribitOption[], spotPrice: number): GammaFlipLevel {
+    const activeOptions = options.filter((o) => o.openInterest > 0 && o.ivDecimal > 0 && o.tte > 0);
     const minSpot = Math.max(1, spotPrice * 0.7);
     const maxSpot = spotPrice * 1.3;
-    const steps = 60;
+    const steps = 120;
     const curve: GammaFlipCurvePoint[] = [];
+
+    const evaluateNetGex = (hypotheticalSpot: number): number => {
+        let total = 0;
+        for (const option of activeOptions) {
+            const forwardRatio = spotPrice > 0 && option.underlyingPrice ? option.underlyingPrice / spotPrice : 1;
+            const hypotheticalForward = hypotheticalSpot * forwardRatio;
+            const greeks = calculateBlack76Greeks(
+                hypotheticalForward,
+                option.strike,
+                option.tte,
+                option.ivDecimal,
+                DERIBIT_BLACK76_RATE,
+                option.type,
+            );
+            total += calculateGexExposureUsdPerOnePercentMove(
+                greeks.gamma,
+                option.openInterest,
+                hypotheticalSpot,
+                option.type,
+                hypotheticalForward,
+            );
+        }
+        return total;
+    };
 
     for (let i = 0; i <= steps; i++) {
         const hypotheticalSpot = minSpot + ((maxSpot - minSpot) * i) / steps;
-        const gexExposure = sum(options.map((option) => {
-            const forwardRatio = spotPrice > 0 && option.underlyingPrice ? option.underlyingPrice / spotPrice : 1;
-            const hypotheticalForward = hypotheticalSpot * forwardRatio;
-            const greeks = calculateBlack76Greeks(hypotheticalForward, option.strike, option.tte, option.ivDecimal, RISK_FREE_RATE, option.type);
-            return calculateGexExposureUsdPerOnePercentMove(greeks.gamma, option.openInterest, hypotheticalSpot, option.type);
-        }));
-        curve.push({ spot: round(hypotheticalSpot, 2), gexExposure });
+        curve.push({
+            spot: round(hypotheticalSpot, 2),
+            gexExposure: activeOptions.length > 0 ? evaluateNetGex(hypotheticalSpot) : 0,
+        });
     }
 
-    return selectPrimaryGammaFlipFromCurve(curve, spotPrice);
+    if (activeOptions.length === 0) {
+        return selectPrimaryGammaFlipFromCurve(curve, spotPrice);
+    }
+
+    const refinedCrossings: number[] = [];
+    for (let i = 0; i < curve.length - 1; i++) {
+        const a = curve[i];
+        const b = curve[i + 1];
+        if (a.gexExposure === 0) {
+            refinedCrossings.push(round(a.spot, 2));
+            continue;
+        }
+        if ((a.gexExposure < 0 && b.gexExposure > 0) || (a.gexExposure > 0 && b.gexExposure < 0)) {
+            let lo = a.spot;
+            let hi = b.spot;
+            let vLo = a.gexExposure;
+            for (let iter = 0; iter < 16; iter++) {
+                const mid = 0.5 * (lo + hi);
+                const vMid = evaluateNetGex(mid);
+                if (vMid === 0) {
+                    lo = mid;
+                    hi = mid;
+                    break;
+                }
+                if ((vLo < 0 && vMid < 0) || (vLo > 0 && vMid > 0)) {
+                    lo = mid;
+                    vLo = vMid;
+                } else {
+                    hi = mid;
+                }
+            }
+            refinedCrossings.push(round(0.5 * (lo + hi), 2));
+        }
+    }
+    const last = curve[curve.length - 1];
+    if (last.gexExposure === 0) refinedCrossings.push(round(last.spot, 2));
+
+    const uniqueCrossings = sortedUnique(refinedCrossings);
+    if (uniqueCrossings.length > 0) {
+        const primaryCrossing = uniqueCrossings.reduce((best, crossing) => (
+            Math.abs(crossing - spotPrice) < Math.abs(best - spotPrice) ? crossing : best
+        ), uniqueCrossings[0]);
+        return {
+            strike: primaryCrossing,
+            gexExposure: 0,
+            curve,
+            crossings: uniqueCrossings,
+        };
+    }
+
+    let minOiStrike = Infinity;
+    let maxOiStrike = -Infinity;
+    for (const option of activeOptions) {
+        if (option.strike < minOiStrike) minOiStrike = option.strike;
+        if (option.strike > maxOiStrike) maxOiStrike = option.strike;
+    }
+    const oiCandidates = curve.filter((pt) => pt.spot >= minOiStrike && pt.spot <= maxOiStrike);
+    const bandCandidates = curve.filter((pt) => pt.spot >= spotPrice * 0.85 && pt.spot <= spotPrice * 1.15);
+    const pool = oiCandidates.length > 0 ? oiCandidates : bandCandidates.length > 0 ? bandCandidates : curve;
+    const closest = pool.reduce((best, point) => (
+        Math.abs(point.gexExposure) < Math.abs(best.gexExposure) ? point : best
+    ), pool[0]);
+    return { strike: closest.spot, gexExposure: closest.gexExposure, curve, crossings: [] };
 }
 
 export function selectPrimaryGammaFlipFromCurve(curve: readonly GammaFlipCurvePoint[], spotPrice: number): GammaFlipLevel {
@@ -816,7 +908,7 @@ function interpolateAxis(axis: readonly number[], contourCoordinate: number): nu
 
 function emptyCell(strike: number, expiry: string, dte: number, spotPrice: number, dataMode: TerrainDataMode): CellAccumulator {
     const greeks = dataMode === 'DEMO'
-        ? calculateBlack76Greeks(spotPrice, strike, dte / 365, 0.5, RISK_FREE_RATE, 'call')
+        ? calculateBlack76Greeks(spotPrice, strike, dte / 365, 0.5, DERIBIT_BLACK76_RATE, 'call')
         : null;
     return {
         strike,

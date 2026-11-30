@@ -1,7 +1,28 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { AggregateTradeCapabilityV1 } from './contracts';
 import { AggregateTradeCapabilityV1Schema } from './contracts';
+
+let cachedCapabilityPromise: Promise<AggregateTradeCapabilityV1> | null = null;
+
+function loadOrderflowCapability(signal: AbortSignal): Promise<AggregateTradeCapabilityV1> {
+    if (!cachedCapabilityPromise) {
+        cachedCapabilityPromise = fetch('/api/orderflow/config', {
+            cache: 'no-store',
+            signal,
+        })
+            .then(async (response) => {
+                if (!response.ok) throw new Error('Order-flow capability request failed');
+                return AggregateTradeCapabilityV1Schema.parse(await response.json());
+            })
+            .catch((error) => {
+                cachedCapabilityPromise = null;
+                throw error;
+            });
+    }
+    return cachedCapabilityPromise;
+}
 import {
     createInitialAggregateTradeFeedState,
     reduceAggregateTradeFeedEvent,
@@ -47,12 +68,7 @@ export function useBinanceAggregateTradeCapture(
             if (disposed) return;
             setState(initial);
             try {
-                const response = await fetch('/api/orderflow/config', {
-                    cache: 'no-store',
-                    signal: controller.signal,
-                });
-                if (!response.ok) throw new Error('Order-flow capability request failed');
-                const capability = AggregateTradeCapabilityV1Schema.parse(await response.json());
+                const capability = await loadOrderflowCapability(controller.signal);
                 if (disposed) return;
                 if (!capability.enabled) {
                     setState({ ...initial, capability: 'DISABLED' });

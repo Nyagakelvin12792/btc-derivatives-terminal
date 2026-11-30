@@ -1,7 +1,8 @@
 import {
     normalizeBookSummaryPayload,
     normalizeDeribitOptions,
-    normalizeIndexPricePayload,
+    normalizeDeribitOptionsStrict,
+    normalizeIndexPriceStrict,
 } from './normalization';
 import type { NormalizedDeribitChain, Usd } from './types';
 
@@ -100,19 +101,42 @@ async function fetchFreshDeribitOptionChain(now: Date): Promise<NormalizedDeribi
     ]);
 
     let spotPrice = FALLBACK_SPOT_PRICE;
+    let hasValidIndexPrice = false;
     if (indexResult !== null) {
         try {
-            spotPrice = normalizeIndexPricePayload(indexResult, FALLBACK_SPOT_PRICE);
+            spotPrice = normalizeIndexPriceStrict(indexResult);
+            hasValidIndexPrice = true;
         } catch {
-            spotPrice = FALLBACK_SPOT_PRICE;
+            hasValidIndexPrice = false;
         }
     }
 
     const bookItems = normalizeBookSummaryPayload(bookPayload);
-    const options = normalizeDeribitOptions(bookItems, now);
+    const strictResult = normalizeDeribitOptionsStrict(bookItems, now);
+    const options = strictResult.options.length > 0 ? strictResult.options : normalizeDeribitOptions(bookItems, now);
 
     if (options.length === 0) {
         throw new DeribitUpstreamError('Deribit returned no active BTC option contracts');
+    }
+
+    if (!hasValidIndexPrice) {
+        const withUnderlying = options.filter(
+            (o) => typeof o.underlyingPrice === 'number' && Number.isFinite(o.underlyingPrice) && o.underlyingPrice > 0,
+        );
+        if (withUnderlying.length > 0) {
+            const minDte = Math.min(...withUnderlying.map((o) => o.dte));
+            const near = withUnderlying.filter((o) => o.dte <= minDte + 3);
+            const pool = near.length > 0 ? near : withUnderlying;
+            const sortedUnderlyings = pool.map((o) => Number(o.underlyingPrice)).sort((a, b) => a - b);
+            const mid = Math.floor(sortedUnderlyings.length / 2);
+            const medianUnderlying =
+                sortedUnderlyings.length % 2 === 1
+                    ? sortedUnderlyings[mid]
+                    : 0.5 * (sortedUnderlyings[mid - 1] + sortedUnderlyings[mid]);
+            if (Number.isFinite(medianUnderlying) && medianUnderlying > 0) {
+                spotPrice = medianUnderlying as Usd;
+            }
+        }
     }
 
     return {

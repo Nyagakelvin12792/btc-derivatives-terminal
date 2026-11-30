@@ -1,8 +1,15 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type QueryClient } from '@tanstack/react-query';
 import { normalizeBinanceOrderBook } from './normalization';
+import {
+    computeHistoryPageEndTimes,
+    INTERVAL_SECONDS,
+    isAlignedBar,
+    mergeCandlesContiguously,
+    sanitizeAndSortCandles,
+} from './candle-continuity';
 import type {
     BinanceInterval,
     BinanceHistorySnapshot,
@@ -17,8 +24,12 @@ const REST_REFRESH_MS = 30_000;
 const STALE_AFTER_MS = 10_000;
 const MAX_RECONNECT_MS = 15_000;
 const HISTORY_PAGE_SIZE = 1_000;
-const HISTORY_BAR_TARGET = 10_000;
+const HISTORY_EXTRA_PAGES = 3;
+const HISTORY_BAR_TARGET = 4_000;
 const HISTORY_STALE_MS = 30 * 60_000;
+const GAP_FILL_COOLDOWN_MS = 4_000;
+const VISIBILITY_REFETCH_MS = 15_000;
+const EMPTY_BARS: BinanceMarketBar[] = [];
 
 function finite(value: unknown): number | null {
     const parsed = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN;
@@ -61,7 +72,7 @@ function parseCombinedMessage(raw: string): { stream: string; data: unknown; eve
     }
 }
 
-async function fetchMarketSnapshot(interval: BinanceInterval): Promise<BinanceMarketSnapshot> {
+export async function fetchMarketSnapshot(interval: BinanceInterval): Promise<BinanceMarketSnapshot> {
     const response = await fetch(`/api/binance/market?interval=${interval}&limit=${HISTORY_PAGE_SIZE}`, { cache: 'no-store' });
     if (!response.ok) throw new Error(`Binance market feed failed with ${response.status}`);
     const payload = await response.json() as BinanceMarketSnapshot;
@@ -71,26 +82,56 @@ async function fetchMarketSnapshot(interval: BinanceInterval): Promise<BinanceMa
     return payload;
 }
 
-async function fetchHistoricalCandles(interval: BinanceInterval, signal?: AbortSignal): Promise<BinanceMarketBar[]> {
-    const barsByTime = new Map<number, BinanceMarketBar>();
-    let endTime: number | null = null;
+export function prefetchBinanceMarketInterval(queryClient: QueryClient, interval: BinanceInterval): void {
+    void queryClient.prefetchQuery({
+        queryKey: ['binance-market', interval],
+        queryFn: () => fetchMarketSnapshot(interval),
+        staleTime: 10_000,
+    });
+}
 
-    while (barsByTime.size < HISTORY_BAR_TARGET) {
-        const query = new URLSearchParams({ interval, limit: String(Math.min(HISTORY_PAGE_SIZE, HISTORY_BAR_TARGET - barsByTime.size)) });
-        if (endTime !== null) query.set('endTime', String(endTime));
-        const response = await fetch(`/api/binance/history?${query}`, { cache: 'no-store', signal });
-        if (!response.ok) throw new Error(`Binance history feed failed with ${response.status}`);
-        const payload = await response.json() as BinanceHistorySnapshot;
-        if (payload.dataMode !== 'LIVE' || payload.source !== 'BINANCE_SPOT' || !Array.isArray(payload.candles)) {
-            throw new Error('Binance history feed returned an invalid contract');
+async function fetchHistoricalCandles(
+    interval: BinanceInterval,
+    earliestSnapshotSec: number,
+    signal?: AbortSignal,
+): Promise<BinanceMarketBar[]> {
+    const intervalSec = INTERVAL_SECONDS[interval];
+    const endTimes = computeHistoryPageEndTimes(earliestSnapshotSec, intervalSec, HISTORY_PAGE_SIZE, HISTORY_EXTRA_PAGES);
+    if (endTimes.length === 0) return [];
+
+    const results = await Promise.allSettled(
+        endTimes.map(async (endTime) => {
+            const query = new URLSearchParams({
+                interval,
+                limit: String(HISTORY_PAGE_SIZE),
+                endTime: String(endTime),
+            });
+            const response = await fetch(`/api/binance/history?${query}`, { cache: 'no-store', signal });
+            if (!response.ok) throw new Error(`Binance history feed failed with ${response.status}`);
+            const payload = await response.json() as BinanceHistorySnapshot;
+            if (payload.dataMode !== 'LIVE' || payload.source !== 'BINANCE_SPOT' || !Array.isArray(payload.candles)) {
+                throw new Error('Binance history feed returned an invalid contract');
+            }
+            return payload.candles;
+        }),
+    );
+
+    const collected: BinanceMarketBar[] = [];
+    let anySucceeded = false;
+    for (const res of results) {
+        // Stop at the first failed page so a transient middle-page error never introduces a 1,000-bar gap.
+        if (res.status !== 'fulfilled') break;
+        anySucceeded = true;
+        for (const bar of res.value) {
+            collected.push(bar);
         }
-        payload.candles.forEach((bar) => barsByTime.set(bar.time, bar));
-        if (!payload.candles.length || payload.nextEndTime === null || payload.nextEndTime === endTime) break;
-        endTime = payload.nextEndTime;
-        if (payload.candles.length < Number(query.get('limit'))) break;
     }
 
-    return [...barsByTime.values()].sort((left, right) => left.time - right.time).slice(-HISTORY_BAR_TARGET);
+    if (!anySucceeded) {
+        throw new Error('All Binance history page requests failed');
+    }
+
+    return sanitizeAndSortCandles(collected, intervalSec, HISTORY_BAR_TARGET);
 }
 
 export interface BinanceMarketFeed {
@@ -104,52 +145,101 @@ export interface BinanceMarketFeed {
     historyBarCount: number;
     historyTarget: number;
     historyLoading: boolean;
+    isSwitchingInterval: boolean;
+    gapCount: number;
     isError: boolean;
 }
 
 export function useBinanceMarketFeed(interval: BinanceInterval, enabled: boolean): BinanceMarketFeed {
+    const intervalSec = INTERVAL_SECONDS[interval];
+
     const query = useQuery({
         queryKey: ['binance-market', interval],
         queryFn: () => fetchMarketSnapshot(interval),
         enabled,
         refetchInterval: enabled ? REST_REFRESH_MS : false,
         staleTime: 2_000,
+        gcTime: 10 * 60_000,
         retry: 2,
     });
+
+    const earliestSnapshotSec = useMemo(() => {
+        const snapshotCandles = query.data?.candles;
+        if (!snapshotCandles || snapshotCandles.length === 0) return null;
+        return snapshotCandles[0].time;
+    }, [query.data?.candles]);
+
+    const earliestBucket = earliestSnapshotSec !== null
+        ? Math.floor(earliestSnapshotSec / (intervalSec * 50))
+        : null;
+
     const historyQuery = useQuery({
-        queryKey: ['binance-history', interval, HISTORY_BAR_TARGET],
-        queryFn: ({ signal }) => fetchHistoricalCandles(interval, signal),
-        enabled,
+        queryKey: ['binance-history', interval, HISTORY_BAR_TARGET, earliestBucket],
+        queryFn: ({ signal }) => fetchHistoricalCandles(interval, earliestSnapshotSec!, signal),
+        enabled: enabled && earliestSnapshotSec !== null,
         staleTime: HISTORY_STALE_MS,
         gcTime: HISTORY_STALE_MS * 2,
         refetchOnWindowFocus: false,
         retry: 1,
     });
+
     const [streamBars, setStreamBars] = useState<{ interval: BinanceInterval; bars: BinanceMarketBar[] }>({ interval, bars: [] });
     const [streamBook, setStreamBook] = useState<{ interval: BinanceInterval; book: BinanceOrderBook } | null>(null);
     const [socketStatus, setSocketStatus] = useState<{ interval: BinanceInterval; state: MarketFeedState }>({ interval, state: 'OFFLINE' });
     const [latencyMs, setLatencyMs] = useState<number | null>(null);
     const [lastEventAt, setLastEventAt] = useState<number | null>(null);
 
+    const queryRefetchRef = useRef(query.refetch);
+    queryRefetchRef.current = query.refetch;
+    const lastGapRefetchMsRef = useRef(0);
+
     const pendingSocketRef = useRef<{
+        interval: BinanceInterval;
         bar: BinanceMarketBar | null;
         book: BinanceOrderBook | null;
         latencyMs: number | null;
         lastEventAt: number | null;
         dirty: boolean;
-    }>({ bar: null, book: null, latencyMs: null, lastEventAt: null, dirty: false });
+    }>({ interval, bar: null, book: null, latencyMs: null, lastEventAt: null, dirty: false });
 
     useEffect(() => {
+        pendingSocketRef.current = {
+            interval,
+            bar: null,
+            book: null,
+            latencyMs: null,
+            lastEventAt: null,
+            dirty: false,
+        };
         if (!enabled) return;
 
         let stopped = false;
+        let hasConnectedOnce = false;
         let socket: WebSocket | null = null;
         let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
         let attempt = 0;
+        let lastHiddenAtMs: number | null = null;
+        const expectedKlineStream = `btcusdt@kline_${interval}`;
+
+        const onVisibilityChange = () => {
+            if (typeof document === 'undefined') return;
+            if (document.visibilityState === 'hidden') {
+                lastHiddenAtMs = Date.now();
+            } else if (document.visibilityState === 'visible' && lastHiddenAtMs !== null) {
+                const hiddenDuration = Date.now() - lastHiddenAtMs;
+                lastHiddenAtMs = null;
+                if (hiddenDuration > VISIBILITY_REFETCH_MS) {
+                    void queryRefetchRef.current();
+                }
+            }
+        };
+        if (typeof document !== 'undefined') {
+            document.addEventListener('visibilitychange', onVisibilityChange);
+        }
 
         const flushInterval = setInterval(() => {
             const p = pendingSocketRef.current;
-            if (!p.dirty || stopped) return;
+            if (!p.dirty || stopped || p.interval !== interval) return;
             p.dirty = false;
             if (p.lastEventAt !== null) setLastEventAt(p.lastEventAt);
             if (p.latencyMs !== null) setLatencyMs(p.latencyMs);
@@ -159,7 +249,7 @@ export function useBinanceMarketFeed(interval: BinanceInterval, enabled: boolean
                 setStreamBars((current) => {
                     const prevBars = current.interval === interval ? current.bars : [];
                     const previous = prevBars[prevBars.length - 1];
-                    if (!previous || previous.time < bar.time) return { interval, bars: [...prevBars.slice(-3), bar] };
+                    if (!previous || previous.time < bar.time) return { interval, bars: [...prevBars.slice(-63), bar] };
                     if (previous.time === bar.time) return { interval, bars: [...prevBars.slice(0, -1), bar] };
                     return current;
                 });
@@ -174,24 +264,33 @@ export function useBinanceMarketFeed(interval: BinanceInterval, enabled: boolean
         const connect = () => {
             if (stopped) return;
             setSocketStatus((prev) => (prev.interval === interval && prev.state === 'CONNECTING' ? prev : { interval, state: 'CONNECTING' }));
-            socket = new WebSocket(`wss://stream.binance.com:9443/stream?streams=btcusdt@kline_${interval}/btcusdt@depth20`);
+            socket = new WebSocket(`wss://stream.binance.com:9443/stream?streams=${expectedKlineStream}/btcusdt@depth20`);
             socket.onopen = () => {
                 attempt = 0;
+                const isReconnect = hasConnectedOnce;
+                hasConnectedOnce = true;
                 setSocketStatus((prev) => (prev.interval === interval && prev.state === 'LIVE' ? prev : { interval, state: 'LIVE' }));
+                if (isReconnect) {
+                    void queryRefetchRef.current();
+                }
             };
             socket.onmessage = (message) => {
+                if (stopped) return;
                 const combined = parseCombinedMessage(String(message.data));
                 if (!combined) return;
-                const receivedAt = Date.now();
                 const p = pendingSocketRef.current;
+                if (p.interval !== interval) return;
+                const receivedAt = Date.now();
                 p.lastEventAt = receivedAt;
                 p.latencyMs = combined.eventTime === null ? null : Math.max(0, receivedAt - combined.eventTime);
                 p.dirty = true;
                 setSocketStatus((prev) => (prev.interval === interval && prev.state === 'LIVE' ? prev : { interval, state: 'LIVE' }));
 
-                if (combined.stream.includes('@kline_')) {
+                if (combined.stream === expectedKlineStream) {
                     const bar = parseKlineEvent(combined.data);
-                    if (bar) p.bar = bar;
+                    if (bar && isAlignedBar(bar, intervalSec)) {
+                        p.bar = bar;
+                    }
                 } else if (combined.stream.includes('@depth20')) {
                     try {
                         p.book = normalizeBinanceOrderBook(combined.data);
@@ -222,33 +321,45 @@ export function useBinanceMarketFeed(interval: BinanceInterval, enabled: boolean
 
         return () => {
             stopped = true;
+            pendingSocketRef.current = {
+                interval,
+                bar: null,
+                book: null,
+                latencyMs: null,
+                lastEventAt: null,
+                dirty: false,
+            };
+            if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', onVisibilityChange);
+            }
             clearInterval(flushInterval);
             clearInterval(staleTimer);
             if (reconnectTimer) clearTimeout(reconnectTimer);
             socket?.close();
         };
-    }, [enabled, interval]);
+    }, [enabled, interval, intervalSec]);
 
     const baseCandles = useMemo(() => {
-        const barsByTime = new Map((historyQuery.data ?? []).map((bar) => [bar.time, bar]));
-        for (const bar of query.data?.candles ?? []) barsByTime.set(bar.time, bar);
-        return [...barsByTime.values()].sort((left, right) => left.time - right.time).slice(-HISTORY_BAR_TARGET);
-    }, [historyQuery.data, query.data?.candles]);
+        return sanitizeAndSortCandles(
+            [...(historyQuery.data ?? []), ...(query.data?.candles ?? [])],
+            intervalSec,
+            HISTORY_BAR_TARGET,
+        );
+    }, [historyQuery.data, intervalSec, query.data?.candles]);
 
-    const candles = useMemo(() => {
-        if (streamBars.interval !== interval || streamBars.bars.length === 0) return baseCandles;
-        if (baseCandles.length === 0) return [...streamBars.bars];
-        const next = baseCandles.slice();
-        for (const incoming of streamBars.bars) {
-            const lastIdx = next.length - 1;
-            if (lastIdx >= 0 && next[lastIdx].time === incoming.time) {
-                next[lastIdx] = incoming;
-            } else if (lastIdx < 0 || incoming.time > next[lastIdx].time) {
-                next.push(incoming);
-            }
-        }
-        return next.length > HISTORY_BAR_TARGET ? next.slice(-HISTORY_BAR_TARGET) : next;
-    }, [baseCandles, interval, streamBars]);
+    const { candles, needsGapFill, gapCount } = useMemo(() => {
+        const activeStreamBars = streamBars.interval === interval ? streamBars.bars : EMPTY_BARS;
+        return mergeCandlesContiguously(baseCandles, activeStreamBars, intervalSec, HISTORY_BAR_TARGET);
+    }, [baseCandles, interval, intervalSec, streamBars]);
+
+    useEffect(() => {
+        if (!enabled || !needsGapFill || query.isFetching) return;
+        const now = Date.now();
+        if (now - lastGapRefetchMsRef.current < GAP_FILL_COOLDOWN_MS) return;
+        lastGapRefetchMsRef.current = now;
+        void query.refetch();
+    }, [enabled, needsGapFill, query]);
+
     const book = streamBook?.interval === interval ? streamBook.book : query.data?.book ?? null;
     const ticker = query.data?.ticker ?? null;
     const effectiveLastEventAt = lastEventAt ?? (query.data ? Date.parse(query.data.timestamp) : null);
@@ -274,6 +385,8 @@ export function useBinanceMarketFeed(interval: BinanceInterval, enabled: boolean
         historyBarCount: candles.length,
         historyTarget: HISTORY_BAR_TARGET,
         historyLoading: historyQuery.isFetching,
+        isSwitchingInterval: enabled && candles.length === 0 && (query.isFetching || historyQuery.isFetching),
+        gapCount,
         isError: query.isError && candles.length === 0,
     };
 }

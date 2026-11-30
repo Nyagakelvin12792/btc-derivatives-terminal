@@ -39,15 +39,15 @@ export default function StrikeSliceChart({
 
         return {
             strike,
-            gex: totalGex / surfaceGrid.length,
-            vanna: totalVanna / surfaceGrid.length,
-            charm: totalCharm / surfaceGrid.length,
+            gex: totalGex,
+            vanna: totalVanna,
+            charm: totalCharm,
         };
     });
 
-    const gexMax = scales?.gexMax || 8e9;
-    const vannaMax = scales?.vannaMax || 1e9;
-    const charmMax = scales?.charmMax || 5e8;
+    const gexMax = Math.max(scales?.gexMax || 1, ...aggregatedData.map((d) => Math.abs(d.gex)));
+    const vannaMax = Math.max(scales?.vannaMax || 1, ...aggregatedData.map((d) => Math.abs(d.vanna)));
+    const charmMax = Math.max(scales?.charmMax || 1, ...aggregatedData.map((d) => Math.abs(d.charm)));
 
     const CHART_HEIGHT = 90;
     const CHART_WIDTH = 260;

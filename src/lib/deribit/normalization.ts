@@ -33,6 +33,7 @@ const INSTRUMENT_RE = /^BTC-(\d{1,2}[A-Z]{3}\d{2})-(\d+(?:\.\d+)?)-(C|P)$/;
 const MIN_USD_PRICE = 1;
 const MAX_USD_PRICE = 10_000_000;
 const MAX_BTC_AMOUNT = 21_000_000;
+const MIN_DTE_DAYS = 15 / 1440;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -235,7 +236,7 @@ function normalizeDeribitOption(
         const msDiff = parsed.expiryDate.getTime() - now.getTime();
         if (msDiff <= 0) return null;
 
-        const dte = Math.max(0.1, msDiff / (1000 * 60 * 60 * 24));
+        const dte = Math.max(MIN_DTE_DAYS, msDiff / (1000 * 60 * 60 * 24));
         const ivPercent = item.markIv === null ? 50 : clamp(item.markIv, 5, 300);
         const ivDecimal = ivPercent / 100;
 

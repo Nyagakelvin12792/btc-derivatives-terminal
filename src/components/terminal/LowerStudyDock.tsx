@@ -136,7 +136,7 @@ export default function LowerStudyDock({
                     className={cn(
                         'flex h-6 items-center gap-1 rounded border px-2 text-[9px] font-semibold transition-colors',
                         studyPaneOpen
-                            ? 'border-[#2b3b50] bg-[#0c141f] text-zinc-300 hover:border-cyan-400/40 hover:text-zinc-100'
+                            ? 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-cyan-400/40'
                             : 'border-cyan-400/35 bg-cyan-400/10 text-cyan-200 hover:bg-cyan-400/15',
                     )}
                 >

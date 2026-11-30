@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
@@ -73,7 +74,7 @@ import type { WorkspaceTab } from '../../lib/dashboard/types';
 import { useShallow } from 'zustand/react/shallow';
 import { useTerminalStore, useUx21Store } from '../../lib/dashboard/store';
 import { cn } from '../../lib/ui/cn';
-import { useBinanceMarketFeed } from '../../lib/binance/use-market-feed';
+import { prefetchBinanceMarketInterval, useBinanceMarketFeed } from '../../lib/binance/use-market-feed';
 import { useBinanceLiquidityHeatmap } from '../../lib/binance/use-liquidity-heatmap';
 import { useBinanceAggregateTradeCapture } from '../../lib/orderflow/use-aggregate-trade-capture';
 import { useNetDrift } from '../../lib/options/use-net-drift';
@@ -218,7 +219,19 @@ function OptionsContent({ metrics, data, isError }: { metrics: MarketMetrics; da
     </div>;
 }
 
+const UtcClock = React.memo(function UtcClock() {
+    const [utcNow, setUtcNow] = useState('--:--:--');
+    useEffect(() => {
+        const updateClock = () => setUtcNow(new Date().toISOString().slice(11, 19));
+        updateClock();
+        const timer = window.setInterval(updateClock, 1000);
+        return () => window.clearInterval(timer);
+    }, []);
+    return <span className="hidden sm:inline">UTC {utcNow}</span>;
+});
+
 export default function MarketTerminal({ data, isError, trueFlowSnapshot }: MarketTerminalProps) {
+    const queryClient = useQueryClient();
     const [paletteOpen, setPaletteOpen] = useState(false);
     const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
     const [savedAt, setSavedAt] = useState<string | null>(null);
@@ -246,7 +259,6 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
     const [showSessionHighLowLines, setShowSessionHighLowLines] = useState(false);
     const [showSessionOpeningRange, setShowSessionOpeningRange] = useState(false);
     const [selectedExpiryOverride, setSelectedExpiryOverride] = useState<string | null>(null);
-    const [utcNow, setUtcNow] = useState('--:--:--');
     const riskSettings = useSyncExternalStore(
         subscribePersistedRiskSettings,
         readPersistedRiskSettings,
@@ -410,13 +422,6 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         return () => window.removeEventListener('keydown', handler);
     }, [toggleRiskDrawer]);
 
-    useEffect(() => {
-        const updateClock = () => setUtcNow(new Date().toISOString().slice(11, 19));
-        updateClock();
-        const timer = window.setInterval(updateClock, 1000);
-        return () => window.clearInterval(timer);
-    }, []);
-
     const isLiveOptionsUnavailable = dataMode === 'LIVE' && (isError || data.dataMode !== 'LIVE');
 
     const effectiveOptionsData = useMemo<TerrainDataContractV2>(() => {
@@ -562,7 +567,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             coverageStart: marketFeed.lastEventAt,
             coverageEnd: marketFeed.lastEventAt,
             sequenceState: marketFeed.state === 'CONNECTING' ? 'BUFFERING' : marketFeed.state,
-            gapCount: 0,
+            gapCount: marketFeed.gapCount,
             precision: 'BAR',
             approximation: 'BAR_DERIVED',
         });
@@ -675,7 +680,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                 coverage: createCaptureCoverageV1({ ...offlineCoverage('ORDERFLOW_DERIVED', 'STRUCTURAL'), dataMode: 'SHADOW', source: 'UX16_FIXTURE' }),
             },
         ];
-    }, [activeTrueFlow, aggregateTradeFeed.capability, aggregateTradeFeed.coverage, aggregateTradeFeed.error, aggregateTradeFeed.stats.acceptedCount, data.dataMode, data.timestamp, dataMode, isError, liquidityFeed.coverage.endedAt, liquidityFeed.coverage.startedAt, liquidityFeed.sequence.gapCount, liquidityFeed.sequence.lastEventTime, liquidityFeed.sequence.state, marketFeed.lastEventAt, marketFeed.latencyMs, marketFeed.state, timeframe]);
+    }, [activeTrueFlow, aggregateTradeFeed.capability, aggregateTradeFeed.coverage, aggregateTradeFeed.error, aggregateTradeFeed.stats.acceptedCount, data.dataMode, data.timestamp, dataMode, isError, liquidityFeed.coverage.endedAt, liquidityFeed.coverage.startedAt, liquidityFeed.sequence.gapCount, liquidityFeed.sequence.lastEventTime, liquidityFeed.sequence.state, marketFeed.gapCount, marketFeed.lastEventAt, marketFeed.latencyMs, marketFeed.state, timeframe]);
 
     return (
         <Tooltip.Provider delayDuration={300}>
@@ -891,7 +896,13 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                             <button
                                 key={item}
                                 type="button"
-                                onClick={() => setTimeframe(item)}
+                                onClick={() => startTransition(() => setTimeframe(item))}
+                                onMouseEnter={() => {
+                                    if (dataMode === 'LIVE') prefetchBinanceMarketInterval(queryClient, BINANCE_INTERVALS[item]);
+                                }}
+                                onFocus={() => {
+                                    if (dataMode === 'LIVE') prefetchBinanceMarketInterval(queryClient, BINANCE_INTERVALS[item]);
+                                }}
                                 className={cn('h-6 min-w-8 px-2 text-[10px] text-[var(--text-secondary)] transition-colors', timeframe === item && 'bg-[var(--bg-elevated)] text-[var(--accent)] font-bold')}
                             >
                                 {item}
@@ -1315,7 +1326,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                     </div>
                     <div className="flex items-center gap-3">
                         <a href="/project-control" className="text-[#8390A0] hover:text-[#D8DEE8]">PROJECT CONTROL</a>
-                        <span className="hidden sm:inline">UTC {utcNow}</span>
+                        <UtcClock />
                         <span className="hidden lg:inline">Latency {marketFeed.latencyMs === null ? '—' : `${marketFeed.latencyMs} ms`}</span>
                         <button type="button" onClick={saveLayout} className="hover:text-[#D8DEE8] transition-colors">SAVE LAYOUT</button>
                         {savedAt && <span className="hidden text-[#2CC7A0] xl:inline">Saved {savedAt}</span>}

@@ -74,21 +74,28 @@ export interface IvWallHistoricalAnalysisV1 {
 export function buildIvWallSnapshotFromContract(
     contract: TerrainDataContractV2,
     dteBucket = '14D',
+    anchorPrice?: number,
 ): IvWallSnapshotV1 {
     const spot = Math.max(1, contract?.spotPrice || 68000);
+    const refPrice = anchorPrice && Number.isFinite(anchorPrice) && anchorPrice > 0 ? anchorPrice : spot;
     const flatCells = (contract?.surfaceGrid ?? []).flat().filter((c) => c && c.observed);
     const contracts: readonly TerrainKeyContract[] = contract?.keyContracts ?? [];
 
-    // ATM IV = OI-weighted average IV across observed strikes nearest spot
+    // ATM IV = true OI-weighted average IV across observed strikes nearest spot
     const nearSpotCells = [...flatCells]
         .sort((a, b) => Math.abs(a.strike - spot) - Math.abs(b.strike - spot))
         .slice(0, 10)
         .filter((c) => c.iv !== null && Number.isFinite(c.iv));
 
+    const positiveOiTotal = nearSpotCells.reduce(
+        (sum, c) => sum + (Number.isFinite(c.openInterestBtc) && c.openInterestBtc > 0 ? c.openInterestBtc : 0),
+        0,
+    );
     let ivWeightedSum = 0;
     let ivWeightSum = 0;
     for (const c of nearSpotCells) {
-        const w = Math.max(1, c.openInterestBtc);
+        const w = positiveOiTotal > 0 ? Math.max(0, c.openInterestBtc) : 1;
+        if (w <= 0) continue;
         ivWeightedSum += (c.iv ?? 55) * w;
         ivWeightSum += w;
     }
@@ -129,18 +136,18 @@ export function buildIvWallSnapshotFromContract(
     const termStructurePct = Number((farIv - shortIv).toFixed(2));
 
     // Dominant Call / Put IV Walls = strike maximizing GEX magnitude + OI weight
-    const targetDteDays = dteBucket === '0-2D' ? 2 : dteBucket === '7D' ? 7 : dteBucket === '30D' ? 30 : 14;
-    const expectedMove1SigmaUsd = Number((spot * (atmIvPct / 100) * Math.sqrt(targetDteDays / 365)).toFixed(2));
+    const targetDteDays = resolveDteHorizonDays(dteBucket);
+    const expectedMove1SigmaUsd = Number((refPrice * (atmIvPct / 100) * Math.sqrt(targetDteDays / 365)).toFixed(2));
     const expectedMove2SigmaUsd = Number((expectedMove1SigmaUsd * 2).toFixed(2));
 
     const callWallStrike =
         contract?.keyLevels?.callWall?.strike ||
         contract?.summary?.topPositiveGexStrike ||
-        Math.round((spot + expectedMove1SigmaUsd) / 500) * 500;
+        Math.round((refPrice + expectedMove1SigmaUsd) / 500) * 500;
     const putWallStrike =
         contract?.keyLevels?.putWall?.strike ||
         contract?.summary?.topNegativeGexStrike ||
-        Math.round((spot - expectedMove1SigmaUsd) / 500) * 500;
+        Math.round((refPrice - expectedMove1SigmaUsd) / 500) * 500;
 
     const callWallOiBtc = flatCells
         .filter((c: TerrainSurfaceCell) => c.strike === callWallStrike)
@@ -154,17 +161,17 @@ export function buildIvWallSnapshotFromContract(
         timestampMs: Number.isFinite(parsedTs) ? parsedTs : Date.now(),
         dteBucket,
         spotPrice: spot,
-        forwardPrice: spot,
+        forwardPrice: refPrice,
         atmIvPct,
         callIvWall: callWallStrike,
         putIvWall: putWallStrike,
         gammaFlip: contract?.keyLevels?.gammaFlip?.strike || contract?.summary?.gammaFlip || spot,
         expectedMove1SigmaUsd,
         expectedMove2SigmaUsd,
-        upper1Sigma: Number((spot + expectedMove1SigmaUsd).toFixed(2)),
-        lower1Sigma: Number((spot - expectedMove1SigmaUsd).toFixed(2)),
-        upper2Sigma: Number((spot + expectedMove2SigmaUsd).toFixed(2)),
-        lower2Sigma: Number((spot - expectedMove2SigmaUsd).toFixed(2)),
+        upper1Sigma: Number((refPrice + expectedMove1SigmaUsd).toFixed(2)),
+        lower1Sigma: Number((refPrice - expectedMove1SigmaUsd).toFixed(2)),
+        upper2Sigma: Number((refPrice + expectedMove2SigmaUsd).toFixed(2)),
+        lower2Sigma: Number((refPrice - expectedMove2SigmaUsd).toFixed(2)),
         netGex: contract?.summary?.netGex ?? 0,
         netVanna: contract?.summary?.totalVannaExposure ?? 0,
         netCharm: contract?.summary?.totalCharmExposure ?? 0,
@@ -185,6 +192,8 @@ export function buildIvWallSnapshotFromContract(
 
 export function resolveDteHorizonDays(dteBucket: string): number {
     switch (dteBucket.toUpperCase()) {
+        case '0-2D':
+            return 2;
         case '0DTE':
         case '1D':
             return 1;
@@ -259,6 +268,63 @@ export function buildHistoricalDvolCorridor(
 }
 
 /**
+ * Calibrates a 30D historical Deribit DVOL +-1 sigma corridor onto the active DTE bucket's
+ * term-structure IV regime and locks the current UTC day's corridor boundaries identically
+ * to the live `upper1Sigma` / `lower1Sigma` levels so historical and current IV lines converge.
+ */
+export function calibrateHistoricalDvolCorridorToLive(
+    corridor: readonly HistoricalDvolPoint[],
+    liveSnapshot: Pick<IvWallSnapshotV1, 'atmIvPct' | 'upper1Sigma' | 'lower1Sigma' | 'spotPrice' | 'dteBucket'>,
+    latestBarMs?: number,
+): HistoricalDvolPoint[] {
+    if (corridor.length === 0) return [];
+    const latestDvol = corridor[corridor.length - 1]?.dvolPct ?? 0;
+    const rawRatio = latestDvol > 0 && liveSnapshot.atmIvPct > 0 ? liveSnapshot.atmIvPct / latestDvol : 1;
+    const volRatio = Math.min(2.0, Math.max(0.5, rawRatio));
+
+    const targetTs = latestBarMs && Number.isFinite(latestBarMs)
+        ? latestBarMs
+        : corridor[corridor.length - 1].timestampMs;
+    const dtCurrent = new Date(targetTs);
+    const currentDayKey = `${dtCurrent.getUTCFullYear()}-${dtCurrent.getUTCMonth()}-${dtCurrent.getUTCDate()}`;
+
+    const calibrated: HistoricalDvolPoint[] = corridor.map((pt) => {
+        const dt = new Date(pt.timestampMs);
+        const dayKey = `${dt.getUTCFullYear()}-${dt.getUTCMonth()}-${dt.getUTCDate()}`;
+        if (dayKey === currentDayKey) {
+            return {
+                ...pt,
+                dvolPct: Number((pt.dvolPct * volRatio).toFixed(2)),
+                upper1Sigma: liveSnapshot.upper1Sigma,
+                lower1Sigma: liveSnapshot.lower1Sigma,
+            };
+        }
+        const rawEm = Math.max(0, pt.upper1Sigma - pt.referenceSpot);
+        const scaledEm = rawEm * volRatio;
+        return {
+            ...pt,
+            dvolPct: Number((pt.dvolPct * volRatio).toFixed(2)),
+            upper1Sigma: Number((pt.referenceSpot + scaledEm).toFixed(2)),
+            lower1Sigma: Number((pt.referenceSpot - scaledEm).toFixed(2)),
+        };
+    });
+
+    const lastPt = calibrated[calibrated.length - 1];
+    if (latestBarMs && Number.isFinite(latestBarMs) && lastPt && latestBarMs > lastPt.timestampMs) {
+        calibrated.push({
+            timestampMs: latestBarMs,
+            dvolPct: Number((liveSnapshot.atmIvPct || lastPt.dvolPct).toFixed(2)),
+            referenceSpot: lastPt.referenceSpot,
+            upper1Sigma: liveSnapshot.upper1Sigma,
+            lower1Sigma: liveSnapshot.lower1Sigma,
+            horizonDays: lastPt.horizonDays,
+        });
+    }
+
+    return calibrated;
+}
+
+/**
  * Detects discrete Call/Put OI wall strike migrations across recorded snapshots.
  */
 export function detectObservedWallShifts(
@@ -267,10 +333,12 @@ export function detectObservedWallShifts(
     if (snapshots.length < 2) return [];
     const sorted = [...snapshots].sort((a, b) => a.timestampMs - b.timestampMs);
     const shifts: IvWallShiftEventV1[] = [];
+    const MAX_CONTIGUOUS_GAP_MS = 12 * 3_600_000;
 
     for (let i = 1; i < sorted.length; i++) {
         const prev = sorted[i - 1];
         const curr = sorted[i];
+        if (curr.timestampMs - prev.timestampMs > MAX_CONTIGUOUS_GAP_MS) continue;
         if (curr.callIvWall > 0 && prev.callIvWall > 0 && curr.callIvWall !== prev.callIvWall) {
             shifts.push({
                 timestampMs: curr.timestampMs,
@@ -334,6 +402,8 @@ export function analyzeIvWallReactions(
     let dvolIdx = 0;
     let lastCallEventBar = -10;
     let lastPutEventBar = -10;
+    const MAX_OBSERVED_SNAPSHOT_STALENESS_MS = 12 * 3_600_000;
+    const MIN_EVENT_COOLDOWN_BARS = 6;
 
     for (let i = 0; i < bars.length - 2; i++) {
         const bar = bars[i];
@@ -344,7 +414,11 @@ export function analyzeIvWallReactions(
             snapIdx++;
         }
         const activeSnap = sortedSnaps[snapIdx];
-        const hasObservedSnapForBar = Boolean(activeSnap && activeSnap.timestampMs <= barMs);
+        const hasObservedSnapForBar = Boolean(
+            activeSnap &&
+                activeSnap.timestampMs <= barMs &&
+                barMs - activeSnap.timestampMs <= MAX_OBSERVED_SNAPSHOT_STALENESS_MS,
+        );
 
         while (dvolIdx + 1 < sortedDvol.length && sortedDvol[dvolIdx + 1].timestampMs <= barMs) {
             dvolIdx++;
@@ -353,7 +427,7 @@ export function analyzeIvWallReactions(
         const hasDvolForBar = Boolean(activeDvol && activeDvol.timestampMs <= barMs);
 
         if (hasObservedSnapForBar && activeSnap) {
-            if (activeSnap.callIvWall > 0 && bar.high >= activeSnap.callIvWall * 0.999 && i - lastCallEventBar >= 2) {
+            if (activeSnap.callIvWall > 0 && bar.high >= activeSnap.callIvWall * 0.999 && i - lastCallEventBar >= MIN_EVENT_COOLDOWN_BARS) {
                 const held = bar.close < activeSnap.callIvWall && nextClose <= activeSnap.callIvWall;
                 const swept = bar.high > activeSnap.callIvWall && bar.close < activeSnap.callIvWall;
                 const reaction: IvWallReactionType = held
@@ -375,7 +449,7 @@ export function analyzeIvWallReactions(
                     movePct: Number((((nextClose - activeSnap.callIvWall) / activeSnap.callIvWall) * 100).toFixed(2)),
                     source: 'OBSERVED_OI',
                 });
-            } else if (activeSnap.putIvWall > 0 && bar.low <= activeSnap.putIvWall * 1.001 && i - lastPutEventBar >= 2) {
+            } else if (activeSnap.putIvWall > 0 && bar.low <= activeSnap.putIvWall * 1.001 && i - lastPutEventBar >= MIN_EVENT_COOLDOWN_BARS) {
                 const held = bar.close > activeSnap.putIvWall && nextClose >= activeSnap.putIvWall;
                 const swept = bar.low < activeSnap.putIvWall && bar.close > activeSnap.putIvWall;
                 const reaction: IvWallReactionType = held
@@ -399,7 +473,7 @@ export function analyzeIvWallReactions(
                 });
             }
         } else if (hasDvolForBar && activeDvol) {
-            if (activeDvol.upper1Sigma > 0 && bar.high >= activeDvol.upper1Sigma * 0.9985 && i - lastCallEventBar >= 3) {
+            if (activeDvol.upper1Sigma > 0 && bar.high >= activeDvol.upper1Sigma * 0.9985 && i - lastCallEventBar >= MIN_EVENT_COOLDOWN_BARS) {
                 const held = bar.close < activeDvol.upper1Sigma && nextClose <= activeDvol.upper1Sigma;
                 const swept = bar.high > activeDvol.upper1Sigma && bar.close < activeDvol.upper1Sigma;
                 const reaction: IvWallReactionType = held
@@ -421,7 +495,7 @@ export function analyzeIvWallReactions(
                     movePct: Number((((nextClose - activeDvol.upper1Sigma) / activeDvol.upper1Sigma) * 100).toFixed(2)),
                     source: 'DVOL_CORRIDOR',
                 });
-            } else if (activeDvol.lower1Sigma > 0 && bar.low <= activeDvol.lower1Sigma * 1.0015 && i - lastPutEventBar >= 3) {
+            } else if (activeDvol.lower1Sigma > 0 && bar.low <= activeDvol.lower1Sigma * 1.0015 && i - lastPutEventBar >= MIN_EVENT_COOLDOWN_BARS) {
                 const held = bar.close > activeDvol.lower1Sigma && nextClose >= activeDvol.lower1Sigma;
                 const swept = bar.low < activeDvol.lower1Sigma && bar.close > activeDvol.lower1Sigma;
                 const reaction: IvWallReactionType = held

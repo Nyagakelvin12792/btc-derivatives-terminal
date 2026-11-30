@@ -29,7 +29,7 @@ export default function DealerEnvironmentSummary({ summary, onSelectStrike }: De
                     {/* Net GEX */}
                     <div className="flex items-center justify-between py-0.5">
                         <span className="text-zinc-400">Net GEX</span>
-                        <span className="font-bold text-emerald-400">
+                        <span className={`font-bold ${summary.netGex >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                             {formatGex(summary.netGex)}
                         </span>
                     </div>

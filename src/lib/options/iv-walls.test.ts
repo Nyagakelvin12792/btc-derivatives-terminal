@@ -4,7 +4,9 @@ import {
     analyzeIvWallReactions,
     buildHistoricalDvolCorridor,
     buildIvWallSnapshotFromContract,
+    calibrateHistoricalDvolCorridorToLive,
     detectObservedWallShifts,
+    resolveDteHorizonDays,
 } from './iv-walls';
 
 describe('Black-76 IV Walls & Historical Reaction Tracker (UX21 / M-6)', () => {
@@ -72,5 +74,66 @@ describe('Black-76 IV Walls & Historical Reaction Tracker (UX21 / M-6)', () => {
         expect(hybrid.totalTests).toBeGreaterThanOrEqual(1);
         expect(hybrid.events[0]?.source).toBe('DVOL_CORRIDOR');
         expect(hybrid.reactionsSource).toBe('DVOL_CORRIDOR');
+    });
+
+    it('aligns DTE horizons between snapshot and DVOL corridor, calibrates current day to $0.00 delta, and weights ATM IV by true OI', () => {
+        const now = new Date(Date.UTC(2026, 10, 26, 12, 0, 0));
+        const contract = buildDemoTerrainDataContract(96_000, now);
+
+        // Verify ALL uses same horizon (2D) as resolveDteHorizonDays('ALL') rather than 14D
+        expect(resolveDteHorizonDays('0-2D')).toBe(2);
+        expect(resolveDteHorizonDays('ALL')).toBe(2);
+        const snapAll = buildIvWallSnapshotFromContract(contract, 'ALL');
+        const snap14 = buildIvWallSnapshotFromContract(contract, '14D');
+        expect(snapAll.expectedMove1SigmaUsd).toBeLessThan(snap14.expectedMove1SigmaUsd);
+        const expectedRatio = Math.sqrt(14 / 2);
+        expect(snap14.expectedMove1SigmaUsd / snapAll.expectedMove1SigmaUsd).toBeCloseTo(expectedRatio, 1);
+
+        // Anchor to today's UTC open and verify calibrated historical DVOL corridor converges to $0.00 on current day
+        const day0 = Date.UTC(2026, 10, 25, 0, 0, 0);
+        const day1 = Date.UTC(2026, 10, 26, 0, 0, 0);
+        const todayOpen = 95_200;
+        const liveAnchored = buildIvWallSnapshotFromContract(contract, 'ALL', todayOpen);
+        const rawBars = [
+            { time: day0 / 1000, open: 94_000, high: 94_500, low: 93_500, close: 94_200 },
+            { time: day1 / 1000, open: todayOpen, high: 96_200, low: 95_000, close: 96_000 },
+            { time: (day1 + 3_600_000) / 1000, open: 95_800, high: 96_400, low: 95_600, close: 96_000 },
+        ];
+        const dvol = [
+            { timestampMs: day0, close: 48 },
+            { timestampMs: day1, close: 49 },
+        ];
+        const rawCorridor = buildHistoricalDvolCorridor(rawBars, dvol, 'ALL');
+        const calibrated = calibrateHistoricalDvolCorridorToLive(rawCorridor, liveAnchored, (day1 + 3_600_000));
+        expect(calibrated.at(-1)?.upper1Sigma).toBe(liveAnchored.upper1Sigma);
+        expect(calibrated.at(-1)?.lower1Sigma).toBe(liveAnchored.lower1Sigma);
+
+        // Zero-OI strikes near spot must not dilute weighted ATM IV when OI-bearing strikes exist
+        const modifiedContract = structuredClone(contract);
+        const firstRow = modifiedContract.surfaceGrid[0];
+        if (firstRow) {
+            for (const cell of firstRow) {
+                cell.openInterestBtc = Math.abs(cell.strike - 96_000) <= 2000 ? 0 : cell.openInterestBtc;
+                if (Math.abs(cell.strike - 96_000) <= 2000) {
+                    cell.iv = 220; // Poison 0-OI strikes with extreme IV
+                }
+            }
+        }
+        const weightedSnap = buildIvWallSnapshotFromContract(modifiedContract, '7D');
+        expect(weightedSnap.atmIvPct).toBeLessThan(120);
+
+        // Stale observed OI snapshots (> 12h old) must fall back to DVOL instead of spamming stale wall reactions
+        const staleStart = Date.UTC(2026, 10, 20, 0, 0, 0);
+        const staleSnaps = [{ timestampMs: staleStart, callIvWall: 70_000, putIvWall: 60_000 }];
+        const staleBars = Array.from({ length: 30 }, (_, i) => ({
+            time: (staleStart + i * 3_600_000) / 1000,
+            open: 59_000,
+            high: 59_500,
+            low: 58_500,
+            close: 59_000,
+        }));
+        const staleCheck = analyzeIvWallReactions(staleBars, staleSnaps);
+        // Only bars within the first 12h window (0..12) trigger once with 6-bar cooldown, not every 2h for 30h
+        expect(staleCheck.observedTests).toBeLessThanOrEqual(3);
     });
 });

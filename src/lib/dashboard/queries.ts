@@ -89,8 +89,8 @@ export function useTerrainQuery(
     return useQuery({
         queryKey: ['terrainData', dataMode, dteFilter, normalizedExpiry],
         queryFn: () => fetchTerrainData(dataMode, dteFilter, exactExpiry),
-        refetchInterval: dataMode === 'LIVE' ? 3000 : false,
-        staleTime: dataMode === 'LIVE' ? 2500 : Infinity,
+        refetchInterval: dataMode === 'LIVE' ? 12_000 : false,
+        staleTime: dataMode === 'LIVE' ? 10_000 : Infinity,
         retry: 1,
         refetchOnWindowFocus: dataMode === 'LIVE',
     });

@@ -3,7 +3,8 @@ import { fetchBinanceHistoryPage } from '@/lib/binance/client.server';
 import type { BinanceInterval } from '@/lib/binance/types';
 
 const ALLOWED_INTERVALS = new Set<BinanceInterval>(['1m', '5m', '15m', '1h', '4h', '1d']);
-const CACHE_CONTROL = 'public, max-age=10, s-maxage=60, stale-while-revalidate=300';
+const HISTORICAL_CACHE_CONTROL = 'public, max-age=10, s-maxage=60, stale-while-revalidate=300';
+const LIVE_HEAD_CACHE_CONTROL = 'public, max-age=1, s-maxage=2, stale-while-revalidate=4';
 
 export async function GET(request: NextRequest) {
     const intervalParam = request.nextUrl.searchParams.get('interval') ?? '1h';
@@ -30,5 +31,6 @@ export async function GET(request: NextRequest) {
             { status: 503, headers: { 'Cache-Control': 'no-store' } },
         );
     }
-    return NextResponse.json(page, { headers: { 'Cache-Control': CACHE_CONTROL } });
+    const cacheControl = endTime === undefined ? LIVE_HEAD_CACHE_CONTROL : HISTORICAL_CACHE_CONTROL;
+    return NextResponse.json(page, { headers: { 'Cache-Control': cacheControl } });
 }

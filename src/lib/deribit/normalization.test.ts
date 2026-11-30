@@ -198,4 +198,28 @@ describe('Deribit normalization', () => {
         expect(() => normalizeBookSummaryPayload({ result: {} })).toThrow(DeribitValidationError);
         expect(() => normalizeBookSummaryPayload(null)).toThrow(DeribitValidationError);
     });
+
+    it('preserves 30-minute 0DTE time-to-expiry precision and floors below 15 minutes', () => {
+        const thirtyMinExpiry = new Date(Date.UTC(2026, 0, 1, 8, 0, 0));
+        const thirtyMinBefore = new Date(thirtyMinExpiry.getTime() - 30 * 60_000);
+        const fiveMinBefore = new Date(thirtyMinExpiry.getTime() - 5 * 60_000);
+
+        const bookItems = normalizeBookSummaryPayload({
+            result: [
+                {
+                    instrument_name: 'BTC-1JAN26-68000-C',
+                    open_interest: 120,
+                    mark_iv: 65,
+                    volume: 10,
+                },
+            ],
+        });
+
+        const [opt30m] = normalizeDeribitOptions(bookItems, thirtyMinBefore);
+        const [opt5m] = normalizeDeribitOptions(bookItems, fiveMinBefore);
+
+        expect(opt30m.dte).toBeCloseTo(30 / 1440, 6);
+        expect(opt30m.dte).toBeLessThan(0.1);
+        expect(opt5m.dte).toBeCloseTo(15 / 1440, 6);
+    });
 });
