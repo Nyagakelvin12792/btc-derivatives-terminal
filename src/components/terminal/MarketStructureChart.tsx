@@ -96,6 +96,7 @@ import {
 } from '../../lib/indicators/avwap-state-machine';
 import { TIMEFRAME_SECONDS, type ChartTimeframe, type ChartTool } from './types';
 import ChartDrawingLayer from './ChartDrawingLayer';
+import ChartSimulatorPositionsOverlay, { type ChartSimulatorPositionsHandle } from './ChartSimulatorPositionsOverlay';
 import LiquidityHeatmapOverlay, {
     projectLiquidityHeatmapFrames,
     type LiquidityHeatmapCell,
@@ -180,6 +181,8 @@ import {
     type LowerStudySettings,
 } from './study-pane-settings';
 import { getVenueDisplayLabel } from '../../lib/binance/types';
+import { computeAvailableRiskAndSize } from '../../lib/simulator/prop-firm-engine';
+import { usePropSimulatorStore } from '../../lib/simulator/use-prop-simulator-store';
 
 type PriceSeries = ISeriesApi<'Candlestick'>;
 type LineSeriesApi = ISeriesApi<'Line'>;
@@ -232,6 +235,7 @@ interface MarketStructureChartProps {
     onPickReplayStartBar?: (timestampMs: number) => void;
     onActiveToolChange: (tool: ChartTool) => void;
     onOpenAmtGuide?: () => void;
+    onSimulatedTradePlaced?: (tab: 'POSITIONS' | 'ORDERS') => void;
     selectedDrawing?: DrawingObject | null;
     onSelectedDrawingChange?: (drawing: DrawingObject | null) => void;
     onRegisterPositionUpdater?: (updater: ((prices: PositionPrices, drawingId?: string) => void) | null) => void;
@@ -387,6 +391,7 @@ export default function MarketStructureChart({
     onPickReplayStartBar,
     onActiveToolChange,
     onOpenAmtGuide,
+    onSimulatedTradePlaced,
     onSelectedDrawingChange,
     onRegisterPositionUpdater,
     riskSettings: propRiskSettings,
@@ -435,6 +440,7 @@ export default function MarketStructureChart({
     const tpoDeltaCanvasRef = useRef<TpoAndDeltaHandle | null>(null);
     const sessionsCanvasRef = useRef<TradingSessionsOverlayHandle | null>(null);
     const amtStripRef = useRef<RightScaleAmtDeltaStripHandle | null>(null);
+    const simPositionsOverlayRef = useRef<ChartSimulatorPositionsHandle | null>(null);
     const amtDataRef = useRef<AmtDeltaTapeResult | null>(null);
     const initialZoomRevealDoneRef = useRef<boolean>(false);
     const zoomAnimRafRef = useRef<number | null>(null);
@@ -957,8 +963,22 @@ export default function MarketStructureChart({
         return built;
     }, [bars, cvdBars, dataMode, studySettings.style.downColor, studySettings.style.opacityPct, studySettings.style.upColor]);
     const liquidityLevels = useMemo(() => selectLiquidityLevels(marketFeed.book), [marketFeed.book]);
-    const rangeStartIndex = range ? nearestBarIndex(bars, range.startTime) : 0;
-    const rangeEndIndex = range ? nearestBarIndex(bars, range.endTime) : Math.max(0, bars.length - 1);
+    const barsFirstSec = bars.length > 0 ? Number(bars[0].time) : 0;
+    const barsLastSec = bars.length > 0 ? Number(bars[bars.length - 1].time) : 0;
+    const replayVpOutOfSpan =
+        replayActive &&
+        bars.length >= 2 &&
+        (!range || range.endTime < barsFirstSec || range.startTime > barsLastSec);
+    const rangeStartIndex = replayVpOutOfSpan
+        ? Math.max(0, bars.length - 60)
+        : range
+          ? nearestBarIndex(bars, range.startTime)
+          : 0;
+    const rangeEndIndex = replayVpOutOfSpan
+        ? Math.max(0, bars.length - 1)
+        : range
+          ? nearestBarIndex(bars, range.endTime)
+          : Math.max(0, bars.length - 1);
     const profileStartIndex = storeVpSettings.extendLeft ? 0 : Math.min(rangeStartIndex, rangeEndIndex);
     const profileEndIndex = storeVpSettings.extendRight ? Math.max(0, bars.length - 1) : Math.max(rangeStartIndex, rangeEndIndex);
     const selectedBarCount = bars.length ? profileEndIndex - profileStartIndex + 1 : 0;
@@ -966,22 +986,48 @@ export default function MarketStructureChart({
     const vpVisibleOnTimeframe = storeVpSettings.visibleTimeframes?.[tfVisibilityKey] ?? true;
     const vpVisible = chartLayers.volumeProfile && !ivWallsOnlyMode && vpVisibleOnTimeframe;
 
-    const deltaRangeStartRaw = deltaLocalRange ? nearestBarIndex(bars, deltaLocalRange.startTime) : profileStartIndex;
-    const deltaRangeEndRaw = deltaLocalRange ? nearestBarIndex(bars, deltaLocalRange.endTime) : profileEndIndex;
+    const replayDeltaOutOfSpan =
+        replayActive &&
+        bars.length >= 2 &&
+        deltaLocalRange !== null &&
+        (deltaLocalRange.endTime < barsFirstSec || deltaLocalRange.startTime > barsLastSec);
+    const deltaRangeStartRaw =
+        deltaLocalRange && !replayDeltaOutOfSpan ? nearestBarIndex(bars, deltaLocalRange.startTime) : profileStartIndex;
+    const deltaRangeEndRaw =
+        deltaLocalRange && !replayDeltaOutOfSpan ? nearestBarIndex(bars, deltaLocalRange.endTime) : profileEndIndex;
     const deltaStartIndex = deltaSettings.extendLeft ? 0 : Math.min(deltaRangeStartRaw, deltaRangeEndRaw);
     const deltaEndIndex = deltaSettings.extendRight ? Math.max(0, bars.length - 1) : Math.max(deltaRangeStartRaw, deltaRangeEndRaw);
     const deltaSelectedBarCount = bars.length ? deltaEndIndex - deltaStartIndex + 1 : 0;
     const deltaVisibleOnTf = deltaSettings.visibleTimeframes?.[tfVisibilityKey] ?? true;
     const deltaVisible = showDeltaProfile && !ivWallsOnlyMode && deltaVisibleOnTf;
 
-    const tpoRangeStartRaw = tpoLocalRange ? nearestBarIndex(bars, tpoLocalRange.startTime) : Math.max(0, bars.length - 24);
-    const tpoRangeEndRaw = tpoLocalRange ? nearestBarIndex(bars, tpoLocalRange.endTime) : Math.max(0, bars.length - 1);
+    const replayTpoOutOfSpan =
+        replayActive &&
+        bars.length >= 2 &&
+        (!tpoLocalRange || tpoLocalRange.endTime < barsFirstSec || tpoLocalRange.startTime > barsLastSec);
+    const tpoRangeStartRaw = replayTpoOutOfSpan
+        ? Math.max(0, bars.length - 24)
+        : tpoLocalRange
+          ? nearestBarIndex(bars, tpoLocalRange.startTime)
+          : Math.max(0, bars.length - 24);
+    const tpoRangeEndRaw = replayTpoOutOfSpan
+        ? Math.max(0, bars.length - 1)
+        : tpoLocalRange
+          ? nearestBarIndex(bars, tpoLocalRange.endTime)
+          : Math.max(0, bars.length - 1);
     const tpoStartIndex = tpoSettings.extendLeft ? 0 : Math.min(tpoRangeStartRaw, tpoRangeEndRaw);
     const tpoEndIndex = tpoSettings.extendRight ? Math.max(0, bars.length - 1) : Math.max(tpoRangeStartRaw, tpoRangeEndRaw);
     const tpoSelectedBarCount = bars.length ? tpoEndIndex - tpoStartIndex + 1 : 0;
     const tpoVisibleOnTf = tpoSettings.visibleTimeframes?.[tfVisibilityKey] ?? true;
     const tpoVisible = showTpoProfile && !ivWallsOnlyMode && tpoVisibleOnTf;
-    const activeAnchorTime = avwapConfig.provisionalTime ?? avwapConfig.anchorTime;
+    const rawAnchorTime = avwapConfig.provisionalTime ?? avwapConfig.anchorTime;
+    const activeAnchorTime =
+        replayActive &&
+        bars.length >= 2 &&
+        rawAnchorTime > 0 &&
+        (rawAnchorTime < barsFirstSec || rawAnchorTime > barsLastSec)
+            ? 0
+            : rawAnchorTime;
     const anchorIndex = useMemo(() => {
         if (!bars.length) return 0;
         const mode = avwapSettings.anchorMode;
@@ -1487,19 +1533,19 @@ export default function MarketStructureChart({
     const tpoRangeMissing = tpoLocalRange === null;
 
     useEffect(() => {
-        if (dragTarget !== null) return;
+        if (dragTarget !== null || replayActive) return;
         syncRangeState(vpApproachMode, storeVpSettings.extendRight, useUx21Store.getState().vpRange, setVpRange, 119);
-    }, [dragTarget, setVpRange, storeVpSettings.extendRight, syncRangeState, vpApproachMode, vpRangeMissing]);
+    }, [dragTarget, replayActive, setVpRange, storeVpSettings.extendRight, syncRangeState, vpApproachMode, vpRangeMissing]);
 
     useEffect(() => {
-        if (dragTarget !== null) return;
+        if (dragTarget !== null || replayActive) return;
         syncRangeState(deltaApproachMode, deltaSettings.extendRight, useUx21Store.getState().deltaRange, setDeltaRange, 72);
-    }, [deltaApproachMode, deltaRangeMissing, deltaSettings.extendRight, dragTarget, setDeltaRange, syncRangeState]);
+    }, [deltaApproachMode, deltaRangeMissing, deltaSettings.extendRight, dragTarget, replayActive, setDeltaRange, syncRangeState]);
 
     useEffect(() => {
-        if (dragTarget !== null) return;
+        if (dragTarget !== null || replayActive) return;
         syncRangeState(tpoApproachMode, tpoSettings.extendRight, useUx21Store.getState().tpoRange, setTpoRange, 48);
-    }, [dragTarget, setTpoRange, syncRangeState, tpoApproachMode, tpoRangeMissing, tpoSettings.extendRight]);
+    }, [dragTarget, replayActive, setTpoRange, syncRangeState, tpoApproachMode, tpoRangeMissing, tpoSettings.extendRight]);
 
     useEffect(() => {
         const hostEl = chartHostRef.current;
@@ -1748,6 +1794,7 @@ export default function MarketStructureChart({
             syncRightGutter();
             scheduleImperativePaint();
             scheduleOverlayUpdate();
+            requestAnimationFrame(() => simPositionsOverlayRef.current?.syncCoords());
         });
         observer.observe(hostEl);
         scheduleImperativePaint();
@@ -1822,7 +1869,7 @@ export default function MarketStructureChart({
     useEffect(() => {
         const chart = priceChartRef.current;
         const candles = priceSeriesRef.current;
-        if (!chart || !candles || bars.length < 2) return;
+        if (!chart || !candles || bars.length < 1) return;
         const previousRange = chart.timeScale().getVisibleLogicalRange();
         const previousCount = previousBarCountRef.current;
         const prevFirstSec = firstBarTimeRef.current;
@@ -1833,6 +1880,12 @@ export default function MarketStructureChart({
         const didPrependHistory = !contextChanged && prevFirstSec > 0 && newFirstSec < prevFirstSec;
         const wasAtRealtimeEdge = previousRange !== null && previousRange.to >= previousCount - 1.5;
 
+        if (contextChanged || didPrependHistory || bars.length !== previousCount) {
+            if (zoomAnimRafRef.current !== null) {
+                cancelAnimationFrame(zoomAnimRafRef.current);
+                zoomAnimRafRef.current = null;
+            }
+        }
         if (contextChanged) {
             userInteractedScaleRef.current = false;
         }
@@ -1915,10 +1968,12 @@ export default function MarketStructureChart({
                         const curFrom = startFrom + (targetFrom - startFrom) * eased;
                         const curTo = startTo + (targetTo - startTo) * eased;
                         c.timeScale().setVisibleLogicalRange({ from: curFrom, to: curTo });
+                        simPositionsOverlayRef.current?.syncCoords();
                         if (t < 1) {
                             zoomAnimRafRef.current = requestAnimationFrame(step);
                         } else {
                             zoomAnimRafRef.current = null;
+                            paintImperativeRef.current();
                         }
                     };
                     chart.timeScale().setVisibleLogicalRange({ from: startFrom, to: startTo });
@@ -1928,6 +1983,8 @@ export default function MarketStructureChart({
                     showRecentBars(chart, bars.length);
                 }
             }
+        } else if (didPrependHistory && !userInteractedScaleRef.current) {
+            showRecentBars(chart, bars.length);
         } else if (didPrependHistory && bars.length > previousCount) {
             const prependShift = nearestBarIndex(bars, prevFirstSec);
             const appendedDelta = wasAtRealtimeEdge ? Math.max(0, bars.length - previousCount - prependShift) : 0;
@@ -1964,7 +2021,7 @@ export default function MarketStructureChart({
     useEffect(() => {
         const bounds = boundsSeriesRef.current;
         const chart = priceChartRef.current;
-        if (!bounds || !chart || bars.length < 2) return;
+        if (!bounds || !chart || bars.length < 1) return;
         if (isManualPriceScaleRef.current || !chart.priceScale('right').options().autoScale) {
             return;
         }
@@ -2368,6 +2425,7 @@ export default function MarketStructureChart({
         syncBoxElements(vpHandlesBoxRef.current, null, projectBoxX(d.profileStartIndex, d.profileEndIndex, d.extendLeft, d.extendRight));
         syncBoxElements(deltaHandlesBoxRef.current, null, projectBoxX(d.deltaStartIndex, d.deltaEndIndex, d.deltaExtendLeft, d.deltaExtendRight));
         syncBoxElements(tpoHandlesBoxRef.current, null, projectBoxX(d.tpoStartIndex, d.tpoEndIndex, d.tpoExtendLeft, d.tpoExtendRight));
+        simPositionsOverlayRef.current?.syncCoords();
     }, []);
 
     paintImperativeRef.current = paintImperativeOverlays;
@@ -3349,6 +3407,18 @@ export default function MarketStructureChart({
         return coord === null || coord === undefined ? null : Number(coord);
     }, []);
 
+    const sessionYToPrice = useCallback((yPx: number): number | null => {
+        const price = priceSeriesRef.current?.coordinateToPrice(yPx as any);
+        return price === null || price === undefined || !Number.isFinite(Number(price)) ? null : Number(price);
+    }, []);
+
+    const handleSimBracketDraggingChange = useCallback((dragging: boolean) => {
+        priceChartRef.current?.applyOptions({
+            handleScroll: !dragging,
+            handleScale: !dragging,
+        });
+    }, []);
+
     function handleDrawing(event: React.PointerEvent<HTMLDivElement>) {
         if (replayPickStartBarMode && onPickReplayStartBar) {
             const point = drawingPointFromClient(event.clientX, event.clientY);
@@ -3735,7 +3805,7 @@ export default function MarketStructureChart({
             setSelectedObject(null);
             setDrawingDraft(null);
         });
-    }, [activeWorkspace]);
+    }, [activeWorkspace, replayActive]);
 
     const selectedDrawing = drawings.find((drawing) => drawing.id === selectedDrawingId) ?? null;
     const selectedDrawingView = drawingViews.find((view) => view.drawing.id === selectedDrawingId && !view.preview) ?? null;
@@ -3806,6 +3876,27 @@ export default function MarketStructureChart({
         }
         return list[0]?.close ?? null;
     }, []);
+
+    const priceOverlayBars = useMemo(
+        () => bars.map((b) => ({ time: Number(b.time), close: b.close })),
+        [bars],
+    );
+
+    const handleZoomToTimeWindow = useCallback((fromSec: number, toSec: number) => {
+        const chart = priceChartRef.current;
+        if (!chart || !barsRef.current.length) return;
+        const times = barTimesRef.current.length ? barTimesRef.current : barsRef.current.map((b) => Number(b.time));
+        const tfSec = TIMEFRAME_SECONDS[timeframe];
+        const lo = timeToLogicalIndex(times, fromSec, tfSec);
+        const hi = timeToLogicalIndex(times, toSec, tfSec);
+        if (lo === null || hi === null) return;
+        const nextFrom = Math.max(0, Math.floor(lo) - 2);
+        const nextTo = Math.min(barsRef.current.length + 6, Math.ceil(hi) + 4);
+        if (nextTo > nextFrom + 2) {
+            userInteractedScaleRef.current = true;
+            chart.timeScale().setVisibleLogicalRange({ from: nextFrom, to: nextTo });
+        }
+    }, [timeframe]);
 
     const handleHoverTimeFromLowerPane = useCallback((timeSec: number | null) => {
         const main = priceChartRef.current;
@@ -4590,6 +4681,20 @@ export default function MarketStructureChart({
                     onEditText={(drawingId) => { setSelectedDrawingId(drawingId); setTextEditorOpen(true); }}
                     riskResults={riskResults}
                 />
+                <ChartSimulatorPositionsOverlay
+                    ref={simPositionsOverlayRef}
+                    priceToY={sessionPriceToY}
+                    yToPrice={sessionYToPrice}
+                    chartWidth={overlayLayout.width}
+                    chartHeight={overlayLayout.height}
+                    rightGutterPx={rightGutterPx}
+                    markPrice={bars.at(-1)?.close ?? spot}
+                    replayActive={replayActive}
+                    replayCursorMs={replayCursorMs}
+                    replaySessionId={replaySessionId}
+                    overlayRevision={Math.round(overlayLayout.flipY * 10 + overlayLayout.width + overlayLayout.height) + bars.length}
+                    onDraggingChange={handleSimBracketDraggingChange}
+                />
                 {selectedDrawing && selectedDrawingView && <div
                     className="absolute z-50 flex -translate-x-1/2 items-center gap-1 rounded-md border border-[#33445a] bg-[#0b121c] p-1 shadow-lg"
                     style={{ left: toolbarPosition.left, top: toolbarPosition.top }}
@@ -4599,19 +4704,110 @@ export default function MarketStructureChart({
                     onClick={(event) => event.stopPropagation()}
                 >
                     <span className="px-1.5 text-[9px] font-semibold capitalize text-zinc-300">{selectedDrawing.type.replace('-', ' ')}</span>
-                    {isPositionType(selectedDrawing.type) && riskResults[selectedDrawing.id] && (
-                        <span
-                            className={cn(
-                                'rounded px-1.5 py-0.5 font-mono text-[8px] font-bold',
-                                riskResults[selectedDrawing.id]?.status === 'ready'
-                                    ? 'bg-emerald-500/20 text-emerald-300'
-                                    : riskResults[selectedDrawing.id]?.status === 'invalid'
-                                    ? 'bg-rose-500/20 text-rose-300'
-                                    : 'bg-amber-500/20 text-amber-300',
+                    {isPositionType(selectedDrawing.type) && selectedDrawing.position && (
+                        <>
+                            {riskResults[selectedDrawing.id] && (
+                                <span
+                                    className={cn(
+                                        'rounded px-1.5 py-0.5 font-mono text-[8px] font-bold',
+                                        riskResults[selectedDrawing.id]?.status === 'ready'
+                                            ? 'bg-emerald-500/20 text-emerald-300'
+                                            : riskResults[selectedDrawing.id]?.status === 'invalid'
+                                            ? 'bg-rose-500/20 text-rose-300'
+                                            : 'bg-amber-500/20 text-amber-300',
+                                    )}
+                                >
+                                    {riskResults[selectedDrawing.id]?.status.toUpperCase()}
+                                </span>
                             )}
-                        >
-                            {riskResults[selectedDrawing.id]?.status.toUpperCase()}
-                        </span>
+                            <button
+                                type="button"
+                                data-testid="drawing-simulate-market-btn"
+                                title="Execute instant Market Entry into $10k Prop Simulator using this tool's SL/TP (Replay stays paused if paused)"
+                                onClick={() => {
+                                    const pos = selectedDrawing.position;
+                                    if (!pos) return;
+                                    const simStore = usePropSimulatorStore.getState();
+                                    const side = selectedDrawing.type === 'long-position' ? 'LONG' : 'SHORT';
+                                    const curMarket = bars.at(-1)?.close ?? pos.entry;
+                                    const sizing = computeAvailableRiskAndSize({
+                                        evalState: simStore.activeEvaluation,
+                                        markPrice: curMarket,
+                                        entryPrice: curMarket,
+                                        stopPrice: pos.stop,
+                                    });
+                                    const qty = sizing.recommendedQuantityBtc > 0 ? sizing.recommendedQuantityBtc : 0.05;
+                                    simStore.placeOrder({
+                                        orderType: 'MARKET',
+                                        side,
+                                        quantityBtc: qty,
+                                        marketPrice: curMarket,
+                                        stopPrice: pos.stop,
+                                        targetPrice: pos.target,
+                                        plannedRiskUsd: sizing.effectiveRiskUsd,
+                                        timeframe,
+                                        executionMode: replayActive ? 'REPLAY' : 'LIVE_PAPER',
+                                        sessionId: replayActive ? (replaySessionId ?? 'replay-default') : 'live-paper',
+                                        timestampMs: replayActive && replayCursorMs !== undefined ? replayCursorMs : Date.now(),
+                                        amtContext: {
+                                            amtEventType: 'MANUAL',
+                                            levelSource: 'USER',
+                                            levelLabel: 'Position Tool',
+                                            ruleVersion: 'manual',
+                                            timeframe,
+                                        },
+                                    });
+                                    onSimulatedTradePlaced?.('POSITIONS');
+                                }}
+                                className="rounded bg-[#0ECB81]/20 border border-[#0ECB81]/50 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-[#0ECB81] hover:bg-[#0ECB81]/30 cursor-pointer"
+                            >
+                                Simulate MKT
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="drawing-simulate-limit-btn"
+                                title="Place Limit Entry at drawing entry price with SL & TP brackets"
+                                onClick={() => {
+                                    const pos = selectedDrawing.position;
+                                    if (!pos) return;
+                                    const simStore = usePropSimulatorStore.getState();
+                                    const side = selectedDrawing.type === 'long-position' ? 'LONG' : 'SHORT';
+                                    const curMarket = bars.at(-1)?.close ?? pos.entry;
+                                    const sizing = computeAvailableRiskAndSize({
+                                        evalState: simStore.activeEvaluation,
+                                        markPrice: curMarket,
+                                        entryPrice: pos.entry,
+                                        stopPrice: pos.stop,
+                                    });
+                                    const qty = sizing.recommendedQuantityBtc > 0 ? sizing.recommendedQuantityBtc : 0.05;
+                                    simStore.placeOrder({
+                                        orderType: 'LIMIT',
+                                        side,
+                                        quantityBtc: qty,
+                                        marketPrice: curMarket,
+                                        limitOrStopPrice: pos.entry,
+                                        stopPrice: pos.stop,
+                                        targetPrice: pos.target,
+                                        plannedRiskUsd: sizing.effectiveRiskUsd,
+                                        timeframe,
+                                        executionMode: replayActive ? 'REPLAY' : 'LIVE_PAPER',
+                                        sessionId: replayActive ? (replaySessionId ?? 'replay-default') : 'live-paper',
+                                        timestampMs: replayActive && replayCursorMs !== undefined ? replayCursorMs : Date.now(),
+                                        amtContext: {
+                                            amtEventType: 'MANUAL',
+                                            levelSource: 'USER',
+                                            levelLabel: 'Position Tool',
+                                            ruleVersion: 'manual',
+                                            timeframe,
+                                        },
+                                    });
+                                    onSimulatedTradePlaced?.('ORDERS');
+                                }}
+                                className="rounded bg-[#38BDF8]/15 border border-[#38BDF8]/45 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-[#38BDF8] hover:bg-[#38BDF8]/25 cursor-pointer"
+                            >
+                                Place Limit
+                            </button>
+                        </>
                     )}
                     {selectedDrawing.type === 'fibonacci' && selectedDrawing.fibonacci && (
                         <Popover.Root open={fibSettingsOpen} onOpenChange={setFibSettingsOpen}>
@@ -5044,6 +5240,8 @@ export default function MarketStructureChart({
                     onHoverTimeSec={handleHoverTimeFromLowerPane}
                     venueLabel={getVenueDisplayLabel(marketVenue)}
                     priceAtTimeSec={priceAtTimeSec}
+                    priceBars={priceOverlayBars}
+                    onZoomToTimeWindow={handleZoomToTimeWindow}
                     replayCursorMs={replayActive ? replayCursorMs : undefined}
                 />
             )}

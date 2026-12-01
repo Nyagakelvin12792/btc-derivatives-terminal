@@ -3,6 +3,7 @@ import {
     buildCausalCandlesAtCursor,
     buildReplayFeedCoverage,
 } from '../historical-replay-engine';
+import { getReplayStepMsForTimeframe } from '../use-replay-store';
 import { ReplayClockEngine } from '../replay-clock';
 import type { BinanceMarketBar } from '../../binance/types';
 import type { ClassifiedTradeV1 } from '../../orderflow/contracts';
@@ -187,5 +188,19 @@ describe('Historical causal replay engine', () => {
         expect(coverage.depthAvailable).toBe(false);
         expect(coverage.optionsAvailable).toBe(false);
         expect(coverage.precisionMode).toBe('BAR_ONLY');
+    });
+
+    it('scales replay tick step cleanly across 1m, 5m, 15m, 1H, 4H, 1D without dropping cursor precision', () => {
+        const s1m = getReplayStepMsForTimeframe('1m', 1, 'BAR_ONLY');
+        const s15m = getReplayStepMsForTimeframe('15m', 1, 'BAR_ONLY');
+        const s1h = getReplayStepMsForTimeframe('1H', 1, 'BAR_ONLY');
+        const s4h = getReplayStepMsForTimeframe('4H', 1, 'BAR_ONLY');
+        const s1d = getReplayStepMsForTimeframe('1D', 1, 'BAR_ONLY');
+        expect(s1m).toBe(60_000);
+        expect(s15m).toBeGreaterThan(s1m);
+        expect(s1h).toBeGreaterThan(s15m);
+        expect(s4h).toBeGreaterThan(s1h);
+        expect(s1d).toBeGreaterThan(s4h);
+        expect(getReplayStepMsForTimeframe('1H', 4, 'TRADE')).toBe(720_000);
     });
 });

@@ -25,8 +25,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Unsupported DTE bucket filter' }, { status: 400 });
   }
 
-  const rawCount = Number(request.nextUrl.searchParams.get('count') ?? '500');
-  const count = Number.isInteger(rawCount) && rawCount >= 20 && rawCount <= 1000 ? rawCount : 500;
+  const rawCount = Number(request.nextUrl.searchParams.get('count') ?? '2500');
+  const count = Number.isInteger(rawCount) && rawCount >= 20 && rawCount <= 3000 ? rawCount : 2500;
 
   const [trades, chainResult] = await Promise.all([
     fetchDeribitOptionTrades(count, now.getTime()).catch(() => []),

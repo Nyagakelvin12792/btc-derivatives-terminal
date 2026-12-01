@@ -417,7 +417,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             document.documentElement.dataset.theme = theme;
         }
     }, [theme]);
-    const marketFeed = useBinanceMarketFeed(BINANCE_INTERVALS[timeframe], dataMode === 'LIVE', marketVenue);
+    const marketFeed = useBinanceMarketFeed(BINANCE_INTERVALS[timeframe], dataMode === 'LIVE' && !replayActive, marketVenue);
     const liquidityFeed = useBinanceLiquidityHeatmap(dataMode === 'LIVE', {
         venue: marketVenue,
         heatmap: {
@@ -461,11 +461,12 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         });
     }, [replayActive, replayBase1mBars, replayCursorMs, replayPrecisionMode, replayTfContextBars, replayTrades, timeframe]);
 
-    // Hydrate persisted replay session on reload or venue change while keeping cursorTimeMs exact
+    // Hydrate persisted replay session on reload or venue/timeframe change while keeping cursorTimeMs exact
     useEffect(() => {
         if (!replayActive) return;
+        const activeCursorMs = useReplayStore.getState().cursorTimeMs;
         if ((replayBase1mBars.length === 0 || replayVenue !== marketVenue) && !replayLoading) {
-            void hydrateReplayDataset(replayCursorMs, marketVenue, timeframe);
+            void hydrateReplayDataset(activeCursorMs, marketVenue, timeframe);
             return;
         }
         void ensureReplayTimeframeContext(timeframe, marketVenue);
@@ -475,7 +476,6 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         marketVenue,
         replayActive,
         replayBase1mBars.length,
-        replayCursorMs,
         replayLoading,
         replayVenue,
         timeframe,
@@ -662,7 +662,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
     const liveSpot = replayActive
         ? replayBars.at(-1)?.close
         : dataMode === 'LIVE'
-          ? marketFeed.ticker?.lastPrice ?? marketFeed.candles.at(-1)?.close
+          ? marketFeed.candles.at(-1)?.close ?? marketFeed.ticker?.lastPrice
           : undefined;
     const displayedSpot = liveSpot ?? metrics.spot;
     const changePct = dataMode === 'LIVE' ? marketFeed.ticker?.priceChangePercent : numeric((data.summary as unknown as Record<string, unknown>).spot24hChangePct);
@@ -1143,10 +1143,12 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                 type="button"
                                 onClick={() => startTransition(() => setTimeframe(item))}
                                 onMouseEnter={() => {
-                                    if (dataMode === 'LIVE') prefetchBinanceMarketInterval(queryClient, BINANCE_INTERVALS[item], marketVenue);
+                                    if (replayActive) void ensureReplayTimeframeContext(item, marketVenue);
+                                    else if (dataMode === 'LIVE') prefetchBinanceMarketInterval(queryClient, BINANCE_INTERVALS[item], marketVenue);
                                 }}
                                 onFocus={() => {
-                                    if (dataMode === 'LIVE') prefetchBinanceMarketInterval(queryClient, BINANCE_INTERVALS[item], marketVenue);
+                                    if (replayActive) void ensureReplayTimeframeContext(item, marketVenue);
+                                    else if (dataMode === 'LIVE') prefetchBinanceMarketInterval(queryClient, BINANCE_INTERVALS[item], marketVenue);
                                 }}
                                 className={cn('h-6 min-w-8 px-2 text-[10px] text-[var(--text-secondary)] transition-colors', timeframe === item && 'bg-[var(--bg-elevated)] text-[var(--accent)] font-bold')}
                             >
@@ -1332,7 +1334,12 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                                         aria-label={label}
                                                         aria-pressed={activeTool === id}
                                                         title={label}
-                                                        onClick={() => setActiveTool(id)}
+                                                        onClick={() => {
+                                                            if (id !== 'cursor') {
+                                                                useReplayStore.getState().setPickStartBarMode(false);
+                                                            }
+                                                            setActiveTool(id);
+                                                        }}
                                                         className={cn(
                                                             'flex size-8 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors',
                                                             tone === 'long' && 'text-[var(--bull)]',
@@ -1368,10 +1375,9 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                             type="button"
                                             aria-label="Anchored VWAP Shortcut"
                                             aria-pressed={chartLayers.avwap}
-                                            title="Toggle / Configure Anchored VWAP (Approved Study)"
+                                            title="Toggle Anchored VWAP directly on chart (configure via Indicators → gear)"
                                             onClick={() => {
-                                                if (!chartLayers.avwap) toggleChartLayer('avwap');
-                                                setActiveSettingsModal('AVWAP');
+                                                toggleChartLayer('avwap');
                                             }}
                                             className={cn(
                                                 'flex size-8 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
@@ -1383,10 +1389,10 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                         <button
                                             type="button"
                                             aria-label="Chart Object Settings"
-                                            title="Fixed Range Volume Profile Settings (TradingView Style)"
+                                            aria-pressed={chartLayers.volumeProfile}
+                                            title="Toggle Fixed Range Volume Profile directly on chart (double-click or Indicators → gear for settings)"
                                             onClick={() => {
-                                                if (!chartLayers.volumeProfile) toggleChartLayer('volumeProfile');
-                                                setActiveSettingsModal('VP');
+                                                toggleChartLayer('volumeProfile');
                                             }}
                                             className={cn(
                                                 'flex size-8 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
@@ -1424,6 +1430,10 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                                 });
                                             }}
                                             onActiveToolChange={setActiveTool}
+                                            onSimulatedTradePlaced={(tab) => {
+                                                setTradingBottomTab(tab);
+                                                setTradingBottomOpen(true);
+                                            }}
                                             selectedDrawing={selectedDrawing}
                                             onSelectedDrawingChange={setSelectedDrawing}
                                             onRegisterPositionUpdater={handleRegisterPositionUpdater}
@@ -1508,6 +1518,10 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                             replayPaused={replayActive && !replayIsPlaying}
                                             replayCursorMs={replayCursorMs}
                                             replaySessionId={replaySessionId}
+                                            onOrderPlaced={(tab) => {
+                                                setTradingBottomTab(tab);
+                                                setTradingBottomOpen(true);
+                                            }}
                                             onClose={() => setOrderTicketOpen(false)}
                                         />
                                     </aside>

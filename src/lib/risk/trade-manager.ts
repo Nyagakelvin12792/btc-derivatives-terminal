@@ -126,6 +126,20 @@ export interface PortfolioAnalyticsSummary {
 }
 
 export const MANAGED_TRADES_STORAGE_KEY = 'btc-terminal-managed-trades-v1' as const;
+export const MANAGED_TRADES_CLEARED_EVENT = 'btc-terminal-managed-trades-cleared' as const;
+
+export function clearManagedTrades(storage?: Pick<Storage, 'removeItem'> | null): void {
+    const targetStorage = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+    if (!targetStorage) return;
+    try {
+        targetStorage.removeItem(MANAGED_TRADES_STORAGE_KEY);
+    } catch {
+        // ignore storage errors
+    }
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event(MANAGED_TRADES_CLEARED_EVENT));
+    }
+}
 
 export function loadManagedTrades(storage?: Pick<Storage, 'getItem'> | null): ManagedTrade[] {
     const targetStorage = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);

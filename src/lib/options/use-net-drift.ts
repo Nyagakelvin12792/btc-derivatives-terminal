@@ -31,7 +31,7 @@ export function useNetDrift(dteFilter: DeribitDteFilter, enabled: boolean): UseN
     if (!enabled) return;
     setLoading((prev) => prev || data === null);
     try {
-      const res = await fetch(`/api/options/net-drift?dte=${encodeURIComponent(dteFilter)}&count=500`);
+      const res = await fetch(`/api/options/net-drift?dte=${encodeURIComponent(dteFilter)}&count=2500`);
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }

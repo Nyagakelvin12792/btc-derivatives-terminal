@@ -11,6 +11,8 @@ export interface LowerStudyStyleSettings {
     opacityPct: number;
     showZeroLine: boolean;
     showGapShading: boolean;
+    showPriceOverlay?: boolean;
+    showCallPutBreakdown?: boolean;
 }
 
 export type LowerStudyVisibilityMap = Record<ChartTimeframe, boolean>;
@@ -34,6 +36,8 @@ export const DEFAULT_LOWER_STUDY_SETTINGS: LowerStudySettings = {
         opacityPct: 90,
         showZeroLine: true,
         showGapShading: true,
+        showPriceOverlay: true,
+        showCallPutBreakdown: false,
     },
     visibility: {
         '1m': true,

@@ -31,6 +31,7 @@ import {
     type PositionRiskWarningCode,
 } from '../../lib/quant/position-risk';
 import {
+    MANAGED_TRADES_CLEARED_EVENT,
     computePortfolioAnalytics,
     createManagedTradeFromDrawing,
     exportTradesToCsv,
@@ -363,6 +364,17 @@ export default function RiskTerminal({
     useEffect(() => {
         saveManagedTrades(managedTrades);
     }, [managedTrades]);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const onCleared = () => {
+            setManagedTrades([]);
+            setPinnedDrawing(null);
+            clearSavedRiskPosition();
+        };
+        window.addEventListener(MANAGED_TRADES_CLEARED_EVENT, onCleared);
+        return () => window.removeEventListener(MANAGED_TRADES_CLEARED_EVENT, onCleared);
+    }, [clearSavedRiskPosition]);
 
     const settings = controlledSettings ?? persistedSettings;
 

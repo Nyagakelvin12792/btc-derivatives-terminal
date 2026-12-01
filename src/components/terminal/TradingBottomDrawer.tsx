@@ -36,6 +36,8 @@ export default function TradingBottomDrawer({
     const closePosition = usePropSimulatorStore((s) => s.closePosition);
     const cancelOrder = usePropSimulatorStore((s) => s.cancelOrder);
     const updateJournalNote = usePropSimulatorStore((s) => s.updateJournalNote);
+    const clearAllHistory = usePropSimulatorStore((s) => s.clearAllHistory);
+    const [confirmClear, setConfirmClear] = useState(false);
 
     const [amtFilter, setAmtFilter] = useState<string>('ALL');
     const [levelFilter, setLevelFilter] = useState<string>('ALL');
@@ -70,11 +72,27 @@ export default function TradingBottomDrawer({
         [allJournal, amtFilter, dirFilter, levelFilter, modeFilter, sessionFilter, tfFilter],
     );
 
+    const activeExecutionMode: SimulatorExecutionMode = replayActive ? 'REPLAY' : 'LIVE_PAPER';
+    const visibleOpenPositions = useMemo(
+        () =>
+            activeEvaluation.openPositions.filter(
+                (pos) => (pos.executionMode ?? 'LIVE_PAPER') === activeExecutionMode,
+            ),
+        [activeEvaluation.openPositions, activeExecutionMode],
+    );
+    const visibleWorkingOrders = useMemo(
+        () =>
+            activeEvaluation.workingOrders.filter(
+                (order) => (order.executionMode ?? 'LIVE_PAPER') === activeExecutionMode,
+            ),
+        [activeEvaluation.workingOrders, activeExecutionMode],
+    );
+
     const tabs: Array<{ id: TradingBottomTab; label: string; count: number }> = [
-        { id: 'POSITIONS', label: 'Positions', count: activeEvaluation.openPositions.length },
-        { id: 'ORDERS', label: 'Orders', count: activeEvaluation.workingOrders.length },
+        { id: 'POSITIONS', label: 'Positions', count: visibleOpenPositions.length },
+        { id: 'ORDERS', label: 'Orders', count: visibleWorkingOrders.length },
         { id: 'FILLS', label: 'Fills', count: activeEvaluation.fills.length },
-        { id: 'HISTORY', label: 'History', count: archivedEvaluations.length },
+        { id: 'HISTORY', label: 'History', count: allJournal.length },
         { id: 'JOURNAL', label: 'Journal', count: allJournal.length },
     ];
 
@@ -113,21 +131,42 @@ export default function TradingBottomDrawer({
                         );
                     })}
                 </div>
-                <button
-                    type="button"
-                    onClick={() => onToggleOpen(!open)}
-                    className="flex h-7 shrink-0 whitespace-nowrap items-center gap-1 rounded border border-[var(--border-subtle)] px-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                >
-                    <span>Prop: ${activeEvaluation.closedBalanceUsd.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                    {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
-                </button>
-            </div>
+                    <button
+                        type="button"
+                        data-testid="clear-simulator-history-btn"
+                        onClick={() => {
+                            if (!confirmClear) {
+                                setConfirmClear(true);
+                                window.setTimeout(() => setConfirmClear(false), 4000);
+                                return;
+                            }
+                            clearAllHistory();
+                            setConfirmClear(false);
+                        }}
+                        className={`flex h-7 shrink-0 whitespace-nowrap items-center gap-1 rounded border px-2 text-[11px] font-medium transition-colors cursor-pointer ${
+                            confirmClear
+                                ? 'border-[var(--bear)] bg-[var(--bear-soft)] text-[var(--bear)]'
+                                : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--bear)]/50 hover:text-[var(--bear)]'
+                        }`}
+                        title="Clear all simulator positions, orders, fills, evaluations, and journal entries"
+                    >
+                        {confirmClear ? 'Confirm Clear?' : 'Clear History'}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => onToggleOpen(!open)}
+                        className="flex h-7 shrink-0 whitespace-nowrap items-center gap-1 rounded border border-[var(--border-subtle)] px-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                        <span>Prop: ${activeEvaluation.closedBalanceUsd.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                        {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
+                    </button>
+                </div>
 
             {open && (
                 <div className="max-h-[26vh] min-h-[120px] overflow-auto border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-[13px] tabular-nums">
                     {activeTab === 'POSITIONS' && (
-                        activeEvaluation.openPositions.length === 0 ? (
-                            <div className="py-4 text-center text-[12px] text-[var(--text-secondary)]">No open simulated positions.</div>
+                        visibleOpenPositions.length === 0 ? (
+                            <div className="py-4 text-center text-[12px] text-[var(--text-secondary)]">No open simulated positions in {replayActive ? 'Replay' : 'Live Paper'}.</div>
                         ) : (
                             <table className="w-full text-left text-[12px]">
                                 <thead className="border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]">
@@ -141,7 +180,7 @@ export default function TradingBottomDrawer({
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {activeEvaluation.openPositions.map((pos) => {
+                                    {visibleOpenPositions.map((pos) => {
                                         const uPnl = computeUnrealizedPnlUsd(pos, marketPrice);
                                         return (
                                             <tr key={pos.id} className="border-b border-[var(--border-subtle)]/50">
@@ -196,8 +235,8 @@ export default function TradingBottomDrawer({
                     )}
 
                     {activeTab === 'ORDERS' && (
-                        activeEvaluation.workingOrders.length === 0 ? (
-                            <div className="py-4 text-center text-[12px] text-[var(--text-secondary)]">No working limit/stop orders.</div>
+                        visibleWorkingOrders.length === 0 ? (
+                            <div className="py-4 text-center text-[12px] text-[var(--text-secondary)]">No working limit/stop orders in {replayActive ? 'Replay' : 'Live Paper'}.</div>
                         ) : (
                             <table className="w-full text-left text-[12px]">
                                 <thead className="border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]">
@@ -210,7 +249,7 @@ export default function TradingBottomDrawer({
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {activeEvaluation.workingOrders.map((o) => (
+                                    {visibleWorkingOrders.map((o) => (
                                         <tr key={o.id} className="border-b border-[var(--border-subtle)]/50">
                                             <td className="py-1.5">
                                                 {o.orderType}
@@ -273,16 +312,55 @@ export default function TradingBottomDrawer({
                     )}
 
                     {activeTab === 'HISTORY' && (
-                        archivedEvaluations.length === 0 ? (
-                            <div className="py-4 text-center text-[12px] text-[var(--text-secondary)]">No completed or archived evaluations yet.</div>
+                        allJournal.length === 0 && archivedEvaluations.length === 0 ? (
+                            <div className="py-4 text-center text-[12px] text-[var(--text-secondary)]">No closed trades or archived evaluations yet.</div>
                         ) : (
-                            <div className="space-y-1.5">
-                                {archivedEvaluations.map((ev) => (
-                                    <div key={ev.evaluationId} className="flex items-center justify-between rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[12px]">
-                                        <span>Evaluation #{ev.evaluationNumber} · <b>{ev.status}</b> ({ev.journal.length} trades)</span>
-                                        <span>Final Balance: <b>${ev.closedBalanceUsd.toFixed(2)}</b></span>
+                            <div className="space-y-3">
+                                {allJournal.length > 0 && (
+                                    <table className="w-full text-left text-[12px]">
+                                        <thead className="border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]">
+                                            <tr>
+                                                <th className="py-1">Closed (UTC)</th>
+                                                <th>Side · TF</th>
+                                                <th>Mode</th>
+                                                <th>Qty</th>
+                                                <th>Entry → Exit</th>
+                                                <th>Reason</th>
+                                                <th className="text-right">Net PnL (R)</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {[...allJournal].reverse().slice(0, 60).map((j) => (
+                                                <tr key={j.id} className="border-b border-[var(--border-subtle)]/50">
+                                                    <td className="py-1">{new Date(j.closedAtMs).toISOString().slice(11, 19)}Z</td>
+                                                    <td className={j.side === 'LONG' ? 'font-semibold text-[var(--bull)]' : 'font-semibold text-[var(--bear)]'}>
+                                                        {j.side} · {j.timeframe}
+                                                    </td>
+                                                    <td className="text-[11px] text-[var(--text-secondary)]">
+                                                        {(j.executionMode ?? 'LIVE_PAPER') === 'REPLAY' ? 'REPLAY' : 'LIVE'}
+                                                    </td>
+                                                    <td>{j.quantityBtc} BTC</td>
+                                                    <td>${j.entryPrice.toFixed(1)} → ${j.exitPrice.toFixed(1)}</td>
+                                                    <td className="text-[11px] text-[var(--text-secondary)]">{j.exitReason}</td>
+                                                    <td className={`text-right font-semibold ${j.netPnlUsd >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}`}>
+                                                        {j.netPnlUsd >= 0 ? `+$${j.netPnlUsd.toFixed(2)}` : `-$${Math.abs(j.netPnlUsd).toFixed(2)}`}
+                                                        {j.realizedR !== null ? ` (${j.realizedR}R)` : ''}
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                )}
+                                {archivedEvaluations.length > 0 && (
+                                    <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
+                                        {archivedEvaluations.map((ev) => (
+                                            <div key={ev.evaluationId} className="flex items-center justify-between rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[12px]">
+                                                <span>Evaluation #{ev.evaluationNumber} · <b>{ev.status}</b> ({ev.journal.length} trades)</span>
+                                                <span>Final Balance: <b>${ev.closedBalanceUsd.toFixed(2)}</b></span>
+                                            </div>
+                                        ))}
                                     </div>
-                                ))}
+                                )}
                             </div>
                         )
                     )}

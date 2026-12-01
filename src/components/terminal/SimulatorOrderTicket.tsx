@@ -23,6 +23,7 @@ export interface SimulatorOrderTicketProps {
     replayPaused?: boolean;
     replayCursorMs?: number;
     replaySessionId?: string;
+    onOrderPlaced?: (tab: 'POSITIONS' | 'ORDERS') => void;
     onClose?: () => void;
 }
 
@@ -35,6 +36,7 @@ export default function SimulatorOrderTicket({
     replayPaused = false,
     replayCursorMs,
     replaySessionId,
+    onOrderPlaced,
     onClose,
 }: SimulatorOrderTicketProps) {
     const activeEval = usePropSimulatorStore((s) => s.activeEvaluation);
@@ -50,8 +52,17 @@ export default function SimulatorOrderTicket({
     const [stopPrice, setStopPrice] = useState<string>('');
     const [targetPrice, setTargetPrice] = useState<string>('');
     const [customQty, setCustomQty] = useState<string>('');
+    const [bracketOnChart, setBracketOnChart] = useState<boolean>(true);
     const [amtEventTag, setAmtEventTag] = useState<string>('MANUAL');
     const [levelSourceTag, setLevelSourceTag] = useState<string>('NONE');
+
+    const bracketRatios = useMemo(() => {
+        if (timeframe === '1m') return { sl: 0.0025, tp: 0.005 };
+        if (timeframe === '5m') return { sl: 0.004, tp: 0.008 };
+        if (timeframe === '15m') return { sl: 0.006, tp: 0.012 };
+        if (timeframe === '4H' || timeframe === '1D') return { sl: 0.015, tp: 0.03 };
+        return { sl: 0.009, tp: 0.018 }; // 1H
+    }, [timeframe]);
 
     const effectiveEntry =
         orderType === 'MARKET'
@@ -59,9 +70,23 @@ export default function SimulatorOrderTicket({
             : Number(triggerPrice) > 0
               ? Number(triggerPrice)
               : marketPrice;
-    const defaultStop = side === 'LONG' ? effectiveEntry * 0.99 : effectiveEntry * 1.01;
+    const defaultStop =
+        Math.round((side === 'LONG' ? effectiveEntry * (1 - bracketRatios.sl) : effectiveEntry * (1 + bracketRatios.sl)) * 10) / 10;
+    const defaultTarget =
+        Math.round((side === 'LONG' ? effectiveEntry * (1 + bracketRatios.tp) : effectiveEntry * (1 - bracketRatios.tp)) * 10) / 10;
     const effectiveStop = Number(stopPrice) > 0 ? Number(stopPrice) : defaultStop;
-    const effectiveTarget = Number(targetPrice) > 0 ? Number(targetPrice) : null;
+    const effectiveTarget =
+        Number(targetPrice) > 0
+            ? Number(targetPrice)
+            : bracketOnChart
+              ? defaultTarget
+              : null;
+    const submittedStop =
+        Number(stopPrice) > 0
+            ? Number(stopPrice)
+            : bracketOnChart
+              ? defaultStop
+              : null;
 
     const sizing = useMemo(
         () =>
@@ -117,7 +142,7 @@ export default function SimulatorOrderTicket({
             quantityBtc: qtyToSubmit,
             marketPrice,
             limitOrStopPrice: orderType === 'MARKET' ? undefined : effectiveEntry,
-            stopPrice: Number(stopPrice) > 0 ? Number(stopPrice) : null,
+            stopPrice: submittedStop,
             targetPrice: effectiveTarget,
             plannedRiskUsd: sizing.effectiveRiskUsd,
             timeframe,
@@ -133,6 +158,9 @@ export default function SimulatorOrderTicket({
                 timeframe,
             },
         });
+        if (!usePropSimulatorStore.getState().lastError) {
+            onOrderPlaced?.(orderType === 'MARKET' ? 'POSITIONS' : 'ORDERS');
+        }
     };
 
     const isLocked = activeEval.status !== 'ACTIVE';
@@ -176,7 +204,7 @@ export default function SimulatorOrderTicket({
                         >
                             {replayActive
                                 ? replayPaused
-                                    ? 'REPLAY · QUEUED UNTIL RESUME'
+                                    ? 'REPLAY · INSTANT AT CURSOR'
                                     : 'REPLAY ACTIVE'
                                 : 'LIVE PAPER'}
                         </span>
@@ -349,12 +377,23 @@ export default function SimulatorOrderTicket({
                                 type="number"
                                 step="0.1"
                                 value={targetPrice}
-                                placeholder="Optional"
+                                placeholder={bracketOnChart ? defaultTarget.toFixed(1) : 'Optional'}
                                 onChange={(e) => setTargetPrice(e.target.value)}
                                 className="mt-1 h-8 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs"
                             />
                         </label>
                     </div>
+
+                    <label className="flex items-center justify-between rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[11px] cursor-pointer">
+                        <span className="text-[var(--text-secondary)]">Attach draggable TP &amp; SL brackets on chart</span>
+                        <input
+                            type="checkbox"
+                            data-testid="sim-attach-brackets-toggle"
+                            checked={bracketOnChart}
+                            onChange={(e) => setBracketOnChart(e.target.checked)}
+                            className="accent-[var(--gold)]"
+                        />
+                    </label>
 
                     <div className="grid grid-cols-2 gap-2">
                         <label className="block">

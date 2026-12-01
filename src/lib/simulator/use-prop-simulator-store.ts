@@ -4,17 +4,23 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import {
     cancelWorkingOrder,
+    clearAllSimulatorHistory,
     closeOpenPosition,
     createInitialPropSimulatorRoot,
     evaluateMarketPriceTick,
     placeSimulatorOrder,
     startNewEvaluation,
+    updateOpenPositionBrackets,
+    updateWorkingOrderLevels,
     type PropSimulatorRootState,
     type SimulatorExecutionMode,
     type SimulatorOrderType,
     type SimulatorSide,
     type TradeAmtContext,
 } from './prop-firm-engine';
+import { clearManagedTrades } from '../risk/trade-manager';
+
+const JOURNAL_RESET_FLAG_KEY = 'btc-terminal-journal-reset-v2';
 
 export interface PropSimulatorStoreState extends PropSimulatorRootState {
     lastError: string | null;
@@ -34,9 +40,15 @@ export interface PropSimulatorStoreState extends PropSimulatorRootState {
         executionMode?: SimulatorExecutionMode;
         sessionId?: string;
         replayPaused?: boolean;
+        queueUntilNextTick?: boolean;
     }) => void;
     cancelOrder: (orderId: string) => void;
     closePosition: (positionId: string, marketPrice: number, quantityBtc?: number, timestampMs?: number) => void;
+    updatePositionBrackets: (positionId: string, brackets: { stopPrice?: number | null; targetPrice?: number | null }) => void;
+    updateWorkingOrder: (
+        orderId: string,
+        levels: { limitOrStopPrice?: number; stopPrice?: number | null; targetPrice?: number | null },
+    ) => void;
     processPriceTick: (
         price: number,
         lowPrice?: number,
@@ -51,6 +63,7 @@ export interface PropSimulatorStoreState extends PropSimulatorRootState {
     ) => void;
     updateJournalNote: (entryId: string, note: string) => void;
     startNewEvaluation: () => void;
+    clearAllHistory: () => void;
     clearError: () => void;
 }
 
@@ -97,6 +110,28 @@ export const usePropSimulatorStore = create<PropSimulatorStoreState>()(
                         { positionId, marketPrice, quantityBtc, timestampMs: timestampMs ?? Date.now() },
                     ),
                     lastError: null,
+                })),
+            updatePositionBrackets: (positionId, brackets) =>
+                set((state) => ({
+                    ...updateOpenPositionBrackets(
+                        {
+                            activeEvaluation: state.activeEvaluation,
+                            archivedEvaluations: state.archivedEvaluations,
+                            idSeq: state.idSeq,
+                        },
+                        { positionId, ...brackets },
+                    ),
+                })),
+            updateWorkingOrder: (orderId, levels) =>
+                set((state) => ({
+                    ...updateWorkingOrderLevels(
+                        {
+                            activeEvaluation: state.activeEvaluation,
+                            archivedEvaluations: state.archivedEvaluations,
+                            idSeq: state.idSeq,
+                        },
+                        { orderId, ...levels },
+                    ),
                 })),
             processPriceTick: (price, lowPrice, highPrice, timestampMs, options) =>
                 set((state) => {
@@ -151,16 +186,44 @@ export const usePropSimulatorStore = create<PropSimulatorStoreState>()(
                     ),
                     lastError: null,
                 })),
+            clearAllHistory: () => {
+                clearManagedTrades();
+                set({
+                    ...clearAllSimulatorHistory(Date.now()),
+                    lastError: null,
+                });
+            },
             clearError: () => set({ lastError: null }),
         }),
         {
             name: 'btc-terminal-prop-simulator-v1',
-            version: 1,
+            version: 2,
+            migrate: (persistedState, version) => {
+                if (version < 2) {
+                    return clearAllSimulatorHistory(Date.now());
+                }
+                return persistedState as PropSimulatorRootState;
+            },
             partialize: (state) => ({
                 activeEvaluation: state.activeEvaluation,
                 archivedEvaluations: state.archivedEvaluations,
                 idSeq: state.idSeq,
             }),
+            onRehydrateStorage: () => (state) => {
+                if (typeof window === 'undefined' || !state) return;
+                try {
+                    if (!window.localStorage.getItem(JOURNAL_RESET_FLAG_KEY)) {
+                        clearManagedTrades();
+                        window.localStorage.setItem(JOURNAL_RESET_FLAG_KEY, '1');
+                        usePropSimulatorStore.setState({
+                            ...clearAllSimulatorHistory(Date.now()),
+                            lastError: null,
+                        });
+                    }
+                } catch {
+                    // ignore storage errors
+                }
+            },
         },
     ),
 );

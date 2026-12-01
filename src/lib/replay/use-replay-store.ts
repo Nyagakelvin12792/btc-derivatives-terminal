@@ -19,6 +19,38 @@ import {
 export const DEFAULT_REPLAY_CURSOR_MS = Date.UTC(2025, 0, 15, 10, 7, 0); // 2025-01-15T10:07:00Z
 export const REPLAY_STORAGE_KEY = 'btc-terminal-replay-v1';
 
+const inFlightTfFetches = new Set<string>();
+let inFlightForward1m = false;
+let inFlightTradeChunk = false;
+let forward1mExhausted = false;
+
+export function getReplayStepMsForTimeframe(
+    timeframe: ChartTimeframe,
+    speed: ReplaySpeedMultiplier,
+    precisionMode: ReplayPrecisionMode,
+): number {
+    if (precisionMode === 'BAR_ONLY') {
+        const baseByTf: Record<ChartTimeframe, number> = {
+            '1m': 60_000,
+            '5m': 60_000,
+            '15m': 180_000,
+            '1H': 300_000,
+            '4H': 900_000,
+            '1D': 3_600_000,
+        };
+        return Math.max(30_000, Math.round((baseByTf[timeframe] ?? 60_000) * speed));
+    }
+    const baseTradeByTf: Record<ChartTimeframe, number> = {
+        '1m': 15_000,
+        '5m': 30_000,
+        '15m': 60_000,
+        '1H': 180_000,
+        '4H': 600_000,
+        '1D': 1_800_000,
+    };
+    return Math.max(1_000, Math.round((baseTradeByTf[timeframe] ?? 15_000) * speed));
+}
+
 const TIMEFRAME_TO_BINANCE_INTERVAL: Record<ChartTimeframe, BinanceInterval> = {
     '1m': '1m',
     '5m': '5m',
@@ -187,6 +219,9 @@ export const useReplayStore = create<ReplayStoreState>()(
                 const targetMs = options?.targetTimeMs ?? state.cursorTimeMs ?? DEFAULT_REPLAY_CURSOR_MS;
                 const startChanged = Math.abs(targetMs - state.startTimeMs) > 60_000;
                 const nextAttempt = startChanged ? state.attemptNumber + 1 : state.attemptNumber;
+                forward1mExhausted = false;
+                inFlightForward1m = false;
+                inFlightTradeChunk = false;
                 set({
                     replayActive: true,
                     isPlaying: false,
@@ -244,6 +279,9 @@ export const useReplayStore = create<ReplayStoreState>()(
                     : state.sessionId;
                 const venue = options?.venue ?? state.venue;
                 const timeframe = options?.timeframe ?? '15m';
+                forward1mExhausted = false;
+                inFlightForward1m = false;
+                inFlightTradeChunk = false;
 
                 set({
                     replayActive: true,
@@ -277,24 +315,108 @@ export const useReplayStore = create<ReplayStoreState>()(
             tickAdvance: (timeframe) => {
                 const s = get();
                 if (!s.replayActive || !s.isPlaying) return;
-                // Advance causal simulation deterministically per tick: 15s at 1x per 500ms tick -> 30s simulated per real second at 1x, scaling proportionally up to 10x.
-                const stepMs = Math.max(1_000, Math.round(15_000 * s.speed));
+                const stepMs = getReplayStepMsForTimeframe(timeframe, s.speed, s.precisionMode);
                 const nextCursorMs = s.cursorTimeMs + stepMs;
+                const maxAllowedMs = Date.now() - 60_000;
                 const lastBarCloseMs = s.base1mBars.length > 0 ? s.base1mBars[s.base1mBars.length - 1].closeTime : 0;
-                const clampedMs = lastBarCloseMs > 0 ? Math.min(nextCursorMs, lastBarCloseMs) : nextCursorMs;
+                const targetCeiling = lastBarCloseMs > 0 ? Math.min(lastBarCloseMs, maxAllowedMs) : maxAllowedMs;
+                const clampedMs = Math.min(nextCursorMs, targetCeiling);
 
-                set({ cursorTimeMs: clampedMs });
+                if (clampedMs > s.cursorTimeMs) {
+                    set({ cursorTimeMs: clampedMs });
+                }
 
-                // Prefetch ahead when within 12 minutes of end of loaded trade window or 60m of 1m bars
+                // Background forward 1m chunk prefetch regardless of trade coverage so playback NEVER stops across chunk boundaries or higher TFs
+                if (
+                    lastBarCloseMs > 0 &&
+                    !forward1mExhausted &&
+                    !inFlightForward1m &&
+                    nextCursorMs > lastBarCloseMs - 120 * 60_000 &&
+                    lastBarCloseMs < maxAllowedMs
+                ) {
+                    const reqVenue = s.venue;
+                    const prevLastCloseMs = lastBarCloseMs;
+                    inFlightForward1m = true;
+                    void loadHistoricalBars(reqVenue, '1m', 1_000, { startTime: Math.max(Date.UTC(2020, 0, 1), prevLastCloseMs - 60_000) })
+                        .then((incoming1m) => {
+                            const hasNewer = incoming1m.some((b) => b.closeTime > prevLastCloseMs);
+                            if (!hasNewer) {
+                                forward1mExhausted = true;
+                            }
+                            set((curr) => {
+                                if (curr.venue !== reqVenue) return {};
+                                const next1m = mergeBars(curr.base1mBars, incoming1m);
+                                const nextCoverage = buildReplayFeedCoverage({
+                                    venue: curr.venue,
+                                    base1mBars: next1m,
+                                    trades: curr.trades,
+                                    tradeWindowStartMs: curr.tradeWindowStartMs,
+                                    tradeWindowEndMs: curr.tradeWindowEndMs,
+                                    precisionMode: curr.precisionMode,
+                                });
+                                const shouldPauseAtExhaustedEnd = !hasNewer && curr.cursorTimeMs >= prevLastCloseMs;
+                                return {
+                                    base1mBars: next1m,
+                                    coverage: nextCoverage,
+                                    ...(shouldPauseAtExhaustedEnd ? { isPlaying: false } : {}),
+                                };
+                            });
+                        })
+                        .catch(() => {
+                            // Keep playing smoothly if transient retry is needed on next tick
+                        })
+                        .finally(() => {
+                            inFlightForward1m = false;
+                        });
+                }
+
+                // Background trade-level prefetch ahead (non-blocking, preserves isPlaying)
+                const aggTradesAvailableForWindow =
+                    s.venue === 'BINANCE_SPOT' || clampedMs >= Date.now() - 47 * 3_600_000;
                 if (
                     s.preferredPrecision === 'TRADE' &&
+                    aggTradesAvailableForWindow &&
                     s.tradeWindowEndMs !== null &&
                     clampedMs > s.tradeWindowEndMs - 8 * 60_000 &&
-                    !s.loading
+                    !inFlightTradeChunk
                 ) {
-                    void get().hydrateDatasetForCursor(clampedMs + 15 * 60_000, s.venue, timeframe);
+                    const reqVenue = s.venue;
+                    const tStart = Math.max(s.tradeWindowEndMs, Math.floor(clampedMs / 60_000) * 60_000);
+                    const tEnd = Math.min(Date.now() - 30_000, tStart + 5 * 60_000);
+                    if (tEnd > tStart + 5_000) {
+                        inFlightTradeChunk = true;
+                        void loadHistoricalTradesChunk(reqVenue, tStart, tEnd)
+                            .then((chunkTrades) => {
+                                set((curr) => {
+                                    if (curr.venue !== reqVenue || chunkTrades.length === 0) return {};
+                                    const nextTrades = mergeTrades(curr.trades, chunkTrades);
+                                    const nextWinEnd = Math.max(curr.tradeWindowEndMs ?? tEnd, tEnd);
+                                    const effectivePrecision: ReplayPrecisionMode =
+                                        curr.preferredPrecision === 'TRADE' && nextTrades.length > 0 ? 'TRADE' : 'BAR_ONLY';
+                                    return {
+                                        trades: nextTrades,
+                                        tradeWindowEndMs: nextWinEnd,
+                                        precisionMode: effectivePrecision,
+                                        coverage: buildReplayFeedCoverage({
+                                            venue: curr.venue,
+                                            base1mBars: curr.base1mBars,
+                                            trades: nextTrades,
+                                            tradeWindowStartMs: curr.tradeWindowStartMs,
+                                            tradeWindowEndMs: nextWinEnd,
+                                            precisionMode: effectivePrecision,
+                                        }),
+                                    };
+                                });
+                            })
+                            .catch(() => {})
+                            .finally(() => {
+                                inFlightTradeChunk = false;
+                            });
+                    }
                 }
-                if (lastBarCloseMs > 0 && clampedMs >= lastBarCloseMs) {
+
+                // Only pause at present time or confirmed end of loaded upstream history
+                if (nextCursorMs >= maxAllowedMs || (lastBarCloseMs > 0 && forward1mExhausted && clampedMs >= lastBarCloseMs)) {
                     set({ isPlaying: false });
                 }
             },
@@ -304,10 +426,10 @@ export const useReplayStore = create<ReplayStoreState>()(
                 const tfMs = TIMEFRAME_SECONDS[timeframe] * 1000;
                 const currentBucket = Math.floor(s.cursorTimeMs / tfMs) * tfMs;
                 const nextBarOpenMs = currentBucket + tfMs;
-                const lastBarCloseMs = s.base1mBars.length > 0 ? s.base1mBars[s.base1mBars.length - 1].closeTime : Infinity;
-                const nextCursor = Math.min(nextBarOpenMs, lastBarCloseMs);
+                const nextCursor = Math.min(nextBarOpenMs, Date.now() - 60_000);
+                const lastBarCloseMs = s.base1mBars.length > 0 ? s.base1mBars[s.base1mBars.length - 1].closeTime : 0;
                 set({ isPlaying: false, cursorTimeMs: nextCursor });
-                if (nextCursor > (s.tradeWindowEndMs ?? 0) - 5 * 60_000 && !s.loading) {
+                if (lastBarCloseMs === 0 || nextCursor > lastBarCloseMs - 90 * 60_000) {
                     void get().hydrateDatasetForCursor(nextCursor, s.venue, timeframe);
                 }
             },
@@ -315,37 +437,57 @@ export const useReplayStore = create<ReplayStoreState>()(
             stepOneMinute: () => {
                 const s = get();
                 const nextOpen = Math.floor(s.cursorTimeMs / 60_000) * 60_000 + 60_000;
-                const lastBarCloseMs = s.base1mBars.length > 0 ? s.base1mBars[s.base1mBars.length - 1].closeTime : Infinity;
-                set({ isPlaying: false, cursorTimeMs: Math.min(nextOpen, lastBarCloseMs) });
+                const nextCursor = Math.min(nextOpen, Date.now() - 60_000);
+                const lastBarCloseMs = s.base1mBars.length > 0 ? s.base1mBars[s.base1mBars.length - 1].closeTime : 0;
+                set({ isPlaying: false, cursorTimeMs: nextCursor });
+                if (lastBarCloseMs === 0 || nextCursor > lastBarCloseMs - 90 * 60_000) {
+                    void get().hydrateDatasetForCursor(nextCursor, s.venue, '1m');
+                }
             },
 
             ensureTimeframeContext: async (timeframe, venueOverride) => {
                 const s = get();
                 const venue = venueOverride ?? s.venue;
                 if (timeframe === '1m') return;
+                const tfSec = TIMEFRAME_SECONDS[timeframe];
+                const tfMs = tfSec * 1000;
+                const cursorSec = Math.floor(s.cursorTimeMs / 1000);
                 const existing = s.tfContextBars[timeframe];
-                const earliestNeededSec = Math.floor(s.cursorTimeMs / 1000) - TIMEFRAME_SECONDS[timeframe] * 120;
-                if (existing && existing.length >= 120 && existing[0].time <= earliestNeededSec && s.venue === venue) {
+                const earliestNeededSec = cursorSec - tfSec * 100;
+                if (
+                    existing &&
+                    existing.length >= 100 &&
+                    existing[0].time <= earliestNeededSec &&
+                    s.venue === venue
+                ) {
                     return;
                 }
+                const fetchKey = `${venue}:${timeframe}:${Math.floor(cursorSec / Math.max(60, tfSec * 40))}`;
+                if (inFlightTfFetches.has(fetchKey)) return;
+                inFlightTfFetches.add(fetchKey);
                 const tfInterval = TIMEFRAME_TO_BINANCE_INTERVAL[timeframe];
-                const tfMs = TIMEFRAME_SECONDS[timeframe] * 1000;
                 try {
                     const contextBars = await loadHistoricalBars(venue, tfInterval, 300, {
-                        endTime: s.cursorTimeMs + 4 * tfMs,
+                        endTime: Math.min(Date.now(), s.cursorTimeMs + 12 * tfMs),
                     });
-                    set((curr) => ({
-                        tfContextBars: {
-                            ...curr.tfContextBars,
-                            [timeframe]: mergeBars(curr.tfContextBars[timeframe] ?? [], contextBars),
-                        },
-                    }));
+                    set((curr) => {
+                        if (curr.venue !== venue) return {};
+                        return {
+                            tfContextBars: {
+                                ...curr.tfContextBars,
+                                [timeframe]: mergeBars(curr.tfContextBars[timeframe] ?? [], contextBars),
+                            },
+                        };
+                    });
                 } catch {
                     // Non-fatal: causal 1m aggregation still works cleanly
+                } finally {
+                    inFlightTfFetches.delete(fetchKey);
                 }
             },
 
             hydrateDatasetForCursor: async (targetMs, venue, timeframe) => {
+                forward1mExhausted = false;
                 set({ loading: true, error: null });
                 const start1mMs = targetMs - 480 * 60_000; // 8h lookback before cursor + ~8.6h ahead
                 const tfInterval = TIMEFRAME_TO_BINANCE_INTERVAL[timeframe];
@@ -360,7 +502,7 @@ export const useReplayStore = create<ReplayStoreState>()(
                         loadHistoricalBars(venue, '1m', 1_000, { startTime: start1mMs }),
                         timeframe === '1m'
                             ? Promise.resolve<BinanceMarketBar[]>([])
-                            : loadHistoricalBars(venue, tfInterval, 300, { endTime: targetMs + 6 * tfMs }),
+                            : loadHistoricalBars(venue, tfInterval, 300, { endTime: Math.min(Date.now(), targetMs + 12 * tfMs) }),
                         get().preferredPrecision === 'TRADE' && aggTradesAvailableForWindow
                             ? loadHistoricalTradesChunk(venue, tradeStartMs, tradeEndMs).catch(() => [])
                             : Promise.resolve<ClassifiedTradeV1[]>([]),
@@ -411,6 +553,14 @@ export const useReplayStore = create<ReplayStoreState>()(
                             }),
                         };
                     });
+
+                    // Pre-warm remaining timeframes in the background so switching TFs while playing is instant
+                    const prewarmList: ChartTimeframe[] = ['5m', '15m', '1H', '4H', '1D'];
+                    for (const tf of prewarmList) {
+                        if (tf !== timeframe) {
+                            void get().ensureTimeframeContext(tf, venue);
+                        }
+                    }
                 } catch (err) {
                     set({
                         loading: false,

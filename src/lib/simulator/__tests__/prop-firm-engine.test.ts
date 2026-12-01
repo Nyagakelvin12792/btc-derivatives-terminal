@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
     activeLossFloorUsd,
+    clearAllSimulatorHistory,
     closeOpenPosition,
     computeAvailableRiskAndSize,
     createInitialPropSimulatorRoot,
@@ -8,6 +9,8 @@ import {
     placeSimulatorOrder,
     PROP_FIRM_PRESET_10K,
     startNewEvaluation,
+    updateOpenPositionBrackets,
+    updateWorkingOrderLevels,
 } from '../prop-firm-engine';
 import {
     collectAllJournalEntries,
@@ -268,11 +271,33 @@ describe('$10,000 Prop-Firm Simulator Engine (6 Boundary Cases)', () => {
         expect(stats.definitions.expectancy).toContain('Average Net PnL');
     });
 
-    it('7) queues paused REPLAY market orders until next historical trade/bar, resolves dual-touch stop-first in bar-only mode vs trade-sequence, and isolates live vs replay ticks', () => {
+    it('7) fills market orders instantaneously during paused REPLAY, supports queued mode when requested, resolves dual-touch conservatively, and isolates live vs replay ticks', () => {
         const jan15 = Date.UTC(2025, 0, 15, 10, 7, 0);
-        let root = createInitialPropSimulatorRoot(jan15);
 
-        // Place paused REPLAY market order -> must queue instead of filling while paused
+        // Instant REPLAY market order while Replay is paused -> opens position immediately on chart
+        let instantRoot = createInitialPropSimulatorRoot(jan15);
+        instantRoot = placeSimulatorOrder(instantRoot, {
+            orderType: 'MARKET',
+            side: 'LONG',
+            quantityBtc: 0.25,
+            marketPrice: 97_200,
+            stopPrice: 96_900,
+            targetPrice: 97_600,
+            plannedRiskUsd: 75,
+            timeframe: '15m',
+            timestampMs: jan15,
+            executionMode: 'REPLAY',
+            sessionId: 'replay-2025-01-15-a1',
+            replayPaused: true,
+        }).state;
+        expect(instantRoot.activeEvaluation.openPositions).toHaveLength(1);
+        expect(instantRoot.activeEvaluation.workingOrders).toHaveLength(0);
+        expect(instantRoot.activeEvaluation.openPositions[0].openedAtMs).toBe(jan15);
+        expect(instantRoot.activeEvaluation.openPositions[0].stopPrice).toBe(96_900);
+        expect(instantRoot.activeEvaluation.openPositions[0].targetPrice).toBe(97_600);
+
+        // Explicitly queued REPLAY order -> waits strictly for next historical trade/bar
+        let root = createInitialPropSimulatorRoot(jan15);
         root = placeSimulatorOrder(root, {
             orderType: 'MARKET',
             side: 'LONG',
@@ -286,6 +311,7 @@ describe('$10,000 Prop-Firm Simulator Engine (6 Boundary Cases)', () => {
             executionMode: 'REPLAY',
             sessionId: 'replay-2025-01-15-a1',
             replayPaused: true,
+            queueUntilNextTick: true,
         }).state;
 
         expect(root.activeEvaluation.workingOrders).toHaveLength(1);
@@ -367,5 +393,78 @@ describe('$10,000 Prop-Firm Simulator Engine (6 Boundary Cases)', () => {
         expect(
             filterJournalEntries(collectAllJournalEntries(root), { executionMode: 'LIVE_PAPER' }),
         ).toHaveLength(0);
+    });
+
+    it('8) supports dragging TP/SL brackets (including trailing SL in profit), modifying working orders, and clearing all simulator history', () => {
+        let root = createInitialPropSimulatorRoot(DAY1_UTC);
+
+        // Open instant market long with brackets
+        root = placeSimulatorOrder(root, {
+            orderType: 'MARKET',
+            side: 'LONG',
+            quantityBtc: 0.2,
+            marketPrice: 90_000,
+            stopPrice: 89_000,
+            targetPrice: 92_000,
+            plannedRiskUsd: 200,
+            timestampMs: DAY1_UTC + 1_000,
+        }).state;
+
+        const pos = root.activeEvaluation.openPositions[0];
+        expect(pos).toBeDefined();
+
+        // Drag TP up to 94,000 and drag SL up to 90,500 (trailing in profit)
+        root = updateOpenPositionBrackets(root, {
+            positionId: pos.id,
+            targetPrice: 94_000,
+            stopPrice: 90_500,
+        });
+        const updatedPos = root.activeEvaluation.openPositions[0];
+        expect(updatedPos.targetPrice).toBe(94_000);
+        expect(updatedPos.stopPrice).toBe(90_500);
+
+        // Trigger the updated TP
+        root = evaluateMarketPriceTick(root, {
+            price: 94_100,
+            lowPrice: 92_500,
+            highPrice: 94_200,
+            timestampMs: DAY1_UTC + 60_000,
+        });
+        expect(root.activeEvaluation.openPositions).toHaveLength(0);
+        expect(root.activeEvaluation.journal).toHaveLength(1);
+        expect(root.activeEvaluation.journal[0].exitReason).toBe('TARGET');
+        expect(root.activeEvaluation.journal[0].exitPrice).toBe(94_000);
+
+        // Add & update working limit order
+        root = placeSimulatorOrder(root, {
+            orderType: 'LIMIT',
+            side: 'SHORT',
+            quantityBtc: 0.1,
+            marketPrice: 94_000,
+            limitOrStopPrice: 95_000,
+            stopPrice: 95_800,
+            targetPrice: 93_000,
+            timestampMs: DAY1_UTC + 70_000,
+        }).state;
+        const ordId = root.activeEvaluation.workingOrders[0].id;
+        root = updateWorkingOrderLevels(root, {
+            orderId: ordId,
+            limitOrStopPrice: 95_200,
+            targetPrice: 92_500,
+        });
+        expect(root.activeEvaluation.workingOrders[0].limitOrStopPrice).toBe(95_200);
+        expect(root.activeEvaluation.workingOrders[0].targetPrice).toBe(92_500);
+
+        // Full history reset wipes positions, working orders, fills, journal, and archived evaluations back to fresh $10,000
+        root = startNewEvaluation(root, DAY1_UTC + 80_000);
+        expect(root.archivedEvaluations).toHaveLength(1);
+        const cleared = clearAllSimulatorHistory(DAY1_UTC + 90_000);
+        expect(cleared.activeEvaluation.evaluationNumber).toBe(1);
+        expect(cleared.activeEvaluation.closedBalanceUsd).toBe(PROP_FIRM_PRESET_10K.startingBalanceUsd);
+        expect(cleared.activeEvaluation.openPositions).toHaveLength(0);
+        expect(cleared.activeEvaluation.workingOrders).toHaveLength(0);
+        expect(cleared.activeEvaluation.fills).toHaveLength(0);
+        expect(cleared.activeEvaluation.journal).toHaveLength(0);
+        expect(cleared.archivedEvaluations).toHaveLength(0);
     });
 });

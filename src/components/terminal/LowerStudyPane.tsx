@@ -189,6 +189,8 @@ export interface LowerStudyPaneProps {
     onHoverTimeSec?: (timeSec: number | null) => void;
     venueLabel?: string;
     priceAtTimeSec?: (timeSec: number) => number | null;
+    priceBars?: ReadonlyArray<{ time: number; close: number }>;
+    onZoomToTimeWindow?: (fromSec: number, toSec: number) => void;
     replayCursorMs?: number | null;
 }
 
@@ -233,6 +235,8 @@ export default function LowerStudyPane({
     onHoverTimeSec,
     venueLabel = 'Binance Perp',
     priceAtTimeSec,
+    priceBars = [],
+    onZoomToTimeWindow,
     replayCursorMs = null,
 }: LowerStudyPaneProps) {
     const [controlsOpenOnTap, setControlsOpenOnTap] = useState(false);
@@ -501,19 +505,47 @@ export default function LowerStudyPane({
                                                 />
                                             </label>
                                             {activeStudy === 'NET_DRIFT' && (
-                                                <label className="flex items-center justify-between text-[13px] cursor-pointer">
-                                                    <span>Highlight sparse observation gaps</span>
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={studySettings.style.showGapShading}
-                                                        onChange={(e) =>
-                                                            onStudySettingsChange?.({
-                                                                ...studySettings,
-                                                                style: { ...studySettings.style, showGapShading: e.target.checked },
-                                                            })
-                                                        }
-                                                    />
-                                                </label>
+                                                <>
+                                                    <label className="flex items-center justify-between text-[13px] cursor-pointer">
+                                                        <span>Overlay BTC price line</span>
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={studySettings.style.showPriceOverlay !== false}
+                                                            onChange={(e) =>
+                                                                onStudySettingsChange?.({
+                                                                    ...studySettings,
+                                                                    style: { ...studySettings.style, showPriceOverlay: e.target.checked },
+                                                                })
+                                                            }
+                                                        />
+                                                    </label>
+                                                    <label className="flex items-center justify-between text-[13px] cursor-pointer">
+                                                        <span>Show separate Call &amp; Put legs</span>
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={Boolean(studySettings.style.showCallPutBreakdown)}
+                                                            onChange={(e) =>
+                                                                onStudySettingsChange?.({
+                                                                    ...studySettings,
+                                                                    style: { ...studySettings.style, showCallPutBreakdown: e.target.checked },
+                                                                })
+                                                            }
+                                                        />
+                                                    </label>
+                                                    <label className="flex items-center justify-between text-[13px] cursor-pointer">
+                                                        <span>Highlight sparse observation gaps</span>
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={studySettings.style.showGapShading}
+                                                            onChange={(e) =>
+                                                                onStudySettingsChange?.({
+                                                                    ...studySettings,
+                                                                    style: { ...studySettings.style, showGapShading: e.target.checked },
+                                                                })
+                                                            }
+                                                        />
+                                                    </label>
+                                                </>
                                             )}
                                         </div>
                                     )}
@@ -707,11 +739,24 @@ export default function LowerStudyPane({
                             onHoverTimeSec={onHoverTimeSec}
                             venueLabel={venueLabel}
                             priceAtTimeSec={priceAtTimeSec}
+                            priceBars={priceBars}
                             replayCursorMs={replayCursorMs}
                             upColor={studySettings.style.upColor}
                             downColor={studySettings.style.downColor}
                             netColor={studySettings.style.netLineColor}
                             showGapShading={studySettings.style.showGapShading}
+                            showPriceOverlay={studySettings.style.showPriceOverlay !== false}
+                            showCallPutBreakdown={Boolean(studySettings.style.showCallPutBreakdown)}
+                            onToggleCallPutBreakdown={() =>
+                                onStudySettingsChange?.({
+                                    ...studySettings,
+                                    style: {
+                                        ...studySettings.style,
+                                        showCallPutBreakdown: !studySettings.style.showCallPutBreakdown,
+                                    },
+                                })
+                            }
+                            onZoomToTimeWindow={onZoomToTimeWindow}
                             hideInternalHeader={true}
                         />
                     )}

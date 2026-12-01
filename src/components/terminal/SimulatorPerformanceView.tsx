@@ -15,6 +15,8 @@ export default function SimulatorPerformanceView() {
     const archivedEvaluations = usePropSimulatorStore((s) => s.archivedEvaluations);
     const idSeq = usePropSimulatorStore((s) => s.idSeq);
     const startNewEvaluation = usePropSimulatorStore((s) => s.startNewEvaluation);
+    const clearAllHistory = usePropSimulatorStore((s) => s.clearAllHistory);
+    const [confirmClear, setConfirmClear] = useState(false);
 
     const [selectedEvalId, setSelectedEvalId] = useState<string>('ALL');
     const [amtEventFilter, setAmtEventFilter] = useState<string>('ALL');
@@ -97,14 +99,36 @@ export default function SimulatorPerformanceView() {
                         $10,000 Evaluation · 3% Daily Loss Floor (00:00 UTC rollover) · 5% Static Max Loss ($9,500) · 12% Target ($11,200 Net Closed)
                     </p>
                 </div>
-                <button
-                    type="button"
-                    onClick={startNewEvaluation}
-                    className="inline-flex h-8 items-center gap-1.5 rounded bg-[var(--gold)] px-3 text-xs font-semibold text-[#0B0E11] hover:opacity-90"
-                >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    New $10,000 Evaluation
-                </button>
+                <div className="flex items-center gap-2">
+                    <button
+                        type="button"
+                        data-testid="perf-clear-history-btn"
+                        onClick={() => {
+                            if (!confirmClear) {
+                                setConfirmClear(true);
+                                window.setTimeout(() => setConfirmClear(false), 4000);
+                                return;
+                            }
+                            clearAllHistory();
+                            setConfirmClear(false);
+                        }}
+                        className={`inline-flex h-8 items-center rounded border px-3 text-xs font-semibold transition-colors ${
+                            confirmClear
+                                ? 'border-[var(--bear)] bg-[var(--bear-soft)] text-[var(--bear)]'
+                                : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--bear)]/50 hover:text-[var(--bear)]'
+                        }`}
+                    >
+                        {confirmClear ? 'Confirm Clear All?' : 'Clear All History'}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={startNewEvaluation}
+                        className="inline-flex h-8 items-center gap-1.5 rounded bg-[var(--gold)] px-3 text-xs font-semibold text-[#0B0E11] hover:opacity-90"
+                    >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        New $10,000 Evaluation
+                    </button>
+                </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 tabular-nums">

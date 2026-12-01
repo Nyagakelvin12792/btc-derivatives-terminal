@@ -3,6 +3,7 @@ import {
     projectUtcTimestampToX,
     resolvePermittedDriftAtTime,
 } from '../study-pane-settings';
+import { computePriceDriftRelation } from '../NetDriftPanel';
 import type { NetDriftPoint } from '../../../lib/options/net-drift';
 
 function makeDriftPoint(timestampMs: number, callDriftUsd: number, putDriftUsd: number): NetDriftPoint {
@@ -60,5 +61,41 @@ describe('Timestamp-positioned Net Drift & Crosshair Synchronization', () => {
         const beforeFirst = resolvePermittedDriftAtTime(series, base - 60_000);
         expect(beforeFirst.point).toBeNull();
         expect(beforeFirst.isSparse).toBe(true);
+    });
+
+    it('classifies Price vs Net Drift confirmation and divergence accurately', () => {
+        const base = Date.UTC(2026, 11, 1, 10, 0, 0);
+        const series: NetDriftPoint[] = [
+            makeDriftPoint(base, 100_000, 80_000), // net +20k
+            makeDriftPoint(base + 3_600_000, 350_000, 90_000), // net +260k (+240k net bullish drift)
+        ];
+
+        const confirmedBull = computePriceDriftRelation(series, [
+            { timeSec: base / 1000, close: 60_000 },
+            { timeSec: (base + 3_600_000) / 1000, close: 60_900 },
+        ]);
+        expect(confirmedBull.kind).toBe('CONFIRMED_BULL');
+
+        const bullDivergence = computePriceDriftRelation(series, [
+            { timeSec: base / 1000, close: 61_000 },
+            { timeSec: (base + 3_600_000) / 1000, close: 60_100 },
+        ]);
+        expect(bullDivergence.kind).toBe('BULL_DIVERGENCE');
+
+        const bearSeries: NetDriftPoint[] = [
+            makeDriftPoint(base, 100_000, 100_000),
+            makeDriftPoint(base + 3_600_000, 60_000, 320_000), // -260k bearish drift
+        ];
+        const bearDiv = computePriceDriftRelation(bearSeries, [
+            { timeSec: base / 1000, close: 60_000 },
+            { timeSec: (base + 3_600_000) / 1000, close: 60_600 },
+        ]);
+        expect(bearDiv.kind).toBe('BEAR_DIVERGENCE');
+
+        const confirmedBear = computePriceDriftRelation(bearSeries, [
+            { timeSec: base / 1000, close: 60_600 },
+            { timeSec: (base + 3_600_000) / 1000, close: 59_700 },
+        ]);
+        expect(confirmedBear.kind).toBe('CONFIRMED_BEAR');
     });
 });

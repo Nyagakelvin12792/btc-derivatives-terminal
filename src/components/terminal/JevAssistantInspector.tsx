@@ -368,11 +368,7 @@ export default function JevAssistantInspector({
                 timeframe: '1H',
             },
         });
-        setActionMessage(
-            replayActive && replayPaused
-                ? `Queued ${side} Market order into Replay $10k Simulator (fills on resume).`
-                : `Executed ${side} Market order (${sizing.recommendedQuantityBtc} BTC) in $10k Simulator.`,
-        );
+        setActionMessage(`Executed ${side} Market order (${sizing.recommendedQuantityBtc} BTC) in $10k Simulator.`);
     };
 
     const simEquity = computeMarkEquityUsd(activeEvaluation, spot);

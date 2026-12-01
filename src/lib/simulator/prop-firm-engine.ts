@@ -572,6 +572,7 @@ export function placeSimulatorOrder(
         executionMode?: SimulatorExecutionMode;
         sessionId?: string;
         replayPaused?: boolean;
+        queueUntilNextTick?: boolean;
     },
 ): { state: PropSimulatorRootState; error?: string } {
     const evalState = root.activeEvaluation;
@@ -597,7 +598,7 @@ export function placeSimulatorOrder(
     };
 
     const queueWhilePausedReplay =
-        executionMode === 'REPLAY' && params.orderType === 'MARKET' && Boolean(params.replayPaused);
+        executionMode === 'REPLAY' && params.orderType === 'MARKET' && params.queueUntilNextTick === true;
 
     if (params.orderType !== 'MARKET' || queueWhilePausedReplay) {
         const trigger =
@@ -1100,6 +1101,142 @@ export function evaluateMarketPriceTick(
     }
 
     return curRoot;
+}
+
+export function updateOpenPositionBrackets(
+    root: PropSimulatorRootState,
+    params: {
+        positionId: string;
+        stopPrice?: number | null;
+        targetPrice?: number | null;
+    },
+): PropSimulatorRootState {
+    if (root.activeEvaluation.status !== 'ACTIVE') return root;
+    const idx = root.activeEvaluation.openPositions.findIndex((p) => p.id === params.positionId);
+    if (idx < 0) return root;
+    const pos = root.activeEvaluation.openPositions[idx];
+
+    const nextStop =
+        params.stopPrice === undefined
+            ? pos.stopPrice
+            : params.stopPrice === null
+              ? null
+              : Number.isFinite(params.stopPrice) && params.stopPrice > 0
+                ? params.stopPrice
+                : pos.stopPrice;
+
+    const nextTarget =
+        params.targetPrice === undefined
+            ? pos.targetPrice
+            : params.targetPrice === null
+              ? null
+              : Number.isFinite(params.targetPrice) && params.targetPrice > 0
+                ? params.targetPrice
+                : pos.targetPrice;
+
+    const nextPlannedRiskUsd =
+        nextStop !== null && Number.isFinite(nextStop)
+            ? roundCents(Math.abs(pos.entryPrice - nextStop) * pos.quantityBtc)
+            : pos.plannedRiskUsd;
+
+    if (
+        nextStop === pos.stopPrice &&
+        nextTarget === pos.targetPrice &&
+        nextPlannedRiskUsd === pos.plannedRiskUsd
+    ) {
+        return root;
+    }
+
+    return {
+        ...root,
+        activeEvaluation: {
+            ...root.activeEvaluation,
+            openPositions: root.activeEvaluation.openPositions.map((p, i) =>
+                i === idx
+                    ? {
+                          ...p,
+                          stopPrice: nextStop,
+                          targetPrice: nextTarget,
+                          plannedRiskUsd: nextPlannedRiskUsd,
+                      }
+                    : p,
+            ),
+        },
+    };
+}
+
+export function updateWorkingOrderLevels(
+    root: PropSimulatorRootState,
+    params: {
+        orderId: string;
+        limitOrStopPrice?: number;
+        stopPrice?: number | null;
+        targetPrice?: number | null;
+    },
+): PropSimulatorRootState {
+    if (root.activeEvaluation.status !== 'ACTIVE') return root;
+    const idx = root.activeEvaluation.workingOrders.findIndex((o) => o.id === params.orderId);
+    if (idx < 0) return root;
+    const ord = root.activeEvaluation.workingOrders[idx];
+
+    const nextTrigger =
+        params.limitOrStopPrice !== undefined &&
+        Number.isFinite(params.limitOrStopPrice) &&
+        params.limitOrStopPrice > 0
+            ? params.limitOrStopPrice
+            : ord.limitOrStopPrice;
+    const nextStop =
+        params.stopPrice === undefined
+            ? ord.stopPrice
+            : params.stopPrice === null
+              ? null
+              : Number.isFinite(params.stopPrice) && params.stopPrice > 0
+                ? params.stopPrice
+                : ord.stopPrice;
+    const nextTarget =
+        params.targetPrice === undefined
+            ? ord.targetPrice
+            : params.targetPrice === null
+              ? null
+              : Number.isFinite(params.targetPrice) && params.targetPrice > 0
+                ? params.targetPrice
+                : ord.targetPrice;
+
+    const nextPlannedRiskUsd =
+        nextStop !== null && Number.isFinite(nextStop)
+            ? roundCents(Math.abs(nextTrigger - nextStop) * ord.quantityBtc)
+            : ord.plannedRiskUsd;
+
+    if (
+        nextTrigger === ord.limitOrStopPrice &&
+        nextStop === ord.stopPrice &&
+        nextTarget === ord.targetPrice &&
+        nextPlannedRiskUsd === ord.plannedRiskUsd
+    ) {
+        return root;
+    }
+
+    return {
+        ...root,
+        activeEvaluation: {
+            ...root.activeEvaluation,
+            workingOrders: root.activeEvaluation.workingOrders.map((o, i) =>
+                i === idx
+                    ? {
+                          ...o,
+                          limitOrStopPrice: nextTrigger,
+                          stopPrice: nextStop,
+                          targetPrice: nextTarget,
+                          plannedRiskUsd: nextPlannedRiskUsd,
+                      }
+                    : o,
+            ),
+        },
+    };
+}
+
+export function clearAllSimulatorHistory(nowMs = Date.now()): PropSimulatorRootState {
+    return createInitialPropSimulatorRoot(nowMs);
 }
 
 export function startNewEvaluation(root: PropSimulatorRootState, nowMs = Date.now()): PropSimulatorRootState {
