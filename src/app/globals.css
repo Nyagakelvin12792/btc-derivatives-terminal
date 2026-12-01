@@ -170,13 +170,30 @@ button:focus-visible,
   }
 }
 
+@keyframes ux22-mainframe-reveal {
+  0% {
+    opacity: 0;
+    transform: scale(0.984);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 .ux22-chart-reveal {
   animation: ux22-chart-zoom-fit 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
   transform-origin: center center;
 }
 
+.ux22-mainframe-reveal {
+  animation: ux22-mainframe-reveal 460ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  transform-origin: center center;
+  will-change: transform, opacity;
+}
+
 .ux22-loader-exit {
-  animation: ux22-loader-exit 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: ux22-loader-exit 300ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   pointer-events: none;
 }
 

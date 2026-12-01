@@ -6,7 +6,7 @@ import { buildIvWallSnapshotFromContract } from '../../../../lib/options/iv-wall
 import { upsertIvWallSnapshots, upsertMacroObservations } from '../../../../lib/supabase/client.server';
 import { buildTerrainDataContract } from '../../../../lib/terrain/engine';
 
-const SNAPSHOT_DTE_BUCKETS: readonly DeribitDteFilter[] = ['ALL', '7D', '14D', '30D'];
+const SNAPSHOT_DTE_BUCKETS: readonly DeribitDteFilter[] = ['0D', 'ALL', '7D', '14D', '30D'];
 
 export async function GET(request: NextRequest) {
     const cronSecret = process.env.CRON_SECRET;

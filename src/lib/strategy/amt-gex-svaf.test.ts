@@ -139,6 +139,7 @@ describe('AMT-GEX-SVAF Unified v1 strategy engine', () => {
         expect(evaluation.activeMode).toBe('HALTED');
         expect(evaluation.verdict).toBe('STAND_DOWN');
         expect(evaluation.tradePlan).toBeNull();
+        expect(evaluation.stagingPlan).toBeNull();
         expect(evaluation.chartMarker).toBeNull();
     });
 
@@ -169,6 +170,9 @@ describe('AMT-GEX-SVAF Unified v1 strategy engine', () => {
         expect(evaluation.activeMode).toBe('MODE_B_MOMENTUM_BREAKOUT');
         expect(evaluation.verdict).toBe('WAIT_WATCH');
         expect(evaluation.tradePlan).toBeNull();
+        expect(evaluation.stagingPlan).not.toBeNull();
+        expect(evaluation.stagingPlan?.blockingReasons.length).toBeGreaterThan(0);
+        expect(evaluation.stagingPlan?.longScenario.tp2).toBeGreaterThan(evaluation.stagingPlan?.longScenario.stopLoss ?? 0);
         expect(evaluation.gateStatuses.gate4Orderflow.direction).toBe('SHORT');
     });
 });

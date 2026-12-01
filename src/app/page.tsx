@@ -52,6 +52,7 @@ export default function TerminalPage() {
         selectedStrike,
         selectedDte,
         dteFilter,
+        selectedExpiryFilter,
         setSelectedStrike,
         setSelectedPoint,
     } = useTerminalStore(
@@ -63,13 +64,14 @@ export default function TerminalPage() {
             selectedStrike: s.selectedStrike,
             selectedDte: s.selectedDte,
             dteFilter: s.dteFilter,
+            selectedExpiryFilter: s.selectedExpiryFilter,
             setSelectedStrike: s.setSelectedStrike,
             setSelectedPoint: s.setSelectedPoint,
         })),
     );
 
     // Query live or demo terrain data using TanStack Query
-    const { data: queryData, isError } = useTerrainQuery(dataMode, dteFilter);
+    const { data: queryData, isError } = useTerrainQuery(dataMode, dteFilter, selectedExpiryFilter);
 
     // Fallback data when loading or in demo mode
     const fallbackDemoData = useMemo(() => createCanonicalDashboardData('DEMO') as unknown as TerrainDataContractV2, []);

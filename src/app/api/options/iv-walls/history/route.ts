@@ -5,7 +5,12 @@ import {
     fetchDeribitDvolHistory,
     fetchDeribitOptionChain,
 } from '../../../../../lib/deribit/client.server';
-import { filterDeribitOptionsByDte, isDeribitDteFilter, type DeribitDteFilter } from '../../../../../lib/deribit/dte-filter';
+import {
+    filterDeribitOptionsByDte,
+    isDeribitDteFilter,
+    normalizeLegacyDteQueryParam,
+    type DeribitDteFilter,
+} from '../../../../../lib/deribit/dte-filter';
 import {
     analyzeIvWallReactions,
     buildHistoricalDvolCorridor,
@@ -58,7 +63,7 @@ async function buildLiveOrFallbackContract(dteFilter: DeribitDteFilter, now: Dat
 
 export async function GET(request: NextRequest) {
     const now = new Date();
-    const dteParam = request.nextUrl.searchParams.get('dte') ?? 'ALL';
+    const dteParam = normalizeLegacyDteQueryParam(request.nextUrl.searchParams.get('dte')) ?? 'ALL';
     if (!isDeribitDteFilter(dteParam)) {
         return NextResponse.json({ error: 'Unsupported DTE bucket filter' }, { status: 400 });
     }

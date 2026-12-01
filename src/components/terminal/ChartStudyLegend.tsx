@@ -12,6 +12,7 @@ export interface ChartStudyLegendProps {
   sessionsSummary: string;
   amtSummary: string;
   ivWallsSummary: string;
+  aoiSummary: string;
   onRequestVpFit?: () => void;
   onRequestDeltaFit?: () => void;
   onRequestTpoFit?: () => void;
@@ -118,6 +119,7 @@ export function ChartStudyLegend({
   sessionsSummary,
   amtSummary,
   ivWallsSummary,
+  aoiSummary,
   onRequestVpFit,
   onRequestDeltaFit,
   onRequestTpoFit,
@@ -138,6 +140,8 @@ export function ChartStudyLegend({
     setAmtDeltaSettings,
     showHistoricalIvWalls,
     setShowHistoricalIvWalls,
+    showAoiSignals,
+    setShowAoiSignals,
     setActiveSettingsModal,
   } = useUx21Store();
   const chartLayers = useTerminalStore((s) => s.chartLayers);
@@ -153,6 +157,7 @@ export function ChartStudyLegend({
     luxSessionsSettings.enabled,
     amtDeltaSettings.enabled,
     showHistoricalIvWalls,
+    showAoiSignals,
     chartLayers.avwap,
   ].filter(Boolean).length;
 
@@ -183,7 +188,7 @@ export function ChartStudyLegend({
           <span className="h-1.5 w-1.5 rounded-full bg-[var(--bull)]" />
           <span>Studies</span>
           <span className="rounded bg-[var(--bg-elevated)] px-1 font-mono text-[9.5px] text-[var(--text-secondary)]">
-            {activeCount}/7
+            {activeCount}/8
           </span>
         </button>
       </div>
@@ -299,6 +304,16 @@ export function ChartStudyLegend({
             summary={ivWallsSummary}
             visible={showHistoricalIvWalls}
             onToggleVisible={() => setShowHistoricalIvWalls(!showHistoricalIvWalls)}
+          />
+
+          <StudyLegendRow
+            rowTestId="legend-row-aoi-flow"
+            dotColor="#06B6D4"
+            secondaryDotColor="#A855F7"
+            label="AOI Flow"
+            summary={aoiSummary}
+            visible={showAoiSignals}
+            onToggleVisible={() => setShowAoiSignals(!showAoiSignals)}
           />
 
           <StudyLegendRow

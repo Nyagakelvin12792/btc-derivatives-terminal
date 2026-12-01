@@ -8,17 +8,31 @@ vi.mock('@/lib/deribit/client.server', () => ({
 }));
 
 vi.mock('@/lib/deribit/dte-filter', () => ({
-    isDeribitDteFilter: (value: string) => ['0-2D', '7D', '14D', '30D', 'ALL'].includes(value),
-    filterDeribitOptionsByDteOrExpiry: (options: NormalizedDeribitChain['options'], filter: string, exactExpiry?: string | null) => {
+    normalizeLegacyDteQueryParam: (value: string | null) => {
+        if (!value) return null;
+        const upper = value.trim().toUpperCase();
+        return upper === '0-2D' ? '0D' : upper;
+    },
+    isDeribitDteFilter: (value: string | null) => {
+        if (!value) return false;
+        if (value === 'ALL') return true;
+        const match = /^(\d+)D$/.exec(value);
+        if (!match) return false;
+        const n = Number.parseInt(match[1], 10);
+        return n >= 0 && n <= 30;
+    },
+    filterDeribitOptionsByExactExpiry: (options: NormalizedDeribitChain['options'], exactExpiry?: string | null) => {
         if (exactExpiry && exactExpiry !== 'ALL') {
             return options.filter((option) => option.expiryStr === exactExpiry);
         }
-        const limit = filter === '0-2D' ? 2 : filter === '7D' ? 7 : filter === '14D' ? 14 : filter === '30D' ? 30 : Number.POSITIVE_INFINITY;
-        return options.filter((option) => option.dte <= limit);
+        return options;
     },
     filterDeribitOptionsByDte: (options: NormalizedDeribitChain['options'], filter: string) => {
-        const limit = filter === '0-2D' ? 2 : filter === '7D' ? 7 : filter === '14D' ? 14 : filter === '30D' ? 30 : Number.POSITIVE_INFINITY;
-        return options.filter((option) => option.dte <= limit);
+        if (filter === 'ALL') return options;
+        const match = /^(\d+)D$/.exec(filter);
+        const day = match ? Number.parseInt(match[1], 10) : Number.POSITIVE_INFINITY;
+        if (day === 0) return options.filter((option) => option.dte <= 1);
+        return options.filter((option) => option.dte <= day);
     },
 }));
 
@@ -87,15 +101,22 @@ describe('/api/deribit route', () => {
         });
     });
 
-    it('filters the live chain by the requested cumulative DTE horizon', async () => {
-        const near = { dte: 1 } as unknown as NormalizedDeribitChain['options'][number];
-        const far = { dte: 21 } as unknown as NormalizedDeribitChain['options'][number];
-        mockedFetchDeribitOptionChain.mockResolvedValue({ spotPrice: 68000, options: [near, far] } as unknown as NormalizedDeribitChain);
+    it('filters the live chain by the requested DTE horizon including strict 0D and legacy 0-2D alias', async () => {
+        const near0d = { dte: 0.4, expiryStr: '2DEC26' } as unknown as NormalizedDeribitChain['options'][number];
+        const mid2d = { dte: 2.0, expiryStr: '4DEC26' } as unknown as NormalizedDeribitChain['options'][number];
+        const far = { dte: 21, expiryStr: '25DEC26' } as unknown as NormalizedDeribitChain['options'][number];
+        mockedFetchDeribitOptionChain.mockResolvedValue({ spotPrice: 68000, options: [near0d, mid2d, far] } as unknown as NormalizedDeribitChain);
 
-        const response = await GET(new NextRequest('http://localhost/api/deribit?dte=7D'));
+        const res0d = await GET(new NextRequest('http://localhost/api/deribit?dte=0D'));
+        expect(res0d.status).toBe(200);
+        expect(mockedBuildTerrainDataContract).toHaveBeenCalledWith(expect.objectContaining({ options: [near0d] }));
 
-        expect(response.status).toBe(200);
-        expect(mockedBuildTerrainDataContract).toHaveBeenCalledWith(expect.objectContaining({ options: [near] }));
+        const resLegacy = await GET(new NextRequest('http://localhost/api/deribit?dte=0-2D'));
+        expect(resLegacy.status).toBe(200);
+
+        const res7d = await GET(new NextRequest('http://localhost/api/deribit?dte=7D'));
+        expect(res7d.status).toBe(200);
+        expect(mockedBuildTerrainDataContract).toHaveBeenLastCalledWith(expect.objectContaining({ options: [near0d, mid2d] }));
     });
 
     it('serves explicit demo mode without contacting Deribit', async () => {

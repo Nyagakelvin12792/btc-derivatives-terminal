@@ -79,7 +79,7 @@ export function BookPanel({
     const book = marketFeed.book;
     if (!book) {
         return (
-            <div className="flex h-full min-h-0 items-center justify-center px-3 text-center text-[10px] text-zinc-500">
+            <div className="flex h-full min-h-0 items-center justify-center px-3 text-center text-[10px] text-[var(--text-muted)]">
                 {dataMode === 'DEMO'
                     ? 'Order-book depth is unavailable in demo mode · no synthetic book is substituted'
                     : 'Waiting for validated Binance order-book depth…'}
@@ -89,44 +89,44 @@ export function BookPanel({
     const rows = Math.min(10, book.bids.length, book.asks.length);
     return (
         <div
-            className="grid h-full min-h-0 grid-cols-2 divide-x divide-[#263346] overflow-y-auto font-mono text-[9px] tabular-nums"
+            className="grid h-full min-h-0 grid-cols-2 divide-x divide-[var(--border-subtle)] overflow-y-auto font-mono text-[9px] tabular-nums"
             data-testid="book-panel"
         >
             <div className="min-h-0 overflow-y-auto p-2">
-                <div className="mb-1 grid grid-cols-2 text-zinc-500">
+                <div className="mb-1 grid grid-cols-2 text-[var(--text-muted)]">
                     <span>▲ Bid price</span>
                     <span className="text-right">BTC / USD</span>
                 </div>
                 {book.bids.slice(0, rows).map((level, index) => (
                     <div key={`bid-${level.price}`} className="relative grid grid-cols-2 gap-1 py-0.5">
                         <span
-                            className="absolute inset-y-0 right-0 bg-emerald-400/10"
+                            className="absolute inset-y-0 right-0 bg-[var(--bull-soft)]"
                             style={{ width: `${Math.min(100, (level.notionalUsd / Math.max(book.bidDepthUsd, 1)) * 500)}%` }}
                         />
-                        <span className="relative truncate text-emerald-300">
+                        <span className="relative truncate text-[var(--bull)]">
                             {level.price.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                         </span>
-                        <span className="relative truncate text-right text-zinc-300">
+                        <span className="relative truncate text-right text-[var(--text-primary)]">
                             {level.quantity.toFixed(index < 3 ? 5 : 4)} / ${formatCompactUsd(level.notionalUsd)}
                         </span>
                     </div>
                 ))}
             </div>
             <div className="min-h-0 overflow-y-auto p-2">
-                <div className="mb-1 grid grid-cols-2 text-zinc-500">
+                <div className="mb-1 grid grid-cols-2 text-[var(--text-muted)]">
                     <span>▼ Ask price</span>
                     <span className="text-right">BTC / USD</span>
                 </div>
                 {book.asks.slice(0, rows).map((level, index) => (
                     <div key={`ask-${level.price}`} className="relative grid grid-cols-2 gap-1 py-0.5">
                         <span
-                            className="absolute inset-y-0 left-0 bg-rose-400/10"
+                            className="absolute inset-y-0 left-0 bg-[var(--bear-soft)]"
                             style={{ width: `${Math.min(100, (level.notionalUsd / Math.max(book.askDepthUsd, 1)) * 500)}%` }}
                         />
-                        <span className="relative truncate text-rose-300">
+                        <span className="relative truncate text-[var(--bear)]">
                             {level.price.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                         </span>
-                        <span className="relative truncate text-right text-zinc-300">
+                        <span className="relative truncate text-right text-[var(--text-primary)]">
                             {level.quantity.toFixed(index < 3 ? 5 : 4)} / ${formatCompactUsd(level.notionalUsd)}
                         </span>
                     </div>
@@ -243,7 +243,7 @@ export default function LowerStudyPane({
             id="order-flow-study-pane"
             ref={orderFlowPaneRef}
             style={{ height: clampedHeight }}
-            className="relative flex shrink-0 flex-col overflow-hidden border-t border-[#263346] bg-[#070b11]"
+            className="relative flex shrink-0 flex-col overflow-hidden border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
             data-testid="order-flow-pane"
             data-study={activeStudy}
             data-pane-height={clampedHeight}
@@ -260,19 +260,19 @@ export default function LowerStudyPane({
                 data-testid="study-pane-resize-handle"
                 onPointerDown={beginResizeDrag}
                 onKeyDown={handleResizeKeyDown}
-                className="group flex h-1.5 shrink-0 cursor-ns-resize items-center justify-center bg-[#0b121b] outline-none hover:bg-cyan-400/30 focus-visible:bg-cyan-400/50"
+                className="group flex h-1.5 shrink-0 cursor-ns-resize items-center justify-center bg-[var(--bg-elevated)] outline-none hover:bg-[var(--accent)]/25 focus-visible:bg-[var(--accent)]/40"
             >
-                <span className="h-0.5 w-8 rounded-full bg-[#2a3b52] group-hover:bg-cyan-300" />
+                <span className="h-0.5 w-8 rounded-full bg-[var(--border-strong)] group-hover:bg-[var(--accent)]" />
             </div>
 
-            <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-[#182231] bg-[#090f18] px-2.5 text-[9px]">
+            <div className="flex h-7 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-[9px] text-[var(--text-secondary)]">
                 <div className="flex min-w-0 items-center gap-2 overflow-hidden">
-                    <span className="truncate font-bold text-zinc-100">{studyTitle}</span>
+                    <span className="truncate font-bold text-[var(--text-primary)]">{studyTitle}</span>
                     {activeStudy === 'CVD' && (
                         <span
                             className={cn(
                                 'shrink-0 font-mono text-xs font-semibold tabular-nums',
-                                lastCvd >= 0 ? 'text-emerald-300' : 'text-rose-300',
+                                lastCvd >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]',
                             )}
                         >
                             {formatCompactUsd(lastCvd)}
@@ -282,7 +282,7 @@ export default function LowerStudyPane({
                         <span
                             className={cn(
                                 'shrink-0 font-mono text-xs font-semibold tabular-nums',
-                                lastDelta >= 0 ? 'text-emerald-300' : 'text-rose-300',
+                                lastDelta >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]',
                             )}
                         >
                             {formatCompactUsd(lastDelta)}
@@ -292,7 +292,7 @@ export default function LowerStudyPane({
                         <span
                             className={cn(
                                 'shrink-0 font-mono text-xs font-semibold tabular-nums',
-                                netDrift.netDriftUsd >= 0 ? 'text-emerald-300' : 'text-rose-300',
+                                netDrift.netDriftUsd >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]',
                             )}
                         >
                             {formatCompactUsd(netDrift.netDriftUsd)}
@@ -300,7 +300,7 @@ export default function LowerStudyPane({
                     )}
                     {activeStudy === 'CVD' && trueFlowSnapshot && onCvdSourceModeChange && (
                         <div
-                            className="flex shrink-0 items-center rounded border border-[#223042] bg-[#070c13] p-0.5 font-mono text-[8px]"
+                            className="flex shrink-0 items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5 font-mono text-[8px]"
                             role="group"
                             aria-label="CVD data source mode"
                             data-testid="cvd-source-mode-switcher"
@@ -310,24 +310,24 @@ export default function LowerStudyPane({
                                 onClick={() => onCvdSourceModeChange('HISTORICAL')}
                                 data-testid="cvd-source-historical"
                                 className={cn(
-                                    'rounded px-1.5 py-0.5 font-bold transition-colors',
+                                    'rounded px-1.5 py-0.5 font-bold transition-colors cursor-pointer',
                                     cvdSourceMode === 'HISTORICAL'
-                                        ? 'bg-[#182231] text-cyan-300'
-                                        : 'text-zinc-500 hover:text-zinc-300',
+                                        ? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-xs'
+                                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
                                 )}
-                                title="Show full 10,000-bar historical bar-derived CVD"
+                                title="Show full 4,000-bar historical bar-derived CVD"
                             >
-                                10K BAR CVD
+                                4K BAR CVD
                             </button>
                             <button
                                 type="button"
                                 onClick={() => onCvdSourceModeChange('CAPTURED')}
                                 data-testid="cvd-source-captured"
                                 className={cn(
-                                    'rounded px-1.5 py-0.5 font-bold transition-colors',
+                                    'rounded px-1.5 py-0.5 font-bold transition-colors cursor-pointer',
                                     cvdSourceMode === 'CAPTURED'
-                                        ? 'bg-emerald-500/20 text-emerald-300'
-                                        : 'text-zinc-500 hover:text-zinc-300',
+                                        ? 'bg-[var(--bull-soft)] text-[var(--bull)]'
+                                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
                                 )}
                                 title="Show live session-captured aggregate-trade CVD (no pre-session backfill)"
                             >
@@ -336,13 +336,13 @@ export default function LowerStudyPane({
                         </div>
                     )}
                     {activeStudy === 'CVD' && !showingCapturedCvd && (
-                        <label className="hidden shrink-0 items-center gap-1 rounded border border-[#223042] bg-[#070c13] px-1.5 py-0.5 text-zinc-500 sm:flex">
+                        <label className="hidden shrink-0 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[var(--text-secondary)] sm:flex">
                             <span>Anchor</span>
                             <select
                                 aria-label="CVD anchor period"
                                 value={cvdAnchor}
                                 onChange={(event) => onCvdAnchorChange(event.target.value as CvdAnchorOption)}
-                                className="bg-transparent font-semibold text-zinc-300 outline-none"
+                                className="bg-transparent font-semibold text-[var(--text-primary)] outline-none"
                             >
                                 <option value="AUTO">Auto ({resolvedCvdAnchor.replace('UTC_', '')})</option>
                                 <option value="UTC_DAY">UTC day</option>
@@ -352,7 +352,7 @@ export default function LowerStudyPane({
                             </select>
                         </label>
                     )}
-                    <span className="hidden truncate text-zinc-500 lg:inline">
+                    <span className="hidden truncate text-[var(--text-muted)] lg:inline">
                         Source: {sourceDescription}
                     </span>
                 </div>
@@ -362,13 +362,13 @@ export default function LowerStudyPane({
                         className={cn(
                             'rounded border px-1.5 py-0.5 font-semibold',
                             dataMode === 'LIVE' && marketFeed.state === 'LIVE'
-                                ? 'border-emerald-400/35 text-emerald-300'
-                                : 'border-sky-400/35 text-sky-300',
+                                ? 'border-[var(--bull)]/35 bg-[var(--bull-soft)] text-[var(--bull)]'
+                                : 'border-[var(--accent)]/35 bg-[var(--accent-soft)] text-[var(--accent)]',
                         )}
                     >
-                        {dataMode === 'LIVE' ? marketFeed.state : 'SHADOW DATA'}
+                        {dataMode === 'LIVE' ? marketFeed.state : 'DEMO DATA'}
                     </span>
-                    <span className="rounded border border-emerald-400/35 px-1.5 py-0.5 text-emerald-300">
+                    <span className="rounded border border-[var(--bull)]/35 bg-[var(--bull-soft)] px-1.5 py-0.5 font-semibold text-[var(--bull)]">
                         {dataMode === 'LIVE'
                             ? `${marketFeed.historyBarCount.toLocaleString()} / ${marketFeed.historyTarget.toLocaleString()} bars`
                             : 'Coverage 96%'}
@@ -377,7 +377,7 @@ export default function LowerStudyPane({
                         type="button"
                         aria-label="Reset chart view and objects"
                         onClick={onResetChartAndObjects}
-                        className="rounded p-1 text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
+                        className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                         <RotateCcw className="size-3.5" />
                     </button>

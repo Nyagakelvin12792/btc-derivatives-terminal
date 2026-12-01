@@ -92,6 +92,7 @@ export interface Ux21StoreState {
     topWorkspace: TopWorkspaceTab;
     ivWallsOnlyMode: boolean;
     showHistoricalIvWalls: boolean;
+    showAoiSignals: boolean;
     showTpoProfile: boolean;
     showDeltaProfile: boolean;
     showStrategyMarkers: boolean;
@@ -122,6 +123,7 @@ export interface Ux21StoreState {
     setIvWallsOnlyMode: (enabled: boolean) => void;
     toggleIvWallsOnlyMode: () => void;
     setShowHistoricalIvWalls: (enabled: boolean) => void;
+    setShowAoiSignals: (enabled: boolean) => void;
     setShowTpoProfile: (enabled: boolean) => void;
     setShowDeltaProfile: (enabled: boolean) => void;
     setShowStrategyMarkers: (enabled: boolean) => void;
@@ -157,6 +159,7 @@ export const useUx21Store = create<Ux21StoreState>()(
             topWorkspace: 'CHART',
             ivWallsOnlyMode: false,
             showHistoricalIvWalls: true,
+            showAoiSignals: true,
             showTpoProfile: true,
             showDeltaProfile: true,
             showStrategyMarkers: true,
@@ -187,6 +190,7 @@ export const useUx21Store = create<Ux21StoreState>()(
             setIvWallsOnlyMode: (ivWallsOnlyMode) => set({ ivWallsOnlyMode }),
             toggleIvWallsOnlyMode: () => set((s) => ({ ivWallsOnlyMode: !s.ivWallsOnlyMode })),
             setShowHistoricalIvWalls: (showHistoricalIvWalls) => set({ showHistoricalIvWalls }),
+            setShowAoiSignals: (showAoiSignals) => set({ showAoiSignals }),
             setShowTpoProfile: (showTpoProfile) => set({ showTpoProfile }),
             setShowDeltaProfile: (showDeltaProfile) => set({ showDeltaProfile }),
             setShowStrategyMarkers: (showStrategyMarkers) => set({ showStrategyMarkers }),
@@ -304,6 +308,7 @@ export const useUx21Store = create<Ux21StoreState>()(
                 topWorkspace: state.topWorkspace,
                 ivWallsOnlyMode: state.ivWallsOnlyMode,
                 showHistoricalIvWalls: state.showHistoricalIvWalls,
+                showAoiSignals: state.showAoiSignals,
                 showTpoProfile: state.showTpoProfile,
                 showDeltaProfile: state.showDeltaProfile,
                 showStrategyMarkers: state.showStrategyMarkers,
@@ -332,6 +337,7 @@ export const useUx21Store = create<Ux21StoreState>()(
                     topWorkspace: p.topWorkspace ?? 'CHART',
                     ivWallsOnlyMode: p.ivWallsOnlyMode ?? false,
                     showHistoricalIvWalls: p.showHistoricalIvWalls ?? true,
+                    showAoiSignals: p.showAoiSignals ?? true,
                     showTpoProfile: p.showTpoProfile ?? true,
                     showDeltaProfile: version < 3 ? true : (p.showDeltaProfile ?? true),
                     showStrategyMarkers: p.showStrategyMarkers ?? true,
@@ -368,6 +374,7 @@ export const useUx21Store = create<Ux21StoreState>()(
                     ...current,
                     ...p,
                     studyLegendCollapsed: Boolean(p.studyLegendCollapsed ?? false),
+                    showAoiSignals: p.showAoiSignals ?? true,
                     vpSettings: parsedVp.success ? parsedVp.data : DEFAULT_VOLUME_PROFILE_SETTINGS,
                     deltaSettings: parsedDelta.success ? parsedDelta.data : DEFAULT_DELTA_PROFILE_SETTINGS,
                     tpoSettings: parsedTpo.success ? parsedTpo.data : { ...DEFAULT_TPO_SETTINGS, enabled: true },

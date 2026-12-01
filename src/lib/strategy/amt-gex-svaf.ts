@@ -44,6 +44,24 @@ export interface StrategyTradePlanV1 {
     suggestedRiskPct: number;
 }
 
+export interface StagingScenarioLevelsV1 {
+    label: string;
+    entryZoneLow: number;
+    entryZoneHigh: number;
+    stopLoss: number;
+    tp1: number;
+    tp2: number;
+    rrTp2: number;
+    triggerRule: string;
+}
+
+export interface StagingTriggerPlanV1 {
+    biasLean: 'BULLISH_LEAN' | 'BEARISH_LEAN' | 'BALANCED';
+    blockingReasons: string[];
+    longScenario: StagingScenarioLevelsV1;
+    shortScenario: StagingScenarioLevelsV1;
+}
+
 export interface AmtGexSvafEvaluationV1 {
     strategyId: 'AMT_GEX_SVAF_UNIFIED_V1';
     evaluatedAtMs: number;
@@ -63,6 +81,7 @@ export interface AmtGexSvafEvaluationV1 {
     observableValues: ObservableGateValue[];
     watchZones: WatchZoneV1[];
     tradePlan: StrategyTradePlanV1 | null;
+    stagingPlan: StagingTriggerPlanV1 | null;
     chartMarker: {
         timeMs: number;
         price: number;
@@ -489,7 +508,128 @@ export function evaluateAmtGexSvafUnified(packet: CognitivePacketV1): AmtGexSvaf
               ? `LONG_SETUP (${longScore}/100, ${tradePlan?.modeLabel}): ${gate2Options.summary}. Watch TP1 $${tradePlan?.tp1.toLocaleString()} / TP2 $${tradePlan?.tp2.toLocaleString()} with SL $${tradePlan?.stopLoss.toLocaleString()}.`
               : verdict === 'SHORT_SETUP'
                 ? `SHORT_SETUP (${shortScore}/100, ${tradePlan?.modeLabel}): ${gate2Options.summary}. Watch TP1 $${tradePlan?.tp1.toLocaleString()} / TP2 $${tradePlan?.tp2.toLocaleString()} with SL $${tradePlan?.stopLoss.toLocaleString()}.`
-                : `WAIT / WATCH (${activeMode}): Long ${longScore}/100 vs Short ${shortScore}/100. Monitor nearest zone "${watchZones[0]?.label ?? 'POC'}" for orderflow confirmation.`;
+                : `WAIT / WATCH (${activeMode === 'MODE_A_MEAN_REVERSION' ? 'Mode A Mean Reversion' : 'Mode B Breakout'}): Long ${longScore}/100 vs Short ${shortScore}/100. Monitor nearest zone "${watchZones[0]?.label ?? 'POC'}" for orderflow confirmation.`;
+
+    let stagingPlan: StagingTriggerPlanV1 | null = null;
+    if (verdict === 'WAIT_WATCH') {
+        const biasLean: StagingTriggerPlanV1['biasLean'] =
+            longScore >= shortScore + 8
+                ? 'BULLISH_LEAN'
+                : shortScore >= longScore + 8
+                  ? 'BEARISH_LEAN'
+                  : 'BALANCED';
+
+        const blockingReasons: string[] = [];
+        if (Math.abs(longScore - shortScore) < 12) {
+            blockingReasons.push(
+                `Directional edge too narrow (Long ${longScore} vs Short ${shortScore}; requires >= 12 pt lead & >= 65/100 score).`,
+            );
+        }
+        if (!gate2Options.passed) {
+            blockingReasons.push(
+                `Options: spot ($${Math.round(spot).toLocaleString()}) is mid-range between Put Wall ($${Math.round(Math.min(options.putWall, options.ivPutWall)).toLocaleString()}) and Call Wall ($${Math.round(Math.max(options.callWall, options.ivCallWall)).toLocaleString()}).`,
+            );
+        }
+        if (!gate3Amt.passed) {
+            blockingReasons.push(
+                `AMT: location is ${amt.priceLocation.replace(/_/g, ' ')} — awaiting test of VAL ($${Math.round(amt.val).toLocaleString()}) or VAH ($${Math.round(amt.vah).toLocaleString()}).`,
+            );
+        }
+        if (!gate4Orderflow.passed) {
+            blockingReasons.push(
+                `Orderflow: CVD is ${orderflow.cvdSlope} ($${(orderflow.barDeltaUsd / 1e6).toFixed(2)}M Δ) — awaiting absorption or delta thrust.`,
+            );
+        }
+        if (blockingReasons.length === 0) {
+            blockingReasons.push(
+                `One or more mandatory pillar thresholds remain unaligned (Long ${longScore}/100, Short ${shortScore}/100).`,
+            );
+        }
+
+        const supportAnchor =
+            activeMode === 'MODE_A_MEAN_REVERSION'
+                ? Math.max(options.ivPutWall, options.expectedMove1SdDown, amt.val)
+                : Math.max(amt.vah, amt.poc, spot);
+        const longEntryMid = roundUsd(
+            Math.min(
+                spot,
+                activeMode === 'MODE_A_MEAN_REVERSION'
+                    ? supportAnchor > 0 && supportAnchor < spot * 1.01
+                        ? supportAnchor
+                        : spot * 0.992
+                    : spot,
+            ),
+        );
+        const longBand = Math.max(60, roundUsd(atr * 0.25));
+        const longStop = roundUsd(longEntryMid - Math.max(atr * 1.15, longEntryMid * 0.006));
+        const longRisk = Math.max(50, longEntryMid - longStop);
+        const longTp1 = roundUsd(
+            Math.max(longEntryMid + longRisk * 1.25, amt.poc > longEntryMid ? amt.poc : longEntryMid + longRisk * 1.4),
+        );
+        const longTp2 = roundUsd(
+            Math.max(longTp1 + longRisk * 0.8, Math.min(options.ivCallWall, options.callWall) > longTp1 ? Math.min(options.ivCallWall, options.callWall) : longEntryMid + longRisk * 2.2),
+        );
+
+        const resistAnchor =
+            activeMode === 'MODE_A_MEAN_REVERSION'
+                ? Math.min(options.ivCallWall, options.expectedMove1SdUp, amt.vah)
+                : Math.min(amt.val, amt.poc, spot);
+        const shortEntryMid = roundUsd(
+            Math.max(
+                spot,
+                activeMode === 'MODE_A_MEAN_REVERSION'
+                    ? resistAnchor > spot * 0.99
+                        ? resistAnchor
+                        : spot * 1.008
+                    : spot,
+            ),
+        );
+        const shortStop = roundUsd(shortEntryMid + Math.max(atr * 1.15, shortEntryMid * 0.006));
+        const shortRisk = Math.max(50, shortStop - shortEntryMid);
+        const shortTp1 = roundUsd(
+            Math.min(shortEntryMid - shortRisk * 1.25, amt.poc < shortEntryMid ? amt.poc : shortEntryMid - shortRisk * 1.4),
+        );
+        const shortTp2 = roundUsd(
+            Math.min(shortTp1 - shortRisk * 0.8, Math.max(options.ivPutWall, options.putWall) < shortTp1 ? Math.max(options.ivPutWall, options.putWall) : shortEntryMid - shortRisk * 2.2),
+        );
+
+        stagingPlan = {
+            biasLean,
+            blockingReasons: blockingReasons.slice(0, 3),
+            longScenario: {
+                label:
+                    activeMode === 'MODE_A_MEAN_REVERSION'
+                        ? 'Put Wall / VAL Mean-Reversion Long'
+                        : 'VAH Acceptance Breakout Long',
+                entryZoneLow: roundUsd(longEntryMid - longBand),
+                entryZoneHigh: roundUsd(longEntryMid + longBand),
+                stopLoss: longStop,
+                tp1: longTp1,
+                tp2: longTp2,
+                rrTp2: Number(((longTp2 - longEntryMid) / longRisk).toFixed(2)),
+                triggerRule:
+                    activeMode === 'MODE_A_MEAN_REVERSION'
+                        ? `Wait for ABS+ / REJ↓ + rising Net Drift at $${Math.round(longEntryMid).toLocaleString()}`
+                        : `Hold above $${Math.round(amt.vah).toLocaleString()} with positive CVD & Call Break Risk`,
+            },
+            shortScenario: {
+                label:
+                    activeMode === 'MODE_A_MEAN_REVERSION'
+                        ? 'Call Wall / VAH Fade Short'
+                        : 'VAL Acceptance Breakdown Short',
+                entryZoneLow: roundUsd(shortEntryMid - longBand),
+                entryZoneHigh: roundUsd(shortEntryMid + longBand),
+                stopLoss: shortStop,
+                tp1: shortTp1,
+                tp2: shortTp2,
+                rrTp2: Number(((shortEntryMid - shortTp2) / shortRisk).toFixed(2)),
+                triggerRule:
+                    activeMode === 'MODE_A_MEAN_REVERSION'
+                        ? `Wait for ABS- / REJ↑ + Call overwrite Holding at $${Math.round(shortEntryMid).toLocaleString()}`
+                        : `Break below $${Math.round(amt.val).toLocaleString()} with falling CVD & Put Break Risk`,
+            },
+        };
+    }
 
     return {
         strategyId: 'AMT_GEX_SVAF_UNIFIED_V1',
@@ -510,6 +650,7 @@ export function evaluateAmtGexSvafUnified(packet: CognitivePacketV1): AmtGexSvaf
         observableValues,
         watchZones,
         tradePlan,
+        stagingPlan,
         chartMarker,
         assistantNarrative,
     };

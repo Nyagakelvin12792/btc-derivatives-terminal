@@ -80,8 +80,14 @@ describe('Black-76 IV Walls & Historical Reaction Tracker (UX21 / M-6)', () => {
         const now = new Date(Date.UTC(2026, 10, 26, 12, 0, 0));
         const contract = buildDemoTerrainDataContract(96_000, now);
 
-        // Verify ALL uses same horizon (2D) as resolveDteHorizonDays('ALL') rather than 14D
+        // Verify ALL uses same horizon (2D) and granular 0D-30D resolve cleanly
         expect(resolveDteHorizonDays('0-2D')).toBe(2);
+        expect(resolveDteHorizonDays('0D')).toBe(1);
+        expect(resolveDteHorizonDays('1D')).toBe(1);
+        expect(resolveDteHorizonDays('2D')).toBe(2);
+        expect(resolveDteHorizonDays('3D')).toBe(3);
+        expect(resolveDteHorizonDays('15D')).toBe(15);
+        expect(resolveDteHorizonDays('30D')).toBe(30);
         expect(resolveDteHorizonDays('ALL')).toBe(2);
         const snapAll = buildIvWallSnapshotFromContract(contract, 'ALL');
         const snap14 = buildIvWallSnapshotFromContract(contract, '14D');

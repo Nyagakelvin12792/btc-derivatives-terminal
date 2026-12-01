@@ -191,27 +191,16 @@ export function buildIvWallSnapshotFromContract(
 }
 
 export function resolveDteHorizonDays(dteBucket: string): number {
-    switch (dteBucket.toUpperCase()) {
-        case '0-2D':
-            return 2;
-        case '0DTE':
-        case '1D':
-            return 1;
-        case '2D':
-        case '3D':
-            return 3;
-        case '7D':
-            return 7;
-        case '14D':
-            return 14;
-        case '30D':
-            return 30;
-        case '90D':
-            return 90;
-        case 'ALL':
-        default:
-            return 2;
+    const upper = dteBucket.trim().toUpperCase();
+    if (upper === '0-2D') return 2;
+    if (upper === '0DTE' || upper === '0D' || upper === '1D') return 1;
+    if (upper === 'ALL' || !upper) return 2;
+    const match = /^(\d+)D$/.exec(upper);
+    if (match) {
+        const parsed = Number.parseInt(match[1], 10);
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
     }
+    return 2;
 }
 
 /**

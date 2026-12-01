@@ -63,6 +63,8 @@ import DenseFootprintWorkspace from './DenseFootprintWorkspace';
 import StrategyTesterDock from './StrategyTesterDock';
 import JevAssistantInspector from './JevAssistantInspector';
 import OptionsStrikeExpiryMatrix from './OptionsStrikeExpiryMatrix';
+import ExpiryCountdownControl from './ExpiryCountdownControl';
+import TerminalChartLoader from './TerminalChartLoader';
 
 const IntegratedDealerTerrain = dynamic(
     () => import('../three/IntegratedDealerTerrain'),
@@ -74,6 +76,7 @@ import type { WorkspaceTab } from '../../lib/dashboard/types';
 import { useShallow } from 'zustand/react/shallow';
 import { useTerminalStore, useUx21Store } from '../../lib/dashboard/store';
 import { cn } from '../../lib/ui/cn';
+import { DERIBIT_DTE_FILTERS, type DeribitDteFilter } from '../../lib/deribit/dte-filter';
 import { prefetchBinanceMarketInterval, useBinanceMarketFeed } from '../../lib/binance/use-market-feed';
 import { useBinanceLiquidityHeatmap } from '../../lib/binance/use-liquidity-heatmap';
 import { useBinanceAggregateTradeCapture } from '../../lib/orderflow/use-aggregate-trade-capture';
@@ -131,7 +134,7 @@ const WORKSPACES: Array<{ id: WorkspaceTab; label: string; icon: React.ElementTy
     { id: 'OPEN INTEREST', label: 'Open Interest', icon: Boxes },
 ];
 
-const DTE_FILTERS = ['0-2D', '7D', '14D', '30D', 'ALL'] as const;
+const OPTIONS_DTE_BUTTONS: readonly DeribitDteFilter[] = ['0D', '1D', '2D', '3D', '7D', '14D', '30D', 'ALL'];
 const ORDER_FLOW_TABS = ['CVD', 'DELTA', 'NET_DRIFT', 'BOOK', 'LIQUIDITY'] as const;
 const TIMEFRAMES: ChartTimeframe[] = ['1m', '5m', '15m', '1H', '4H', '1D'];
 const BINANCE_INTERVALS: Record<ChartTimeframe, BinanceInterval> = { '1m': '1m', '5m': '5m', '15m': '15m', '1H': '1h', '4H': '4h', '1D': '1d' };
@@ -211,7 +214,7 @@ function OptionsContent({ metrics, data, isError }: { metrics: MarketMetrics; da
     const decisionReason = Math.abs((metrics.spot - metrics.gammaFlip) / metrics.spot) < 0.012 ? 'Wait for Gamma Flip confirmation' : 'Wait for retest confirmation';
     return <div className="space-y-2 p-2.5 font-sans">
         <div className="grid min-h-[92px] grid-cols-[1.25fr_1fr_0.8fr] divide-x divide-[#18212C] rounded border border-[#18212C] bg-[#070A0F] p-3"><div><div className="text-[10px] font-mono text-[#8390A0]">Gamma Regime</div><div className={cn('mt-1.5 text-xl font-bold leading-none font-mono', metrics.longGamma ? 'text-[#2CC7A0]' : 'text-[#E06379]')}>{metrics.longGamma ? 'POSITIVE' : 'NEGATIVE'}</div><div className="mt-2 text-[10px] text-[#8390A0]">{metrics.longGamma ? 'mean-reversion' : 'expansion'}</div></div><div className="pl-3"><div className="text-[10px] font-mono text-[#8390A0]">Net GEX</div><div className={cn('mt-3 font-mono text-base font-bold tabular-nums', metrics.longGamma ? 'text-[#2CC7A0]' : 'text-[#E06379]')}>{compact(metrics.netGex, '$')}</div></div><div className="pl-3"><div className="text-[10px] font-mono text-[#8390A0]">Flip</div><div className="mt-3 font-mono text-[13px] font-bold tabular-nums text-[#39A9F5]">{Math.round(metrics.gammaFlip).toLocaleString()}</div></div></div>
-        <div className="rounded border border-[#18212C] bg-[#070A0F] p-2.5"><div className="mb-2 text-[10px] font-mono font-semibold text-[#8390A0]">DTE (Days to Expiry)</div><div className="grid grid-cols-5 gap-1">{DTE_FILTERS.map((filter) => <button key={filter} type="button" onClick={() => setDteFilter(filter)} title={filter === 'ALL' ? 'All expiries' : `Expiries up to ${filter.replace('D', '')} days`} className={cn('h-7 rounded border font-mono text-[9px] font-bold transition-colors', dteFilter === filter ? 'border-[#39A9F5]/60 bg-[#39A9F5]/15 text-[#39A9F5]' : 'border-[#18212C] text-[#8390A0] hover:text-[#D8DEE8]')}>{filter}</button>)}</div><div className="mt-2 grid grid-cols-2 gap-1.5"><InspectorMetric label="Call Wall" value={Math.round(metrics.callWall).toLocaleString()} tone="positive" /><InspectorMetric label="Put Wall" value={Math.round(metrics.putWall).toLocaleString()} tone="negative" /><InspectorMetric label="Max Pain" value={Math.round(metrics.maxPain).toLocaleString()} /><InspectorMetric label="Key P/C" value={metrics.putCallRatio === undefined ? '—' : metrics.putCallRatio.toFixed(2)} /><InspectorMetric label="Near-ATM IV" value={metrics.atmIv === undefined ? '—' : `${(metrics.atmIv > 3 ? metrics.atmIv : metrics.atmIv * 100).toFixed(1)}%`} /><InspectorMetric label="IV Rank" value="N/A" /><InspectorMetric label="Key Call OI" value={compact(metrics.callOi)} /><InspectorMetric label="Key Put OI" value={compact(metrics.putOi)} /></div></div>
+        <div className="rounded border border-[#18212C] bg-[#070A0F] p-2.5"><div className="mb-2 text-[10px] font-mono font-semibold text-[#8390A0]">DTE (Days to Expiry)</div><div className="grid grid-cols-4 gap-1">{OPTIONS_DTE_BUTTONS.map((filter) => <button key={filter} type="button" onClick={() => setDteFilter(filter)} title={filter === 'ALL' ? 'All expiries' : filter === '0D' ? '0DTE front expiry only' : `Expiries up to ${filter.replace('D', '')} days`} className={cn('h-7 rounded border font-mono text-[9px] font-bold transition-colors', dteFilter === filter ? 'border-[#39A9F5]/60 bg-[#39A9F5]/15 text-[#39A9F5]' : 'border-[#18212C] text-[#8390A0] hover:text-[#D8DEE8]')}>{filter}</button>)}</div><div className="mt-2 grid grid-cols-2 gap-1.5"><InspectorMetric label="Call Wall" value={Math.round(metrics.callWall).toLocaleString()} tone="positive" /><InspectorMetric label="Put Wall" value={Math.round(metrics.putWall).toLocaleString()} tone="negative" /><InspectorMetric label="Max Pain" value={Math.round(metrics.maxPain).toLocaleString()} /><InspectorMetric label="Key P/C" value={metrics.putCallRatio === undefined ? '—' : metrics.putCallRatio.toFixed(2)} /><InspectorMetric label="Near-ATM IV" value={metrics.atmIv === undefined ? '—' : `${(metrics.atmIv > 3 ? metrics.atmIv : metrics.atmIv * 100).toFixed(1)}%`} /><InspectorMetric label="IV Rank" value="N/A" /><InspectorMetric label="Key Call OI" value={compact(metrics.callOi)} /><InspectorMetric label="Key Put OI" value={compact(metrics.putOi)} /></div></div>
         <div className="grid grid-cols-[1fr_0.92fr] gap-1.5"><div className="rounded border border-[#18212C] bg-[#070A0F] p-2.5"><div className="mb-0.5 text-[10px] font-mono font-semibold text-[#8390A0]">Show on chart</div><LayerToggle compact label="Walls" checked={chartLayers.walls} onCheckedChange={() => toggleChartLayer('walls')} /><LayerToggle compact label="Gamma Regime" checked={chartLayers.gammaRegime} onCheckedChange={() => toggleChartLayer('gammaRegime')} /><LayerToggle compact label="Gamma Flip" checked={chartLayers.gammaFlip} onCheckedChange={() => toggleChartLayer('gammaFlip')} /><LayerToggle compact label="Max Pain" checked={chartLayers.maxPain} onCheckedChange={() => toggleChartLayer('maxPain')} /><LayerToggle compact label="Secondary GEX" checked={chartLayers.secondaryWalls} onCheckedChange={() => toggleChartLayer('secondaryWalls')} />
 <LayerToggle compact label="Trading Sessions" checked={Boolean(chartLayers.sessions)} onCheckedChange={() => toggleChartLayer('sessions')} /></div><div className="rounded border border-[#18212C] bg-[#070A0F] p-2.5"><div className="text-[10px] font-mono font-semibold text-[#8390A0]">Display</div><div className="mt-2 grid grid-cols-2 gap-1">{(['GEX', 'OI'] as const).map((display) => <button key={display} type="button" disabled={display === 'OI'} title={display === 'OI' ? 'Requires a full-chain call/put OI wall contract' : 'Gamma exposure walls'} className={cn('h-7 rounded border font-mono text-[9px] font-bold disabled:cursor-not-allowed disabled:opacity-40 transition-colors', display === 'GEX' ? 'border-[#39A9F5]/60 bg-[#39A9F5]/15 text-[#39A9F5]' : 'border-[#18212C] text-[#8390A0]')}>{display}</button>)}</div><div className="mt-4 space-y-2.5 text-[9px] font-mono text-[#8390A0]"><div className="flex items-center gap-1.5"><span className="h-1 w-4 bg-[#2CC7A0]" />Primary Wall</div><div className="flex items-center gap-1.5"><span className="w-4 border-t border-dashed border-[#8390A0]" />Secondary Wall</div><div className="flex items-center gap-1.5"><span className="w-4 border-t border-dotted border-[#5C697A]" />Max Pain</div></div></div></div>
         <div className="min-h-[110px] rounded border border-[#18212C] bg-[#070A0F] p-3"><div className="flex items-center justify-between"><span className="font-mono text-[10px] font-semibold text-[#8390A0]">Decision State</span><button type="button" onClick={() => setInspectorTab('DECISION')} className="rounded border border-[#39A9F5]/40 px-2.5 py-1 font-mono text-[9px] font-semibold text-[#39A9F5] hover:bg-[#39A9F5]/10">Open →</button></div><div className="mt-2 font-mono text-xl font-black text-[#D8DEE8]">NO TRADE</div><p className="mt-1 text-pretty text-[10px] text-[#8390A0]">{decisionReason}</p></div>
@@ -258,7 +261,10 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
     const [footprintPreset, setFootprintPreset] = useState<FootprintPresetId>('DELTA_IMBALANCE');
     const [showSessionHighLowLines, setShowSessionHighLowLines] = useState(false);
     const [showSessionOpeningRange, setShowSessionOpeningRange] = useState(false);
-    const [selectedExpiryOverride, setSelectedExpiryOverride] = useState<string | null>(null);
+    const [hasWorkspaceBooted, setHasWorkspaceBooted] = useState(false);
+    const [bootLoaderMounted, setBootLoaderMounted] = useState(true);
+    const [bootLoaderExiting, setBootLoaderExiting] = useState(false);
+    const [mainframeRevealing, setMainframeRevealing] = useState(false);
     const riskSettings = useSyncExternalStore(
         subscribePersistedRiskSettings,
         readPersistedRiskSettings,
@@ -284,6 +290,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         setActiveOrderFlowStudy,
         dteFilter,
         setDteFilter,
+        selectedExpiryFilter,
+        setSelectedExpiryFilter,
         chartLayers,
         toggleChartLayer,
         resetWorkspaceUi,
@@ -305,6 +313,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             setActiveOrderFlowStudy: s.setActiveOrderFlowStudy,
             dteFilter: s.dteFilter,
             setDteFilter: s.setDteFilter,
+            selectedExpiryFilter: s.selectedExpiryFilter,
+            setSelectedExpiryFilter: s.setSelectedExpiryFilter,
             chartLayers: s.chartLayers,
             toggleChartLayer: s.toggleChartLayer,
             resetWorkspaceUi: s.resetWorkspaceUi,
@@ -321,6 +331,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         toggleIvWallsOnlyMode,
         showHistoricalIvWalls,
         setShowHistoricalIvWalls,
+        showAoiSignals,
+        setShowAoiSignals,
         showTpoProfile,
         setShowTpoProfile,
         showDeltaProfile,
@@ -349,6 +361,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             toggleIvWallsOnlyMode: s.toggleIvWallsOnlyMode,
             showHistoricalIvWalls: s.showHistoricalIvWalls,
             setShowHistoricalIvWalls: s.setShowHistoricalIvWalls,
+            showAoiSignals: s.showAoiSignals,
+            setShowAoiSignals: s.setShowAoiSignals,
             showTpoProfile: s.showTpoProfile,
             setShowTpoProfile: s.setShowTpoProfile,
             showDeltaProfile: s.showDeltaProfile,
@@ -398,6 +412,34 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             ? aggregateTradeFeed.trueFlow
             : null);
 
+    // Unified single boot sequence: keep full-viewport loader until initial candles hydrate (or offline/4.8s fallback),
+    // then fade curtain while zooming the entire workspace mainframe in simultaneously.
+    const initialFeedReady = dataMode === 'DEMO' || marketFeed.candles.length >= 2;
+    useEffect(() => {
+        if (hasWorkspaceBooted) return;
+        if (initialFeedReady) {
+            setHasWorkspaceBooted(true);
+            return;
+        }
+        if (marketFeed.state === 'OFFLINE') return;
+        const safetyTimer = window.setTimeout(() => {
+            setHasWorkspaceBooted(true);
+        }, 4_800);
+        return () => window.clearTimeout(safetyTimer);
+    }, [hasWorkspaceBooted, initialFeedReady, marketFeed.state]);
+
+    useEffect(() => {
+        if (!hasWorkspaceBooted) return;
+        setBootLoaderExiting(true);
+        setMainframeRevealing(true);
+        const unmountTimer = window.setTimeout(() => setBootLoaderMounted(false), 320);
+        const revealDoneTimer = window.setTimeout(() => setMainframeRevealing(false), 500);
+        return () => {
+            window.clearTimeout(unmountTimer);
+            window.clearTimeout(revealDoneTimer);
+        };
+    }, [hasWorkspaceBooted]);
+
     useEffect(() => {
         const handler = (event: KeyboardEvent) => {
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
@@ -445,8 +487,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             };
         }
         const exactExpiry =
-            selectedExpiryOverride && !DTE_FILTERS.includes(selectedExpiryOverride as (typeof DTE_FILTERS)[number])
-                ? selectedExpiryOverride
+            selectedExpiryFilter && !DERIBIT_DTE_FILTERS.includes(selectedExpiryFilter as (typeof DERIBIT_DTE_FILTERS)[number])
+                ? selectedExpiryFilter
                 : null;
         if (!exactExpiry) return data;
 
@@ -466,7 +508,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             keyContracts: filteredContracts.length > 0 ? filteredContracts : data.keyContracts,
             maxPainByExpiry: filteredMaxPain.length > 0 ? filteredMaxPain : data.maxPainByExpiry,
         };
-    }, [data, isLiveOptionsUnavailable, selectedExpiryOverride]);
+    }, [data, isLiveOptionsUnavailable, selectedExpiryFilter]);
 
     const metrics = useMemo<MarketMetrics>(() => {
         const summary = effectiveOptionsData.summary as unknown as Record<string, unknown>;
@@ -488,10 +530,10 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
     const liveSpot = dataMode === 'LIVE' ? marketFeed.ticker?.lastPrice ?? marketFeed.candles.at(-1)?.close : undefined;
     const displayedSpot = liveSpot ?? metrics.spot;
     const changePct = dataMode === 'LIVE' ? marketFeed.ticker?.priceChangePercent : numeric((data.summary as unknown as Record<string, unknown>).spot24hChangePct);
-    const rawExpiry = selectedExpiryOverride ?? data.expirations?.[0];
+    const rawExpiry = selectedExpiryFilter ?? data.expirations?.[0];
     const parsedExpiry = rawExpiry ? Date.parse(rawExpiry) : Number.NaN;
-    const expiryLabel = selectedExpiryOverride && DTE_FILTERS.includes(selectedExpiryOverride as any)
-        ? `DTE · ${selectedExpiryOverride}`
+    const expiryLabel = selectedExpiryFilter && DERIBIT_DTE_FILTERS.includes(selectedExpiryFilter as DeribitDteFilter)
+        ? `DTE · ${selectedExpiryFilter}`
         : rawExpiry
             ? Number.isFinite(parsedExpiry)
                 ? new Date(parsedExpiry).toLocaleDateString(undefined, { day: '2-digit', month: 'short' }).toUpperCase()
@@ -675,16 +717,70 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                 schemaVersion: ORDERFLOW_SCHEMA_VERSION,
                 key: 'JEV',
                 label: 'JEV',
-                status: 'SHADOW',
-                detail: 'Bounded Jev shadow explanation adapter active in Setup Mode (read-only · cannot alter states).',
-                coverage: createCaptureCoverageV1({ ...offlineCoverage('ORDERFLOW_DERIVED', 'STRUCTURAL'), dataMode: 'SHADOW', source: 'UX16_FIXTURE' }),
+                status: dataMode === 'DEMO'
+                    ? 'REPLAY'
+                    : marketFeed.state === 'LIVE' && data.dataMode === 'LIVE' && !isError
+                        ? 'READY'
+                        : marketFeed.state === 'CONNECTING'
+                            ? 'LOADING'
+                            : 'PARTIAL',
+                detail: dataMode === 'DEMO'
+                    ? 'Jev AMT-GEX-SVAF cognitive engine running on demo fixture (advisory only · paper-gated).'
+                    : marketFeed.state === 'LIVE' && data.dataMode === 'LIVE' && !isError
+                        ? 'Jev AMT-GEX-SVAF cognitive engine active on live Binance + Deribit feeds (advisory only · paper-gated).'
+                        : 'Jev cognitive engine awaiting full live Binance/Deribit feed hydration.',
+                coverage: dataMode === 'DEMO'
+                    ? replayCoverage('STRUCTURAL')
+                    : createCaptureCoverageV1({
+                          dataMode: 'LIVE',
+                          source: 'ORDERFLOW_DERIVED',
+                          venue: 'MIXED',
+                          symbol: 'BTCUSDT',
+                          capturedAt: Math.max(capturedAt, candleCapturedAt),
+                          eventTime: Math.max(candleEventTime, optionsEventTime),
+                          coverageStart: marketFeed.lastEventAt,
+                          coverageEnd: marketFeed.lastEventAt,
+                          sequenceState: marketFeed.state === 'LIVE' ? 'LIVE' : marketFeed.state === 'CONNECTING' ? 'BUFFERING' : 'STALE',
+                          gapCount: marketFeed.gapCount,
+                          precision: 'STRUCTURAL',
+                          approximation: 'BAR_DERIVED',
+                      }),
             },
         ];
     }, [activeTrueFlow, aggregateTradeFeed.capability, aggregateTradeFeed.coverage, aggregateTradeFeed.error, aggregateTradeFeed.stats.acceptedCount, data.dataMode, data.timestamp, dataMode, isError, liquidityFeed.coverage.endedAt, liquidityFeed.coverage.startedAt, liquidityFeed.sequence.gapCount, liquidityFeed.sequence.lastEventTime, liquidityFeed.sequence.state, marketFeed.gapCount, marketFeed.lastEventAt, marketFeed.latencyMs, marketFeed.state, timeframe]);
 
     return (
         <Tooltip.Provider delayDuration={300}>
-            <div className="ux21-theme-shell flex h-dvh min-h-[620px] flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+            <div className="ux21-theme-shell relative h-dvh min-h-[620px] overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+                {bootLoaderMounted && (
+                    <div
+                        data-testid="workspace-boot-curtain"
+                        className={cn('fixed inset-0 z-[100]', bootLoaderExiting ? 'pointer-events-none' : 'pointer-events-auto')}
+                    >
+                        <TerminalChartLoader
+                            feedState={marketFeed.state}
+                            isOffline={marketFeed.state === 'OFFLINE'}
+                            onOpenDemo={() => {
+                                setDataMode('DEMO');
+                                setHasWorkspaceBooted(true);
+                            }}
+                            exiting={bootLoaderExiting}
+                            historyLoadedCount={marketFeed.candles.length}
+                        />
+                    </div>
+                )}
+                <div
+                    data-testid="terminal-mainframe"
+                    data-booted={hasWorkspaceBooted ? 'true' : 'false'}
+                    className={cn(
+                        'flex h-full w-full flex-col overflow-hidden transition-opacity duration-200',
+                        !hasWorkspaceBooted
+                            ? 'pointer-events-none opacity-0 scale-[0.984]'
+                            : mainframeRevealing
+                              ? 'ux22-mainframe-reveal'
+                              : 'opacity-100 scale-100',
+                    )}
+                >
                 {/* Apple × Binance Pro Top Header */}
                 <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3">
                     {/* Left: Brand + Ticker + GEX Regime Pill */}
@@ -960,6 +1056,12 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                         <span>Historical IV Walls + DVOL Overlay</span>
                                     </label>
                                 </div>
+                                <div className="flex items-center justify-between px-2 py-1.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+                                    <label className="flex items-center gap-2 cursor-pointer text-[var(--text-primary)]">
+                                        <input type="checkbox" checked={showAoiSignals} onChange={(e) => setShowAoiSignals(e.target.checked)} />
+                                        <span>AOI Flow Signals (Abs / Rej / Exh)</span>
+                                    </label>
+                                </div>
                             </Popover.Content>
                         </Popover.Portal>
                     </Popover.Root>
@@ -1031,18 +1133,15 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                         <span>SCALE: {priceScaleFit === 'CANDLE_FIT' ? 'CANDLE FIT' : 'ALL WALLS'}</span>
                     </button>
 
-                    <div className="ml-auto flex items-center gap-1">
-                        {DTE_FILTERS.map((filter) => (
-                            <button
-                                key={filter}
-                                type="button"
-                                onClick={() => setDteFilter(filter)}
-                                className={cn('h-6 min-w-9 shrink-0 rounded border px-1.5 text-[9px] font-bold transition-colors', dteFilter === filter ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]')}
-                            >
-                                {filter}
-                            </button>
-                        ))}
-                    </div>
+                    <ExpiryCountdownControl
+                        dteFilter={dteFilter}
+                        onSelectDte={setDteFilter}
+                        selectedExpiry={selectedExpiryFilter}
+                        onSelectExpiry={setSelectedExpiryFilter}
+                        expirations={data.expirations ?? []}
+                        dtes={data.dtes ?? []}
+                        keyContracts={data.keyContracts ?? []}
+                    />
                 </div>
                 )}
 
@@ -1281,6 +1380,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                         data={effectiveOptionsData}
                                         marketFeed={marketFeed}
                                         trueFlowSnapshot={activeTrueFlow}
+                                        netDrift={netDrift.data}
+                                        dteFilter={dteFilter}
                                         dataMode={dataMode}
                                         onClose={() => setJevDrawerOpen(false)}
                                     />
@@ -1410,6 +1511,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                     riskSettings={riskSettings}
                     onRiskSettingsChange={handleRiskSettingsChange}
                 />
+                </div>
             </div>
         </Tooltip.Provider>
     );

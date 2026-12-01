@@ -81,7 +81,7 @@ export default function LowerStudyDock({
 
     return (
         <div
-            className="flex h-9 shrink-0 items-stretch justify-between border-t border-[#263346] bg-[#080d14] px-1 pb-[env(safe-area-inset-bottom)]"
+            className="flex h-9 shrink-0 items-stretch justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1 pb-[env(safe-area-inset-bottom)]"
             data-testid="order-flow-dock"
             data-pane-state={studyPaneOpen ? 'expanded' : 'collapsed'}
         >
@@ -108,10 +108,10 @@ export default function LowerStudyDock({
                             onClick={() => handleTabClick(study)}
                             onKeyDown={(event) => handleTabKeyDown(event, index)}
                             className={cn(
-                                'min-w-[68px] shrink-0 border-t-2 border-transparent px-2.5 text-[10px] font-semibold transition-colors hover:text-zinc-200 sm:min-w-20 sm:px-3',
-                                isSelected && 'border-sky-400 bg-sky-400/[0.06] text-sky-200',
-                                isLastActiveWhenCollapsed && 'border-[#334860] text-zinc-300',
-                                !isSelected && !isLastActiveWhenCollapsed && 'text-zinc-500',
+                                'min-w-[68px] shrink-0 border-t-2 border-transparent px-2.5 text-[10px] font-semibold transition-colors hover:text-[var(--text-primary)] sm:min-w-20 sm:px-3 cursor-pointer',
+                                isSelected && 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]',
+                                isLastActiveWhenCollapsed && 'border-[var(--border-strong)] text-[var(--text-primary)]',
+                                !isSelected && !isLastActiveWhenCollapsed && 'text-[var(--text-secondary)]',
                             )}
                         >
                             {formatStudyTabLabel(study)}
@@ -121,7 +121,7 @@ export default function LowerStudyDock({
             </div>
 
             <div className="ml-auto flex shrink-0 items-center gap-2 pl-2 pr-1">
-                <span className="hidden font-mono text-[9px] tabular-nums text-zinc-500 sm:inline">
+                <span className="hidden font-mono text-[9px] tabular-nums text-[var(--text-muted)] sm:inline">
                     {dataMode === 'LIVE'
                         ? `${historyBarCount.toLocaleString()} bars${historyLoading ? ' · loading history' : ''}`
                         : 'demo series'}
@@ -134,10 +134,10 @@ export default function LowerStudyDock({
                     data-testid="study-pane-collapse-button"
                     onClick={() => onToggleOpen(!studyPaneOpen)}
                     className={cn(
-                        'flex h-6 items-center gap-1 rounded border px-2 text-[9px] font-semibold transition-colors',
+                        'flex h-6 items-center gap-1 rounded border px-2 text-[9px] font-semibold transition-colors cursor-pointer',
                         studyPaneOpen
-                            ? 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-cyan-400/40'
-                            : 'border-cyan-400/35 bg-cyan-400/10 text-cyan-200 hover:bg-cyan-400/15',
+                            ? 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--accent)]/50'
+                            : 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--accent)]/15',
                     )}
                 >
                     {studyPaneOpen ? (

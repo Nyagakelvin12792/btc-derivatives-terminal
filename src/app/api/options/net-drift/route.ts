@@ -7,6 +7,7 @@ import {
 import {
   filterDeribitOptionsByDte,
   isDeribitDteFilter,
+  normalizeLegacyDteQueryParam,
 } from '../../../../lib/deribit/dte-filter';
 import { buildIvWallSnapshotFromContract } from '../../../../lib/options/iv-walls';
 import { computeNetDrift } from '../../../../lib/options/net-drift';
@@ -19,7 +20,7 @@ const CACHE_CONTROL = 'public, max-age=8, s-maxage=15, stale-while-revalidate=30
 
 export async function GET(request: NextRequest) {
   const now = new Date();
-  const dteParam = request.nextUrl.searchParams.get('dte') ?? 'ALL';
+  const dteParam = normalizeLegacyDteQueryParam(request.nextUrl.searchParams.get('dte')) ?? 'ALL';
   if (!isDeribitDteFilter(dteParam)) {
     return NextResponse.json({ error: 'Unsupported DTE bucket filter' }, { status: 400 });
   }

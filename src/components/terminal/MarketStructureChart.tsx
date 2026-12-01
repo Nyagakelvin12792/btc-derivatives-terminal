@@ -109,6 +109,10 @@ import { calculateLuxSessions, calculateTradingSessions } from '../../lib/orderf
 import ChartStudyLegend from './ChartStudyLegend';
 import RightScaleAmtDeltaStrip, { type RightScaleAmtDeltaStripHandle } from './RightScaleAmtDeltaStrip';
 import { calculateAmtDeltaTape, type AmtDeltaTapeResult } from '../../lib/indicators/amt-delta-tape';
+import {
+    buildDeduplicatedAoiLevels,
+    detectAoiOrderflowSignals,
+} from '../../lib/indicators/aoi-orderflow-signals';
 import TerminalChartLoader from './TerminalChartLoader';
 import type { FootprintZoomLevel } from './FootprintChartOverlay';
 import type { LiquidityDensityMode } from '../../lib/binance/liquidity-surface-contracts';
@@ -502,6 +506,7 @@ export default function MarketStructureChart({
         theme,
         ivWallsOnlyMode,
         showHistoricalIvWalls,
+        showAoiSignals,
         showTpoProfile,
         setShowTpoProfile,
         showDeltaProfile,
@@ -534,6 +539,7 @@ export default function MarketStructureChart({
             theme: s.theme,
             ivWallsOnlyMode: s.ivWallsOnlyMode,
             showHistoricalIvWalls: s.showHistoricalIvWalls,
+            showAoiSignals: s.showAoiSignals,
             showTpoProfile: s.showTpoProfile,
             setShowTpoProfile: s.setShowTpoProfile,
             showDeltaProfile: s.showDeltaProfile,
@@ -576,10 +582,7 @@ export default function MarketStructureChart({
         dvolCorridor?: HistoricalDvolPoint[];
         wallShifts?: IvWallShiftEventV1[];
     } | null>(null);
-    const [loaderExiting, setLoaderExiting] = useState(false);
-    const [loaderMounted, setLoaderMounted] = useState(true);
     const [hasEverHydrated, setHasEverHydrated] = useState(false);
-    const [chartRevealActive, setChartRevealActive] = useState(false);
     useEffect(() => {
         setAvwapSettings(storeAvwapSettings);
     }, [storeAvwapSettings]);
@@ -1140,6 +1143,44 @@ export default function MarketStructureChart({
     const localSpotGexVal = numeric(summary.localSpotGex, 0) ?? 0;
     const charmHedgeFlowVal = numeric(summary.charmHedgeFlowUsdPerDay, -(numeric(summary.totalCharmExposure, 0) ?? 0)) ?? 0;
     const localPinActive = !positiveGamma && (localSpotGexVal >= 0 || charmHedgeFlowVal > 10_000_000);
+
+    const optionsDegraded = dataMode === 'LIVE' && data.dataMode !== 'LIVE';
+    const aoiLevels = useMemo(
+        () =>
+            buildDeduplicatedAoiLevels({
+                callWall: optionsDegraded ? undefined : callWall,
+                putWall: optionsDegraded ? undefined : putWall,
+                upper1Sigma: ivWallSnapshot.upper1Sigma,
+                lower1Sigma: ivWallSnapshot.lower1Sigma,
+                vah: profileLevels?.vah,
+                val: profileLevels?.val,
+                spot,
+            }),
+        [callWall, ivWallSnapshot.lower1Sigma, ivWallSnapshot.upper1Sigma, optionsDegraded, profileLevels?.vah, profileLevels?.val, putWall, spot],
+    );
+
+    const liveTrueFlowDeltaBtc = useMemo(() => {
+        if (!trueFlowSnapshot) return undefined;
+        const rawBtc = trueFlowSnapshot.totals.buyVolumeBtc - trueFlowSnapshot.totals.sellVolumeBtc;
+        if (Number.isFinite(rawBtc) && rawBtc !== 0) return rawBtc;
+        const rawUsd = trueFlowSnapshot.totals.deltaNotionalUsd;
+        if (Number.isFinite(rawUsd) && rawUsd !== 0 && spot > 0) return rawUsd / spot;
+        return undefined;
+    }, [spot, trueFlowSnapshot]);
+
+    const aoiFlow = useMemo(
+        () =>
+            showAoiSignals && !ivWallsOnlyMode
+                ? detectAoiOrderflowSignals(bars, aoiLevels, liveTrueFlowDeltaBtc)
+                : {
+                      liveSignal: null,
+                      recentSignals: [],
+                      monitoredLevels: aoiLevels,
+                      nearestAoi: null,
+                  },
+        [aoiLevels, bars, ivWallsOnlyMode, liveTrueFlowDeltaBtc, showAoiSignals],
+    );
+
     const secondaryLevels = useMemo(() => {
         const lowerBound = Math.min(putWall, gammaFlip, spot) * 0.99;
         const upperBound = Math.max(callWall, spot) * 1.02;
@@ -1882,27 +1923,8 @@ export default function MarketStructureChart({
     const lastBarTime = bars[bars.length - 1]?.time;
     const barCount = bars.length;
 
-    // Smooth loader cross-fade + zoom-into-fit reveal when chart candles first hydrate
-    useEffect(() => {
-        if (!hasEverHydrated) {
-            setLoaderExiting(false);
-            setLoaderMounted(true);
-            setChartRevealActive(false);
-            return;
-        }
-        setLoaderExiting(true);
-        setChartRevealActive(true);
-        const exitTimer = window.setTimeout(() => {
-            setLoaderMounted(false);
-        }, 280);
-        const revealTimer = window.setTimeout(() => {
-            setChartRevealActive(false);
-        }, 460);
-        return () => {
-            window.clearTimeout(exitTimer);
-            window.clearTimeout(revealTimer);
-        };
-    }, [hasEverHydrated]);
+    // Initial boot animation and curtain are owned at full-mainframe level in CalmMarketTerminal.tsx
+    // so header, chart, lower dock, and right drawers all reveal and zoom in together seamlessly.
 
     // Hybrid Historical IV Walls: stepped observed OI walls strictly forward + Deribit DVOL +-1 sigma corridor
     useEffect(() => {
@@ -2066,9 +2088,35 @@ export default function MarketStructureChart({
             }
         }
 
+        if (showAoiSignals && !ivWallsOnlyMode && aoiFlow.recentSignals.length > 0) {
+            for (const sig of aoiFlow.recentSignals) {
+                if (sig.timeSec < firstTime - 86_400 || sig.timeSec > lastTime + 86_400) continue;
+                const nearest = currentBars[nearestBarIndex(currentBars, sig.timeSec)];
+                if (!nearest) continue;
+                const isBull = sig.bias === 'BULLISH';
+                const color =
+                    sig.kind === 'ABSORPTION'
+                        ? isBull
+                            ? '#06B6D4'
+                            : '#F59E0B'
+                        : sig.kind === 'REJECTION'
+                          ? isBull
+                              ? '#10B981'
+                              : '#F43F5E'
+                          : '#A855F7';
+                markers.push({
+                    time: nearest.time,
+                    position: isBull ? 'belowBar' : 'aboveBar',
+                    color,
+                    shape: sig.kind === 'REJECTION' ? (isBull ? 'arrowUp' : 'arrowDown') : 'circle',
+                    text: sig.badgeText,
+                });
+            }
+        }
+
         markers.sort((a, b) => Number(a.time) - Number(b.time));
         plugin.setMarkers(markers);
-    }, [barCount, firstBarTime, lastBarTime, ivHistory, ivWallsOnlyMode, showHistoricalIvWalls, showStrategyMarkers, strategyMarkers]);
+    }, [aoiFlow.recentSignals, barCount, firstBarTime, lastBarTime, ivHistory, ivWallsOnlyMode, showAoiSignals, showHistoricalIvWalls, showStrategyMarkers, strategyMarkers]);
 
     const paintImperativeOverlays = useCallback(() => {
         vpCanvasRef.current?.draw();
@@ -3429,10 +3477,7 @@ export default function MarketStructureChart({
 
             <div
                 ref={chartSurfaceRef}
-                className={cn(
-                    'relative min-h-[240px] min-w-0 flex-1 overflow-hidden',
-                    chartRevealActive && 'ux22-chart-reveal',
-                )}
+                className="relative min-h-[240px] min-w-0 flex-1 overflow-hidden"
                 role="group"
                 aria-label={`${dataMode === 'LIVE' ? 'Live' : 'Demo'} BTC price chart with options structure overlays`}
                 data-drawing-count={drawings.length}
@@ -3444,14 +3489,14 @@ export default function MarketStructureChart({
                     className="absolute inset-0"
                     onPointerDown={handleBlankChartPointerDown}
                 />
-                {loaderMounted && (
-                    <div className={cn('absolute inset-0 z-[55]', loaderExiting ? 'pointer-events-none' : 'pointer-events-auto')}>
+                {hasEverHydrated && marketFeed.state === 'OFFLINE' && bars.length === 0 && (
+                    <div className="pointer-events-auto absolute inset-0 z-[55]">
                         <TerminalChartLoader
                             feedState={marketFeed.state}
-                            isOffline={marketFeed.state === 'OFFLINE'}
+                            isOffline={true}
                             onOpenDemo={() => useTerminalStore.getState().setDataMode('DEMO')}
-                            exiting={loaderExiting}
-                            historyLoadedCount={bars.length}
+                            exiting={false}
+                            historyLoadedCount={0}
                         />
                     </div>
                 )}
@@ -3501,14 +3546,51 @@ export default function MarketStructureChart({
                     }
                     amtSummary={
                         amtSnapshot
-                            ? `${amtDeltaSettings.scope === 'DAILY' ? 'DAY' : amtDeltaSettings.scope === 'WEEKLY' ? 'WK' : 'LIVE'} · ΔΔ${amtSnapshot.deltaChange >= 0 ? '+' : ''}${amtSnapshot.deltaChange.toFixed(1)}`
+                            ? `ΔΔ ${amtSnapshot.deltaChange >= 0 ? '+' : ''}${Math.round(amtSnapshot.deltaChange)}`
                             : 'Off'
                     }
                     ivWallsSummary={`C $${Math.round(ivWallSnapshot.callIvWall / 1000)}k / P $${Math.round(ivWallSnapshot.putIvWall / 1000)}k`}
+                    aoiSummary={
+                        !showAoiSignals
+                            ? 'Off'
+                            : aoiFlow.liveSignal
+                              ? `LIVE ${aoiFlow.liveSignal.badgeText}`
+                              : aoiFlow.recentSignals.length > 0
+                                ? `${aoiFlow.recentSignals.length} sigs · ${aoiFlow.monitoredLevels.length} AOIs`
+                                : `Watching ${aoiFlow.monitoredLevels.length} AOIs`
+                    }
                     onRequestVpFit={handleFitVpToVisibleViewport}
                     onRequestDeltaFit={handleFitDeltaToVisibleViewport}
                     onRequestTpoFit={handleFitTpoToVisibleViewport}
                 />
+
+                {showAoiSignals && !ivWallsOnlyMode && aoiFlow.liveSignal && (
+                    <div
+                        data-testid="live-aoi-signal-pill"
+                        title={aoiFlow.liveSignal.reason}
+                        className={cn(
+                            'pointer-events-auto absolute left-3 z-40 flex max-w-[min(78vw,460px)] items-center gap-2 rounded-lg border px-2.5 py-1 font-mono text-[9.5px] shadow-lg backdrop-blur-md',
+                            replayActive ? 'bottom-[68px]' : 'bottom-9',
+                            aoiFlow.liveSignal.kind === 'ABSORPTION'
+                                ? aoiFlow.liveSignal.bias === 'BULLISH'
+                                    ? 'border-cyan-500/50 bg-[var(--bg-surface)]/92 text-cyan-400'
+                                    : 'border-amber-500/50 bg-[var(--bg-surface)]/92 text-amber-400'
+                                : aoiFlow.liveSignal.kind === 'REJECTION'
+                                  ? aoiFlow.liveSignal.bias === 'BULLISH'
+                                      ? 'border-emerald-500/50 bg-[var(--bg-surface)]/92 text-emerald-400'
+                                      : 'border-rose-500/50 bg-[var(--bg-surface)]/92 text-rose-400'
+                                  : 'border-violet-500/50 bg-[var(--bg-surface)]/92 text-violet-400',
+                        )}
+                    >
+                        <span className="size-2 shrink-0 animate-pulse rounded-full bg-current" />
+                        <span className="shrink-0 font-bold">
+                            LIVE {aoiFlow.liveSignal.kind} · {aoiFlow.liveSignal.aoiShortTag}
+                        </span>
+                        <span className="truncate text-[var(--text-secondary)]">
+                            {aoiFlow.liveSignal.reason}
+                        </span>
+                    </div>
+                )}
 
                 {!ivWallsOnlyMode && (
                     <RightScaleAmtDeltaStrip

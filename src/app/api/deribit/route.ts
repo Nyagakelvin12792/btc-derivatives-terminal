@@ -4,6 +4,7 @@ import {
     filterDeribitOptionsByDte,
     filterDeribitOptionsByExactExpiry,
     isDeribitDteFilter,
+    normalizeLegacyDteQueryParam,
 } from '@/lib/deribit/dte-filter';
 import { buildDemoTerrainDataContract, buildTerrainDataContract } from '@/lib/terrain/engine';
 
@@ -13,7 +14,8 @@ export async function GET(request: NextRequest) {
     const now = new Date();
     const mode = request.nextUrl.searchParams.get('mode');
     const strictLive = request.nextUrl.searchParams.get('strict') === '1';
-    const dteParam = request.nextUrl.searchParams.get('dte') ?? 'ALL';
+    const rawDteParam = request.nextUrl.searchParams.get('dte');
+    const dteParam = normalizeLegacyDteQueryParam(rawDteParam) ?? 'ALL';
     const expiryParam = request.nextUrl.searchParams.get('expiry');
 
     if (!isDeribitDteFilter(dteParam)) {

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { WorkspaceTab } from '@/lib/dashboard/types';
 import { TerrainSurfaceCell } from '@/lib/terrain/types';
+import { normalizeDeribitDteFilter, type DeribitDteFilter } from '../deribit/dte-filter';
 import { resolveUx16PublicFeatureFlags } from '../orderflow/feature-flags';
 
 const calmWorkspaceEnabled = process.env.NEXT_PUBLIC_UX16_CALM_WORKSPACE !== 'false';
@@ -67,8 +68,10 @@ export interface TerminalState {
     setStudyPaneOpen: (open: boolean) => void;
     activeOrderFlowStudy: 'CVD' | 'DELTA' | 'NET_DRIFT' | 'BOOK' | 'LIQUIDITY';
     setActiveOrderFlowStudy: (study: 'CVD' | 'DELTA' | 'NET_DRIFT' | 'BOOK' | 'LIQUIDITY') => void;
-    dteFilter: '0-2D' | '7D' | '14D' | '30D' | 'ALL';
-    setDteFilter: (filter: '0-2D' | '7D' | '14D' | '30D' | 'ALL') => void;
+    dteFilter: DeribitDteFilter;
+    setDteFilter: (filter: DeribitDteFilter) => void;
+    selectedExpiryFilter: string | null;
+    setSelectedExpiryFilter: (expiry: string | null) => void;
     optionsDisplay: 'GEX' | 'OI';
     setOptionsDisplay: (display: 'GEX' | 'OI') => void;
     chartLayers: {
@@ -166,7 +169,9 @@ export const useTerminalStore = create<TerminalState>()(persist((set) => ({
     activeOrderFlowStudy: 'CVD',
     setActiveOrderFlowStudy: (study) => set({ activeOrderFlowStudy: study }),
     dteFilter: 'ALL',
-    setDteFilter: (filter) => set({ dteFilter: filter }),
+    setDteFilter: (filter) => set({ dteFilter: normalizeDeribitDteFilter(filter), selectedExpiryFilter: null }),
+    selectedExpiryFilter: null,
+    setSelectedExpiryFilter: (expiry) => set({ selectedExpiryFilter: expiry }),
     optionsDisplay: 'GEX',
     setOptionsDisplay: (display) => set({ optionsDisplay: display }),
     chartLayers: defaultChartLayers,
@@ -186,13 +191,14 @@ export const useTerminalStore = create<TerminalState>()(persist((set) => ({
         studyPaneOpen: true,
         activeOrderFlowStudy: 'CVD',
         dteFilter: 'ALL',
+        selectedExpiryFilter: null,
         optionsDisplay: 'GEX',
         chartLayers: defaultChartLayers,
         vpApproachMode: 'FREE_HOLD',
     }),
 }), {
     name: 'btc-terminal-ui-v1',
-    version: 1,
+    version: 2,
     partialize: (state) => ({
         activeWorkspace: state.activeWorkspace,
         workspaceMode: state.workspaceMode,
@@ -202,10 +208,20 @@ export const useTerminalStore = create<TerminalState>()(persist((set) => ({
         studyPaneOpen: state.studyPaneOpen,
         activeOrderFlowStudy: state.activeOrderFlowStudy,
         dteFilter: state.dteFilter,
+        selectedExpiryFilter: state.selectedExpiryFilter,
         optionsDisplay: state.optionsDisplay,
         chartLayers: state.chartLayers,
         vpApproachMode: state.vpApproachMode,
     }),
+    merge: (persisted, current) => {
+        const p = (persisted as Partial<TerminalState> | undefined) ?? {};
+        return {
+            ...current,
+            ...p,
+            dteFilter: normalizeDeribitDteFilter(typeof p.dteFilter === 'string' ? p.dteFilter : 'ALL'),
+            selectedExpiryFilter: typeof p.selectedExpiryFilter === 'string' ? p.selectedExpiryFilter : null,
+        };
+    },
 }));
 
 export {

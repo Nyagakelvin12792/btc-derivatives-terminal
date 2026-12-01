@@ -26,15 +26,15 @@ export default function LiquidityPanel({ marketFeed, levels, dataMode = 'LIVE' }
     if (!book) {
         return (
             <div
-                className="flex h-full min-h-0 flex-col items-center justify-center gap-1 px-3 py-2 text-center text-[10px] text-zinc-500"
+                className="flex h-full min-h-0 flex-col items-center justify-center gap-1 bg-[var(--bg-canvas)] px-3 py-2 text-center text-[10px] text-[var(--text-muted)]"
                 data-testid="liquidity-panel-empty"
             >
-                <span className="font-semibold text-zinc-400">
+                <span className="font-semibold text-[var(--text-secondary)]">
                     {dataMode === 'DEMO'
                         ? 'Observed order-book liquidity is unavailable in demo mode'
                         : 'Waiting for validated Binance liquidity depth…'}
                 </span>
-                <span className="font-mono text-[9px] text-zinc-600">
+                <span className="font-mono text-[9px] text-[var(--text-muted)]">
                     Source: Binance Spot top-20 book · no synthetic depth is substituted
                 </span>
             </div>
@@ -50,61 +50,61 @@ export default function LiquidityPanel({ marketFeed, levels, dataMode = 'LIVE' }
 
     return (
         <div
-            className="flex h-full min-h-0 flex-col overflow-hidden text-[9px] md:grid md:grid-cols-[minmax(216px,0.78fr)_minmax(0,1.22fr)] md:divide-x md:divide-[#263346]"
+            className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--bg-canvas)] text-[9px] md:grid md:grid-cols-[minmax(216px,0.78fr)_minmax(0,1.22fr)] md:divide-x md:divide-[var(--border-subtle)]"
             data-testid="liquidity-panel"
         >
             <div
-                className="grid shrink-0 grid-cols-2 gap-1.5 border-b border-[#1c2838] p-2 sm:grid-cols-4 md:grid-cols-2 md:content-start md:overflow-y-auto md:border-b-0"
+                className="grid shrink-0 grid-cols-2 gap-1.5 border-b border-[var(--border-subtle)] p-2 sm:grid-cols-4 md:grid-cols-2 md:content-start md:overflow-y-auto md:border-b-0"
                 data-testid="liquidity-summary-cards"
             >
-                <div className="min-w-0 rounded border border-[#263346] bg-[#090f18]/80 px-2 py-1.5">
-                    <div className="truncate text-[8px] font-semibold uppercase tracking-wide text-zinc-500">Spread</div>
-                    <div className="mt-0.5 truncate font-mono text-xs font-semibold tabular-nums text-zinc-100">
+                <div className="min-w-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5">
+                    <div className="truncate text-[8px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Spread</div>
+                    <div className="mt-0.5 truncate font-mono text-xs font-semibold tabular-nums text-[var(--text-primary)]">
                         {book.spread.toFixed(2)}
                     </div>
-                    <div className="truncate font-mono text-[8px] tabular-nums text-zinc-500">
+                    <div className="truncate font-mono text-[8px] tabular-nums text-[var(--text-muted)]">
                         {book.spreadBps.toFixed(2)} bps
                     </div>
                 </div>
 
-                <div className="min-w-0 rounded border border-[#263346] bg-[#090f18]/80 px-2 py-1.5">
-                    <div className="truncate text-[8px] font-semibold uppercase tracking-wide text-zinc-500">Imbalance</div>
+                <div className="min-w-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5">
+                    <div className="truncate text-[8px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Imbalance</div>
                     <div
                         className={cn(
                             'mt-0.5 truncate font-mono text-xs font-semibold tabular-nums',
-                            book.imbalance >= 0 ? 'text-emerald-300' : 'text-rose-300',
+                            book.imbalance >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]',
                         )}
                     >
                         {book.imbalance >= 0 ? `+${imbalancePct}%` : `${imbalancePct}%`}
                     </div>
-                    <div className="truncate text-[8px] text-zinc-500">
+                    <div className="truncate text-[8px] text-[var(--text-muted)]">
                         top 20 · {freshnessLabel}
                     </div>
                 </div>
 
-                <div className="min-w-0 rounded border border-[#263346] bg-[#090f18]/80 px-2 py-1.5">
-                    <div className="truncate text-[8px] font-semibold uppercase tracking-wide text-zinc-500">Bid depth</div>
-                    <div className="mt-0.5 truncate font-mono text-xs font-semibold tabular-nums text-emerald-300">
+                <div className="min-w-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5">
+                    <div className="truncate text-[8px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Bid depth</div>
+                    <div className="mt-0.5 truncate font-mono text-xs font-semibold tabular-nums text-[var(--bull)]">
                         ${formatCompactUsd(book.bidDepthUsd)}
                     </div>
-                    <div className="truncate font-mono text-[8px] tabular-nums text-zinc-500">
+                    <div className="truncate font-mono text-[8px] tabular-nums text-[var(--text-muted)]">
                         {book.bids.length} lvls · {book.bestBid.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </div>
                 </div>
 
-                <div className="min-w-0 rounded border border-[#263346] bg-[#090f18]/80 px-2 py-1.5">
-                    <div className="truncate text-[8px] font-semibold uppercase tracking-wide text-zinc-500">Ask depth</div>
-                    <div className="mt-0.5 truncate font-mono text-xs font-semibold tabular-nums text-rose-300">
+                <div className="min-w-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5">
+                    <div className="truncate text-[8px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Ask depth</div>
+                    <div className="mt-0.5 truncate font-mono text-xs font-semibold tabular-nums text-[var(--bear)]">
                         ${formatCompactUsd(book.askDepthUsd)}
                     </div>
-                    <div className="truncate font-mono text-[8px] tabular-nums text-zinc-500">
+                    <div className="truncate font-mono text-[8px] tabular-nums text-[var(--text-muted)]">
                         {book.asks.length} lvls · {book.bestAsk.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </div>
                 </div>
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-2.5 py-1.5">
-                <div className="mb-1 flex shrink-0 items-center justify-between gap-2 text-[8px] font-semibold uppercase tracking-wide text-zinc-500">
+                <div className="mb-1 flex shrink-0 items-center justify-between gap-2 text-[8px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                     <span className="truncate">Largest observed depth levels</span>
                     <span className="shrink-0 font-mono">Price · Notional</span>
                 </div>
@@ -130,32 +130,32 @@ export default function LiquidityPanel({ marketFeed, levels, dataMode = 'LIVE' }
                                     className={cn(
                                         'inline-flex h-4 items-center justify-center gap-0.5 rounded-sm px-1 font-mono text-[8px] font-bold tracking-tight',
                                         isBid
-                                            ? 'border border-emerald-400/40 bg-emerald-400/10 text-emerald-300'
-                                            : 'border border-dashed border-rose-400/45 bg-rose-400/10 text-rose-300',
+                                            ? 'border border-[var(--bull)]/40 bg-[var(--bull-soft)] text-[var(--bull)]'
+                                            : 'border border-dashed border-[var(--bear)]/45 bg-[var(--bear-soft)] text-[var(--bear)]',
                                     )}
                                 >
                                     <span aria-hidden="true">{isBid ? '▲' : '▼'}</span>
                                     <span>{level.side}</span>
                                 </span>
 
-                                <div className="relative flex h-4 min-w-0 items-center overflow-hidden rounded-sm bg-[#111a25] px-1.5">
+                                <div className="relative flex h-4 min-w-0 items-center overflow-hidden rounded-sm bg-[var(--bg-elevated)] px-1.5">
                                     <span
                                         className={cn(
-                                            ' -inset-y-0 absolute inset-y-0',
-                                            isBid ? 'left-0 bg-emerald-400/30' : 'right-0 bg-rose-400/30',
+                                            'absolute inset-y-0',
+                                            isBid ? 'left-0 bg-[var(--bull)]/25' : 'right-0 bg-[var(--bear)]/25',
                                         )}
                                         style={{ width: `${barWidthPct}%` }}
                                     />
-                                    <span className="relative truncate font-mono text-[8px] tabular-nums text-zinc-100">
+                                    <span className="relative truncate font-mono text-[8px] tabular-nums text-[var(--text-primary)]">
                                         {level.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                     </span>
-                                    <span className="relative ml-auto hidden pl-2 font-mono text-[8px] tabular-nums text-zinc-400 sm:inline">
+                                    <span className="relative ml-auto hidden pl-2 font-mono text-[8px] tabular-nums text-[var(--text-secondary)] sm:inline">
                                         {level.quantity.toFixed(3)} BTC
                                     </span>
                                 </div>
 
                                 <span
-                                    className="shrink-0 text-right font-mono text-[9px] font-semibold tabular-nums text-zinc-200"
+                                    className="shrink-0 text-right font-mono text-[9px] font-semibold tabular-nums text-[var(--text-primary)]"
                                     data-testid="liquidity-level-notional"
                                 >
                                     ${formatCompactUsd(level.notionalUsd)}

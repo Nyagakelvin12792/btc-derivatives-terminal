@@ -14,8 +14,14 @@ import {
 } from 'lucide-react';
 import { JevReticleIcon } from '../icons/TerminalIcons';
 import type { BinanceMarketFeed } from '../../lib/binance/use-market-feed';
+import type { DeribitDteFilter } from '../../lib/deribit/dte-filter';
 import { useUx21Store } from '../../lib/dashboard/store';
 import { usePaperLedgerStore } from '../../lib/execution/paper-store';
+import { estimateBarDelta } from '../../lib/indicators/amt-delta-tape';
+import {
+    buildDeduplicatedAoiLevels,
+    detectAoiOrderflowSignals,
+} from '../../lib/indicators/aoi-orderflow-signals';
 import { buildAvwapPrefixSums, computeAvwapFromPrefixSums } from '../../lib/indicators/avwap-prefix-sums';
 import { calculateCompleteTpoProfiles } from '../../lib/indicators/tpo-profile';
 import {
@@ -24,6 +30,7 @@ import {
 } from '../../lib/indicators/volume-profile';
 import type { SvafOptionsHandoffV1 } from '../../lib/macro/svaf-engine';
 import { buildIvWallSnapshotFromContract } from '../../lib/options/iv-walls';
+import type { NetDriftSummaryV1 } from '../../lib/options/net-drift';
 import type { TrueFlowSnapshotV1 } from '../../lib/orderflow/true-flow-contracts';
 import { evaluateAmtGexSvafUnified } from '../../lib/strategy/amt-gex-svaf';
 import { assembleCognitivePacket } from '../../lib/strategy/cognitive-packet';
@@ -34,6 +41,8 @@ export interface JevAssistantInspectorProps {
     data: TerrainDataContractV2;
     marketFeed: BinanceMarketFeed;
     trueFlowSnapshot?: TrueFlowSnapshotV1 | null;
+    netDrift?: NetDriftSummaryV1 | null;
+    dteFilter?: DeribitDteFilter;
     dataMode: 'LIVE' | 'DEMO' | 'DEGRADED';
     onClose: () => void;
 }
@@ -42,6 +51,8 @@ export default function JevAssistantInspector({
     data,
     marketFeed,
     trueFlowSnapshot,
+    netDrift = null,
+    dteFilter = 'ALL',
     dataMode,
     onClose,
 }: JevAssistantInspectorProps) {
@@ -91,7 +102,7 @@ export default function JevAssistantInspector({
     }, [dataMode, marketFeed.candles, spot]);
 
     const evaluation = useMemo(() => {
-        const ivSnap = buildIvWallSnapshotFromContract(data, 'ALL');
+        const ivSnap = buildIvWallSnapshotFromContract(data, dteFilter);
         const vpRows = calculateBarApproximatedVolumeProfile(bars, Math.max(0, bars.length - 72), bars.length - 1, 24);
         const vpLevels = calculateVolumeProfileLevels(vpRows, 0.7);
         const poc = vpLevels?.poc && Number.isFinite(vpLevels.poc) ? vpLevels.poc : spot;
@@ -123,25 +134,61 @@ export default function JevAssistantInspector({
         const atr14 = Math.max(120, atrSum / atrCount);
 
         const lastBar = bars.at(-1);
-        const prevBar = bars.at(-2);
-        const recentCvdDiff =
-            lastBar && prevBar
-                ? (lastBar.close - lastBar.open) + (prevBar.close - prevBar.open)
-                : 0;
-        const cvdSlope = recentCvdDiff > atr14 * 0.15 ? 'RISING' : recentCvdDiff < -atr14 * 0.15 ? 'FALLING' : 'FLAT';
-        const rawBarDelta = trueFlowSnapshot
-            ? trueFlowSnapshot.totals.deltaNotionalUsd
-            : lastBar
-              ? ((lastBar.close - lastBar.open) / Math.max(1, lastBar.high - lastBar.low)) * lastBar.volume * spot * 0.5
-              : 0;
-        const barDeltaUsd = Number.isFinite(rawBarDelta) ? rawBarDelta : 0;
+        // True 3-bar volume-weighted delta slope + avg abs delta baseline
+        const recent3 = bars.slice(-3);
+        let delta3Btc = 0;
+        let absDeltaSumBtc = 0;
+        const sampleBars = bars.slice(-20);
+        for (const sb of sampleBars) {
+            absDeltaSumBtc += Math.abs(estimateBarDelta(sb).netDelta);
+        }
+        for (const rb of recent3) {
+            delta3Btc += estimateBarDelta(rb).netDelta;
+        }
+        const avgAbsDeltaBtc = sampleBars.length > 0 ? Math.max(1e-6, absDeltaSumBtc / sampleBars.length) : 1;
+        const latestEstDeltaBtc = lastBar ? estimateBarDelta(lastBar).netDelta : 0;
+
+        const rawLiveDeltaBtc = trueFlowSnapshot
+            ? trueFlowSnapshot.totals.buyVolumeBtc - trueFlowSnapshot.totals.sellVolumeBtc
+            : 0;
+        const liveDeltaBtc =
+            Number.isFinite(rawLiveDeltaBtc) && rawLiveDeltaBtc !== 0
+                ? rawLiveDeltaBtc
+                : undefined;
+
+        const cvdSlope: 'RISING' | 'FALLING' | 'FLAT' =
+            delta3Btc > avgAbsDeltaBtc * 0.5
+                ? 'RISING'
+                : delta3Btc < -avgAbsDeltaBtc * 0.5
+                  ? 'FALLING'
+                  : 'FLAT';
+
+        const rawBarDeltaUsd =
+            trueFlowSnapshot && Number.isFinite(trueFlowSnapshot.totals.deltaNotionalUsd) && trueFlowSnapshot.totals.deltaNotionalUsd !== 0
+                ? trueFlowSnapshot.totals.deltaNotionalUsd
+                : latestEstDeltaBtc * spot;
+        const barDeltaUsd = Number.isFinite(rawBarDeltaUsd) ? rawBarDeltaUsd : 0;
+
+        const callWall = data?.keyLevels?.callWall?.strike ?? ivSnap.callIvWall;
+        const putWall = data?.keyLevels?.putWall?.strike ?? ivSnap.putIvWall;
+        const aoiLevels = buildDeduplicatedAoiLevels({
+            callWall,
+            putWall,
+            upper1Sigma: ivSnap.upper1Sigma,
+            lower1Sigma: ivSnap.lower1Sigma,
+            vah,
+            val,
+            spot,
+        });
+        const aoiSummary = detectAoiOrderflowSignals(bars, aoiLevels, liveDeltaBtc);
+        const latestAoi = aoiSummary.liveSignal ?? aoiSummary.recentSignals.at(-1) ?? null;
 
         const packet = assembleCognitivePacket({
             capturedAtMs: Date.now(),
             spotPrice: spot,
             ivSnapshot: ivSnap,
-            gexCallWall: data?.keyLevels?.callWall?.strike ?? ivSnap.callIvWall,
-            gexPutWall: data?.keyLevels?.putWall?.strike ?? ivSnap.putIvWall,
+            gexCallWall: callWall,
+            gexPutWall: putWall,
             localSpotGexUsd: data?.summary?.localSpotGex ?? 0,
             charmHedgeFlowUsdPerDay:
                 data?.summary?.charmHedgeFlowUsdPerDay ?? -(data?.summary?.totalCharmExposure ?? 0),
@@ -164,23 +211,44 @@ export default function JevAssistantInspector({
             orderflow: {
                 cvdSlope,
                 barDeltaUsd,
-                absorptionDetected: Boolean(lastBar && (lastBar.high - lastBar.low) > atr14 * 0.9),
+                spotPerpCvdDivergence:
+                    aoiSummary.liveSignal?.kind === 'ABSORPTION'
+                        ? aoiSummary.liveSignal.bias === 'BULLISH'
+                            ? 'BULLISH_ABSORPTION'
+                            : 'BEARISH_DISTRIBUTION'
+                        : 'NONE',
+                absorptionDetected: Boolean(
+                    aoiSummary.liveSignal?.kind === 'ABSORPTION' ||
+                        aoiSummary.liveSignal?.kind === 'REJECTION',
+                ),
                 trappedSide:
-                    lastBar && lastBar.low < val && lastBar.close > val
+                    latestAoi && latestAoi.bias === 'BULLISH'
                         ? 'SHORTS'
-                        : lastBar && lastBar.high > vah && lastBar.close < vah
+                        : latestAoi && latestAoi.bias === 'BEARISH'
                           ? 'LONGS'
-                          : 'NONE',
+                          : lastBar && lastBar.low < val && lastBar.close > val
+                            ? 'SHORTS'
+                            : lastBar && lastBar.high > vah && lastBar.close < vah
+                              ? 'LONGS'
+                              : 'NONE',
             },
         });
 
         return {
             packet,
+            ivSnap,
+            aoiSummary,
             result: evaluateAmtGexSvafUnified(packet),
         };
-    }, [bars, data, macroHandoff, spot, trueFlowSnapshot]);
+    }, [bars, data, dteFilter, macroHandoff, spot, trueFlowSnapshot]);
 
-    const { result } = evaluation;
+    const { result, ivSnap, aoiSummary } = evaluation;
+    const gatePillars = [
+        { key: 'Macro', res: result.gateStatuses.gate1Macro },
+        { key: 'Opts', res: result.gateStatuses.gate2Options },
+        { key: 'AMT', res: result.gateStatuses.gate3Amt },
+        { key: 'Flow', res: result.gateStatuses.gate4Orderflow },
+    ];
 
     const handleStagePlotMarker = () => {
         if (!result.chartMarker) return;
@@ -281,6 +349,7 @@ export default function JevAssistantInspector({
                         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 space-y-2">
                             <div className="flex items-center justify-between">
                                 <span
+                                    data-testid="jev-verdict-badge"
                                     className={`px-2.5 py-1 rounded-md text-xs font-mono font-bold ${
                                         result.verdict === 'LONG_SETUP'
                                             ? 'bg-[var(--bull-soft)] text-[var(--bull)]'
@@ -298,7 +367,153 @@ export default function JevAssistantInspector({
                                 </span>
                             </div>
                             <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">{result.assistantNarrative}</p>
+                            <p className="border-t border-[var(--border-subtle)]/60 pt-1.5 text-[9.5px] leading-snug text-[var(--text-muted)]">
+                                Jev requires &gt;=3 aligned pillars to trigger LONG/SHORT SETUP. When watching, use the live Standby Triggers below.
+                            </p>
                         </div>
+
+                        {/* 4-Pillar Gate Progress Strip */}
+                        <div data-testid="jev-gate-progress-strip" className="grid grid-cols-4 gap-1.5 font-mono">
+                            {gatePillars.map(({ key, res }) => {
+                                const pct = Math.max(6, Math.min(100, Math.round((res.score / Math.max(1, res.maxScore)) * 100)));
+                                const barColor =
+                                    res.direction === 'BLOCK'
+                                        ? 'bg-[var(--bear)]'
+                                        : res.passed
+                                          ? res.direction === 'SHORT'
+                                              ? 'bg-[var(--bear)]'
+                                              : 'bg-[var(--bull)]'
+                                          : 'bg-[var(--gold)]';
+                                return (
+                                    <div
+                                        key={res.gate}
+                                        title={res.summary}
+                                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1.5"
+                                    >
+                                        <div className="flex items-center justify-between gap-1 text-[8px]">
+                                            <span className="truncate font-bold text-[var(--text-primary)]">{key}</span>
+                                            <span
+                                                className={`shrink-0 ${
+                                                    res.direction === 'BLOCK'
+                                                        ? 'text-[var(--bear)]'
+                                                        : res.passed
+                                                          ? 'text-[var(--bull)]'
+                                                          : 'text-[var(--text-muted)]'
+                                                }`}
+                                            >
+                                                {res.score}/{res.maxScore}
+                                            </span>
+                                        </div>
+                                        <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
+                                            <div className={`h-full ${barColor}`} style={{ width: `${pct}%` }} />
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+
+                        {/* Live IV / Skew / Net Drift Micro-Row */}
+                        <div data-testid="jev-iv-skew-drift-strip" className="grid grid-cols-4 gap-1.5 font-mono text-[9px]">
+                            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5">
+                                <div className="text-[8px] text-[var(--text-muted)]">ATM IV</div>
+                                <div className="font-bold text-[var(--text-primary)]">{ivSnap.atmIvPct.toFixed(1)}%</div>
+                            </div>
+                            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5">
+                                <div className="text-[8px] text-[var(--text-muted)]">25Δ Skew</div>
+                                <div className={`font-bold ${ivSnap.skew25dPct >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}`}>
+                                    {ivSnap.skew25dPct >= 0 ? '+' : ''}
+                                    {ivSnap.skew25dPct.toFixed(1)}%
+                                </div>
+                            </div>
+                            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5">
+                                <div className="text-[8px] text-[var(--text-muted)]">Term Str</div>
+                                <div className="font-bold text-[var(--text-secondary)]">
+                                    {ivSnap.termStructurePct >= 0 ? '+' : ''}
+                                    {ivSnap.termStructurePct.toFixed(1)}%
+                                </div>
+                            </div>
+                            <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5">
+                                <div className="text-[8px] text-[var(--text-muted)]">Net Drift</div>
+                                <div
+                                    className={`font-bold ${
+                                        !netDrift
+                                            ? 'text-[var(--text-muted)]'
+                                            : netDrift.netDriftUsd >= 0
+                                              ? 'text-[var(--bull)]'
+                                              : 'text-[var(--bear)]'
+                                    }`}
+                                >
+                                    {netDrift
+                                        ? `${netDrift.netDriftUsd >= 0 ? '+' : '-'}$${
+                                              Math.abs(netDrift.netDriftUsd) >= 1_000_000
+                                                  ? `${(Math.abs(netDrift.netDriftUsd) / 1_000_000).toFixed(1)}M`
+                                                  : `${Math.round(Math.abs(netDrift.netDriftUsd) / 1_000)}K`
+                                          }`
+                                        : '—'}
+                                </div>
+                            </div>
+                        </div>
+
+                        {aoiSummary.liveSignal && (
+                            <div className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 font-mono text-[9.5px] text-[var(--text-primary)]">
+                                <span className="font-bold text-cyan-400">
+                                    AOI LIVE {aoiSummary.liveSignal.badgeText}:
+                                </span>{' '}
+                                {aoiSummary.liveSignal.reason}
+                            </div>
+                        )}
+
+                        {/* Standby Gameplan & Blocking Reasons when WAIT_WATCH */}
+                        {result.verdict === 'WAIT_WATCH' && result.stagingPlan && (
+                            <div
+                                data-testid="jev-standby-gameplan"
+                                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 space-y-2 text-[10px]"
+                            >
+                                <div className="flex items-center justify-between font-mono text-[9.5px] font-bold">
+                                    <span className="text-[var(--gold)]">STANDBY GAMEPLAN</span>
+                                    <span className="text-[var(--text-muted)]">
+                                        {result.stagingPlan.biasLean.replace('_', ' ')}
+                                    </span>
+                                </div>
+                                <ul className="space-y-1 text-[9.5px] leading-snug text-[var(--text-secondary)]">
+                                    {result.stagingPlan.blockingReasons.map((reason, idx) => (
+                                        <li key={idx}>· {reason}</li>
+                                    ))}
+                                </ul>
+                                <div className="grid grid-cols-1 gap-1.5 pt-1 font-mono text-[9px]">
+                                    <div className="rounded-lg border border-[var(--bull)]/35 bg-[var(--bull-soft)]/50 p-2">
+                                        <div className="flex items-center justify-between font-bold text-[var(--bull)]">
+                                            <span>LONG TRIGGER</span>
+                                            <span>R:R {result.stagingPlan.longScenario.rrTp2.toFixed(1)}</span>
+                                        </div>
+                                        <div className="mt-0.5 text-[var(--text-primary)]">
+                                            Entry ${Math.round(result.stagingPlan.longScenario.entryZoneLow).toLocaleString()}–$
+                                            {Math.round(result.stagingPlan.longScenario.entryZoneHigh).toLocaleString()} · SL $
+                                            {Math.round(result.stagingPlan.longScenario.stopLoss).toLocaleString()} · TP $
+                                            {Math.round(result.stagingPlan.longScenario.tp2).toLocaleString()}
+                                        </div>
+                                        <div className="mt-0.5 font-sans text-[9px] text-[var(--text-secondary)]">
+                                            {result.stagingPlan.longScenario.triggerRule}
+                                        </div>
+                                    </div>
+                                    <div className="rounded-lg border border-[var(--bear)]/35 bg-[var(--bear-soft)]/50 p-2">
+                                        <div className="flex items-center justify-between font-bold text-[var(--bear)]">
+                                            <span>SHORT TRIGGER</span>
+                                            <span>R:R {result.stagingPlan.shortScenario.rrTp2.toFixed(1)}</span>
+                                        </div>
+                                        <div className="mt-0.5 text-[var(--text-primary)]">
+                                            Entry ${Math.round(result.stagingPlan.shortScenario.entryZoneLow).toLocaleString()}–$
+                                            {Math.round(result.stagingPlan.shortScenario.entryZoneHigh).toLocaleString()} · SL $
+                                            {Math.round(result.stagingPlan.shortScenario.stopLoss).toLocaleString()} · TP $
+                                            {Math.round(result.stagingPlan.shortScenario.tp2).toLocaleString()}
+                                        </div>
+                                        <div className="mt-0.5 font-sans text-[9px] text-[var(--text-secondary)]">
+                                            {result.stagingPlan.shortScenario.triggerRule}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
 
                         {/* Observable Numerical Gates Table */}
                         <div className="space-y-1.5">
