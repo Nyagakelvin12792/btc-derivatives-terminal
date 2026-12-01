@@ -1,14 +1,28 @@
 import type { LiquidityHeatmapBufferOptions, SequenceSafeOrderBookOptions } from './liquidity-depth';
 import type {
+    BinanceDepthLevelUpdate,
     LiquidityHeatmapCoverage,
     LiquidityHeatmapFrame,
     LiquiditySequenceStatus,
+    MarketVenue,
 } from './types';
+
+export interface RawDepthTopBookSnapshot {
+    venue: MarketVenue;
+    capturedAt: number;
+    eventTime: number;
+    lastUpdateId: number;
+    bestBid: number;
+    bestAsk: number;
+    bids: BinanceDepthLevelUpdate[];
+    asks: BinanceDepthLevelUpdate[];
+}
 
 export type LiquidityResetReason = 'CLEAR' | 'GAP' | 'RECONNECT';
 export type LiquidityWorkerErrorCode = 'INVALID_CONFIG' | 'INVALID_EVENT' | 'SNAPSHOT_UNAVAILABLE' | 'SOCKET_UNAVAILABLE';
 
 export interface LiquidityWorkerConfig {
+    venue?: MarketVenue;
     snapshotUrl: string;
     streamUrl: string;
     captureIntervalMs: number;
@@ -45,11 +59,12 @@ export type LiquidityWorkerEvent =
         sequence: LiquiditySequenceStatus;
         coverage: LiquidityHeatmapCoverage;
     }
-    | { type: 'FRAME'; frame: LiquidityHeatmapFrame; coverage: LiquidityHeatmapCoverage }
+    | { type: 'FRAME'; frame: LiquidityHeatmapFrame; coverage: LiquidityHeatmapCoverage; topBook?: RawDepthTopBookSnapshot | null }
     | { type: 'RESET'; reason: LiquidityResetReason }
     | { type: 'ERROR'; code: LiquidityWorkerErrorCode; message: string; recoverable: boolean };
 
 const DEFAULT_CONFIG: LiquidityWorkerConfig = {
+    venue: 'BINANCE_SPOT',
     snapshotUrl: '/api/binance/depth?limit=500',
     streamUrl: 'wss://stream.binance.com:9443/ws/btcusdt@depth@100ms',
     captureIntervalMs: 500,
@@ -91,11 +106,21 @@ function supportedUrl(value: string, protocol: 'http' | 'ws', field: string): st
 }
 
 export function createLiquidityWorkerConfig(overrides: LiquidityWorkerConfigOverrides = {}): LiquidityWorkerConfig {
+    const resolvedVenue: MarketVenue = overrides.venue === 'BINANCE_PERP' ? 'BINANCE_PERP' : 'BINANCE_SPOT';
+    const defaultSnapshotUrl = resolvedVenue === 'BINANCE_PERP'
+        ? '/api/binance/depth?limit=500&venue=BINANCE_PERP'
+        : DEFAULT_CONFIG.snapshotUrl;
+    const defaultStreamUrl = resolvedVenue === 'BINANCE_PERP'
+        ? 'wss://fstream.binance.com/ws/btcusdt@depth@100ms'
+        : DEFAULT_CONFIG.streamUrl;
     const config: LiquidityWorkerConfig = {
         ...DEFAULT_CONFIG,
         ...overrides,
-        orderBook: { ...DEFAULT_CONFIG.orderBook, ...overrides.orderBook },
-        heatmap: { ...DEFAULT_CONFIG.heatmap, ...overrides.heatmap },
+        venue: resolvedVenue,
+        snapshotUrl: overrides.snapshotUrl ?? defaultSnapshotUrl,
+        streamUrl: overrides.streamUrl ?? defaultStreamUrl,
+        orderBook: { venue: resolvedVenue, ...DEFAULT_CONFIG.orderBook, ...overrides.orderBook },
+        heatmap: { venue: resolvedVenue, ...DEFAULT_CONFIG.heatmap, ...overrides.heatmap },
     };
     config.snapshotUrl = supportedUrl(config.snapshotUrl, 'http', 'snapshotUrl');
     config.streamUrl = supportedUrl(config.streamUrl, 'ws', 'streamUrl');

@@ -16,6 +16,7 @@ export interface AggregateTradeTapeOptions {
     maxTrades: number;
     maxBoundaries: number;
     staleAfterMs: number;
+    venue?: 'BINANCE_PERP' | 'BINANCE_SPOT';
 }
 
 export type AggregateTradeIngestResult =
@@ -29,10 +30,11 @@ export interface AggregateTradeTelemetry {
     stats: AggregateTradeCaptureStatsV1;
 }
 
-const DEFAULT_OPTIONS: AggregateTradeTapeOptions = Object.freeze({
+const DEFAULT_OPTIONS: AggregateTradeTapeOptions & { venue: 'BINANCE_PERP' | 'BINANCE_SPOT' } = Object.freeze({
     maxTrades: 50_000,
     maxBoundaries: 1_000,
     staleAfterMs: 5_000,
+    venue: 'BINANCE_SPOT',
 });
 
 function positiveInteger(value: number, field: string): number {
@@ -44,11 +46,13 @@ function positiveInteger(value: number, field: string): number {
 
 export function createAggregateTradeTapeOptions(
     overrides: Partial<AggregateTradeTapeOptions> = {},
-): AggregateTradeTapeOptions {
+): AggregateTradeTapeOptions & { venue: 'BINANCE_PERP' | 'BINANCE_SPOT' } {
+    const venue = overrides.venue === 'BINANCE_PERP' ? 'BINANCE_PERP' : DEFAULT_OPTIONS.venue;
     return {
         maxTrades: positiveInteger(overrides.maxTrades ?? DEFAULT_OPTIONS.maxTrades, 'maxTrades'),
         maxBoundaries: positiveInteger(overrides.maxBoundaries ?? DEFAULT_OPTIONS.maxBoundaries, 'maxBoundaries'),
         staleAfterMs: positiveInteger(overrides.staleAfterMs ?? DEFAULT_OPTIONS.staleAfterMs, 'staleAfterMs'),
+        venue,
     };
 }
 
@@ -61,7 +65,7 @@ export function createAggregateTradeTapeOptions(
  * never invents trades to fill a missing range.
  */
 export class AggregateTradeTape {
-    private readonly options: AggregateTradeTapeOptions;
+    private readonly options: AggregateTradeTapeOptions & { venue: 'BINANCE_PERP' | 'BINANCE_SPOT' };
     private readonly trades: ClassifiedTradeV1[] = [];
     private readonly retainedIds = new Set<number>();
     private readonly boundaries: TradeCaptureBoundaryV1[] = [];
@@ -93,7 +97,7 @@ export class AggregateTradeTape {
 
         let trade: ClassifiedTradeV1;
         try {
-            trade = parseBinanceAggregateTrade(payload);
+            trade = parseBinanceAggregateTrade(payload, { venue: this.options.venue });
         } catch (error) {
             if (error instanceof BinanceAggregateTradePayloadError || error instanceof Error) {
                 this.stats.invalidCount += 1;
@@ -224,8 +228,8 @@ export class AggregateTradeTape {
             lastAggregateTradeId: this.lastAggregateTradeId,
             coverage: createCaptureCoverageV1({
                 dataMode: 'LIVE',
-                source: 'BINANCE_SPOT',
-                venue: 'BINANCE_SPOT',
+                source: this.options.venue,
+                venue: this.options.venue,
                 symbol: 'BTCUSDT',
                 capturedAt,
                 eventTime,

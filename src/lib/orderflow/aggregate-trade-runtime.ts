@@ -32,7 +32,7 @@ function unwrapAggregateTradePayload(value: unknown): unknown {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
     const wrapper = value as Record<string, unknown>;
     if ('stream' in wrapper || 'data' in wrapper) {
-        if (wrapper.stream !== 'btcusdt@aggTrade' || !('data' in wrapper)) {
+        if (typeof wrapper.stream !== 'string' || !wrapper.stream.endsWith('@aggTrade') || !('data' in wrapper)) {
             throw new TypeError('Combined stream wrapper was invalid');
         }
         return wrapper.data;

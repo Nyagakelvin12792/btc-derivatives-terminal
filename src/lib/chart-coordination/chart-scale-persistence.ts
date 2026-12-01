@@ -157,18 +157,19 @@ export function computeRestoredLogicalRange(
     const stepSec = estimateBarStepSec(bars);
     const fromIdx = timeSecToLogicalIndex(snapshot.visibleFromSec, bars, stepSec);
     const toIdx = timeSecToLogicalIndex(snapshot.visibleToSec, bars, stepSec);
+    const anchorsValid =
+        Number.isFinite(fromIdx) &&
+        Number.isFinite(toIdx) &&
+        toIdx - fromIdx >= 4 &&
+        toIdx >= -bars.length * 0.5 &&
+        fromIdx <= bars.length * 1.5;
 
-    // Guard against completely disconnected historical timestamps (e.g. shifted demo seed)
-    if (toIdx < -bars.length * 0.5 || fromIdx > bars.length * 1.5 || !Number.isFinite(fromIdx) || !Number.isFinite(toIdx)) {
-        const to = bars.length - 1 + 5;
-        return { from: to - span, to } as LogicalRange;
+    if (anchorsValid) {
+        return { from: fromIdx, to: toIdx } as LogicalRange;
     }
 
-    if (toIdx - fromIdx < 4) {
-        return { from: toIdx - span, to: toIdx } as LogicalRange;
-    }
-
-    return { from: fromIdx, to: toIdx } as LogicalRange;
+    const to = bars.length - 1 + 5;
+    return { from: to - span, to } as LogicalRange;
 }
 
 function readAllPersistedScales(): Record<string, PersistedChartScale> {

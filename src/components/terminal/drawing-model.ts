@@ -41,6 +41,29 @@ export interface PositionPrices {
     target: number;
 }
 
+export interface RectangleSettings {
+    borderColor: string;
+    fillColor: string;
+    fillOpacity: number;
+    lineStyle: DrawingLineStyle;
+    label: string;
+    showLabel: boolean;
+}
+
+export interface TextSettings {
+    content: string;
+    fontSize: number;
+    color: string;
+    background: string;
+}
+
+export interface PositionDisplaySettings {
+    showDetailsWhenUnselected?: boolean;
+    showQuantity?: boolean;
+    showPnl?: boolean;
+    showPercent?: boolean;
+}
+
 export interface DrawingObject {
     id: string;
     type: DrawingType;
@@ -49,6 +72,29 @@ export interface DrawingObject {
     hidden: boolean;
     fibonacci?: FibonacciSettings;
     position?: PositionPrices;
+    rectangle?: RectangleSettings;
+    text?: TextSettings;
+    positionDisplay?: PositionDisplaySettings;
+}
+
+export function createDefaultRectangleSettings(): RectangleSettings {
+    return {
+        borderColor: '#38bdf8',
+        fillColor: '#38bdf8',
+        fillOpacity: 0.1,
+        lineStyle: 'solid',
+        label: '',
+        showLabel: true,
+    };
+}
+
+export function createDefaultTextSettings(content = 'Text note'): TextSettings {
+    return {
+        content,
+        fontSize: 12,
+        color: '#EAECEF',
+        background: 'rgba(24, 26, 32, 0.88)',
+    };
 }
 
 export const PREVIEW_DRAWING_ID = 'drawing-preview';
@@ -156,6 +202,8 @@ export function createDrawing(id: string, type: DrawingType, points: DrawingPoin
         locked: false,
         hidden: false,
         ...(type === 'fibonacci' ? { fibonacci: createDefaultFibonacciSettings() } : {}),
+        ...(type === 'rectangle' ? { rectangle: createDefaultRectangleSettings() } : {}),
+        ...(type === 'text' ? { text: createDefaultTextSettings() } : {}),
     };
 }
 
@@ -165,7 +213,18 @@ export function cloneDrawing(drawing: DrawingObject): DrawingObject {
         points: drawing.points.map((point) => ({ ...point })),
         ...(drawing.fibonacci ? { fibonacci: { ...drawing.fibonacci, levels: drawing.fibonacci.levels.map((level) => ({ ...level })) } } : {}),
         ...(drawing.position ? { position: { ...drawing.position } } : {}),
+        ...(drawing.rectangle ? { rectangle: { ...drawing.rectangle } } : {}),
+        ...(drawing.text ? { text: { ...drawing.text } } : {}),
+        ...(drawing.positionDisplay ? { positionDisplay: { ...drawing.positionDisplay } } : {}),
     };
+}
+
+export function duplicateDrawing(drawing: DrawingObject, newId: string, timeOffsetSeconds = 0): DrawingObject {
+    const copy = cloneDrawing(drawing);
+    copy.id = newId;
+    copy.locked = false;
+    copy.points = copy.points.map((pt) => ({ ...pt, time: pt.time + timeOffsetSeconds }));
+    return copy;
 }
 
 export interface FibonacciLevelPrice {
@@ -208,17 +267,28 @@ export interface ChartProjector {
     height: number;
 }
 
+function medianBarStep(barTimes: readonly number[], fallbackIntervalSeconds: number): number {
+    if (barTimes.length < 2) return Math.max(1, fallbackIntervalSeconds);
+    const diffs: number[] = [];
+    const start = Math.max(1, barTimes.length - 30);
+    for (let i = start; i < barTimes.length; i++) {
+        const diff = barTimes[i] - barTimes[i - 1];
+        if (Number.isFinite(diff) && diff > 0) diffs.push(diff);
+    }
+    if (!diffs.length) return Math.max(1, fallbackIntervalSeconds);
+    diffs.sort((a, b) => a - b);
+    return diffs[Math.floor(diffs.length / 2)];
+}
+
 /**
  * Maps a UTC time to a fractional logical bar index. Times inside the loaded
- * series are interpolated; times outside are extrapolated with the bar
- * interval so anchors survive timeframe changes and history loading.
+ * series are interpolated; times outside are extrapolated with the median bar
+ * step so anchors remain exact across timeframe reloads and history gaps.
  */
 export function timeToLogicalIndex(barTimes: readonly number[], time: number, fallbackIntervalSeconds: number): number | null {
     if (!barTimes.length || !Number.isFinite(time)) return null;
     const lastIndex = barTimes.length - 1;
-    const interval = barTimes.length > 1
-        ? Math.max(1, (barTimes[lastIndex] - barTimes[0]) / lastIndex)
-        : Math.max(1, fallbackIntervalSeconds);
+    const interval = medianBarStep(barTimes, fallbackIntervalSeconds);
     if (time <= barTimes[0]) return (time - barTimes[0]) / interval;
     if (time >= barTimes[lastIndex]) return lastIndex + (time - barTimes[lastIndex]) / interval;
     let low = 0;
@@ -298,9 +368,12 @@ export function projectDrawing(drawing: DrawingObject, projector: ChartProjector
 
 export type PositionLine = 'entry' | 'stop' | 'target';
 
+export type RectCorner = 'nw' | 'ne' | 'sw' | 'se';
+
 export type DrawingDragTarget =
     | { kind: 'body' }
     | { kind: 'anchor'; pointIndex: number }
+    | { kind: 'rect-corner'; corner: RectCorner }
     | { kind: 'position-line'; line: PositionLine }
     | { kind: 'position-extent'; edge?: 'left' | 'right' };
 
@@ -336,6 +409,38 @@ export function applyDrawingDrag(original: DrawingObject, target: DrawingDragTar
     }
     if (target.kind === 'anchor') {
         next.points = original.points.map((point, index) => index === target.pointIndex ? { ...delta.current } : { ...point });
+        return next;
+    }
+    if (target.kind === 'rect-corner' && original.points.length >= 2) {
+        const minTime = Math.min(original.points[0].time, original.points[1].time);
+        const maxTime = Math.max(original.points[0].time, original.points[1].time);
+        const minPrice = Math.min(original.points[0].price, original.points[1].price);
+        const maxPrice = Math.max(original.points[0].price, original.points[1].price);
+        // Anchors are stored as two opposite corners so corner drag cleanly moves one vertical + one horizontal bound.
+        let fixedTime = minTime;
+        let fixedPrice = minPrice;
+        switch (target.corner) {
+            case 'nw':
+                fixedTime = maxTime;
+                fixedPrice = minPrice;
+                break;
+            case 'ne':
+                fixedTime = minTime;
+                fixedPrice = minPrice;
+                break;
+            case 'sw':
+                fixedTime = maxTime;
+                fixedPrice = maxPrice;
+                break;
+            case 'se':
+                fixedTime = minTime;
+                fixedPrice = maxPrice;
+                break;
+        }
+        next.points = [
+            { time: fixedTime, price: fixedPrice },
+            { time: delta.current.time, price: delta.current.price },
+        ];
         return next;
     }
     if (target.kind === 'position-line' && original.position) {
@@ -476,6 +581,37 @@ export function sanitizePersistedDrawings(value: unknown): DrawingObject[] {
             if (!position || ![position.entry, position.stop, position.target].every((price) => typeof price === 'number' && Number.isFinite(price))) return [];
             if (drawing.points.length < 2) return [];
             drawing.position = { entry: position.entry as number, stop: position.stop as number, target: position.target as number };
+            if (raw.positionDisplay && typeof raw.positionDisplay === 'object') {
+                const pd = raw.positionDisplay as Partial<PositionDisplaySettings>;
+                drawing.positionDisplay = {
+                    showDetailsWhenUnselected: pd.showDetailsWhenUnselected === true,
+                    showQuantity: pd.showQuantity !== false,
+                    showPnl: pd.showPnl !== false,
+                    showPercent: pd.showPercent !== false,
+                };
+            }
+        }
+        if (type === 'rectangle') {
+            const defaults = createDefaultRectangleSettings();
+            const r = raw.rectangle as Partial<RectangleSettings> | undefined;
+            drawing.rectangle = {
+                borderColor: typeof r?.borderColor === 'string' ? r.borderColor : defaults.borderColor,
+                fillColor: typeof r?.fillColor === 'string' ? r.fillColor : defaults.fillColor,
+                fillOpacity: typeof r?.fillOpacity === 'number' && Number.isFinite(r.fillOpacity) ? Math.max(0, Math.min(0.8, r.fillOpacity)) : defaults.fillOpacity,
+                lineStyle: r?.lineStyle === 'dashed' || r?.lineStyle === 'dotted' ? r.lineStyle : 'solid',
+                label: typeof r?.label === 'string' ? r.label.slice(0, 64) : defaults.label,
+                showLabel: r?.showLabel !== false,
+            };
+        }
+        if (type === 'text') {
+            const defaults = createDefaultTextSettings();
+            const t = raw.text as Partial<TextSettings> | undefined;
+            drawing.text = {
+                content: typeof t?.content === 'string' && t.content.trim().length > 0 ? t.content.slice(0, 240) : defaults.content,
+                fontSize: typeof t?.fontSize === 'number' && Number.isFinite(t.fontSize) ? Math.max(10, Math.min(24, t.fontSize)) : defaults.fontSize,
+                color: typeof t?.color === 'string' ? t.color : defaults.color,
+                background: typeof t?.background === 'string' ? t.background : defaults.background,
+            };
         }
         return [drawing];
     });

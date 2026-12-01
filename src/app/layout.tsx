@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
+import { Inter, IBM_Plex_Mono } from "next/font/google";
 import Providers from "./providers";
 import "./globals.css";
 
-const terminalSans = IBM_Plex_Sans({
+const terminalSans = Inter({
   variable: "--font-terminal-sans",
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],

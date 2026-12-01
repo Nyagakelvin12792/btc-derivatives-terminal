@@ -2,8 +2,12 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { WorkspaceTab } from '@/lib/dashboard/types';
 import { TerrainSurfaceCell } from '@/lib/terrain/types';
+import { DEFAULT_MARKET_VENUE, normalizeMarketVenue, type MarketVenue } from '../binance/types';
 import { normalizeDeribitDteFilter, type DeribitDteFilter } from '../deribit/dte-filter';
 import { resolveUx16PublicFeatureFlags } from '../orderflow/feature-flags';
+
+export type PersistedChartTimeframe = '1m' | '5m' | '15m' | '1H' | '4H' | '1D';
+const VALID_TIMEFRAMES = new Set<PersistedChartTimeframe>(['1m', '5m', '15m', '1H', '4H', '1D']);
 
 const calmWorkspaceEnabled = process.env.NEXT_PUBLIC_UX16_CALM_WORKSPACE !== 'false';
 
@@ -29,9 +33,15 @@ export interface TerminalState {
     workspaceMode: WorkspaceMode;
     setWorkspaceMode: (mode: WorkspaceMode) => void;
 
-    // Data Mode
+    // Data Mode & Chart Context
     dataMode: 'LIVE' | 'DEMO' | 'DEGRADED';
     setDataMode: (mode: 'LIVE' | 'DEMO' | 'DEGRADED') => void;
+    timeframe: PersistedChartTimeframe;
+    setTimeframe: (tf: PersistedChartTimeframe) => void;
+    marketVenue: MarketVenue;
+    setMarketVenue: (venue: MarketVenue) => void;
+    selectedAmtLevelId: string | null;
+    setSelectedAmtLevelId: (levelId: string | null) => void;
 
     // Selection State
     selectedStrike: number | null;
@@ -118,6 +128,12 @@ export const useTerminalStore = create<TerminalState>()(persist((set) => ({
 
     dataMode: 'LIVE',
     setDataMode: (mode) => set({ dataMode: mode }),
+    timeframe: '1H',
+    setTimeframe: (tf) => set({ timeframe: tf }),
+    marketVenue: DEFAULT_MARKET_VENUE,
+    setMarketVenue: (venue) => set({ marketVenue: venue }),
+    selectedAmtLevelId: null,
+    setSelectedAmtLevelId: (levelId) => set({ selectedAmtLevelId: levelId }),
 
     selectedStrike: 72000,
     selectedExpiry: '2025-06-27',
@@ -203,6 +219,8 @@ export const useTerminalStore = create<TerminalState>()(persist((set) => ({
         activeWorkspace: state.activeWorkspace,
         workspaceMode: state.workspaceMode,
         dataMode: state.dataMode,
+        timeframe: state.timeframe,
+        marketVenue: state.marketVenue,
         inspectorOpen: state.inspectorOpen,
         inspectorTab: state.inspectorTab,
         studyPaneOpen: state.studyPaneOpen,
@@ -215,9 +233,20 @@ export const useTerminalStore = create<TerminalState>()(persist((set) => ({
     }),
     merge: (persisted, current) => {
         const p = (persisted as Partial<TerminalState> | undefined) ?? {};
+        const restoredTf =
+            typeof p.timeframe === 'string' && VALID_TIMEFRAMES.has(p.timeframe as PersistedChartTimeframe)
+                ? (p.timeframe as PersistedChartTimeframe)
+                : current.timeframe;
+        const restoredStudy =
+            p.activeOrderFlowStudy === 'BOOK' || p.activeOrderFlowStudy === 'LIQUIDITY'
+                ? 'CVD'
+                : p.activeOrderFlowStudy ?? current.activeOrderFlowStudy;
         return {
             ...current,
             ...p,
+            timeframe: restoredTf,
+            marketVenue: normalizeMarketVenue(typeof p.marketVenue === 'string' ? p.marketVenue : DEFAULT_MARKET_VENUE),
+            activeOrderFlowStudy: restoredStudy,
             dteFilter: normalizeDeribitDteFilter(typeof p.dteFilter === 'string' ? p.dteFilter : 'ALL'),
             selectedExpiryFilter: typeof p.selectedExpiryFilter === 'string' ? p.selectedExpiryFilter : null,
         };

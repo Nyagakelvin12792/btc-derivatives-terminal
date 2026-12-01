@@ -44,7 +44,7 @@ import {
 import type { StrategyTradeMarker } from '../strategy/backtest-runner';
 
 export type TerminalThemeMode = 'dark' | 'light';
-export type TopWorkspaceTab = 'CHART' | 'OPTIONS_3D' | 'MACRO' | 'FOOTPRINT';
+export type TopWorkspaceTab = 'CHART' | 'OPTIONS_3D' | 'MACRO' | 'SIMULATOR';
 export type IndicatorSettingsModalKind = 'VP' | 'DELTA' | 'TPO' | 'AVWAP' | 'POSITION' | 'SESSIONS' | null;
 
 export interface SavedRiskPosition {
@@ -158,14 +158,14 @@ export const useUx21Store = create<Ux21StoreState>()(
             theme: 'dark',
             topWorkspace: 'CHART',
             ivWallsOnlyMode: false,
-            showHistoricalIvWalls: true,
-            showAoiSignals: true,
-            showTpoProfile: true,
-            showDeltaProfile: true,
-            showStrategyMarkers: true,
+            showHistoricalIvWalls: false,
+            showAoiSignals: false,
+            showTpoProfile: false,
+            showDeltaProfile: false,
+            showStrategyMarkers: false,
             showWatchZones: true,
             strategyDrawerOpen: false,
-            jevDrawerOpen: true,
+            jevDrawerOpen: false,
             riskDrawerOpen: false,
             studyLegendCollapsed: false,
             activeSettingsModal: null,
@@ -302,7 +302,7 @@ export const useUx21Store = create<Ux21StoreState>()(
         }),
         {
             name: 'btc-terminal-ux21-v1',
-            version: 5,
+            version: 6,
             partialize: (state) => ({
                 theme: state.theme,
                 topWorkspace: state.topWorkspace,
@@ -323,7 +323,7 @@ export const useUx21Store = create<Ux21StoreState>()(
                 savedRiskPosition: state.savedRiskPosition,
             }),
             migrate: (persisted, version) => {
-                const p = (persisted as Partial<Ux21StoreState> | undefined) ?? {};
+                const p = (persisted as Partial<Ux21StoreState & { topWorkspace?: string }> | undefined) ?? {};
                 const migratedAmt =
                     version < 5
                         ? {
@@ -332,15 +332,18 @@ export const useUx21Store = create<Ux21StoreState>()(
                               scope: p.amtDeltaSettings?.scope ?? DEFAULT_AMT_DELTA_SETTINGS.scope,
                           }
                         : (p.amtDeltaSettings ?? DEFAULT_AMT_DELTA_SETTINGS);
+                const rawTab = typeof p.topWorkspace === 'string' ? p.topWorkspace : 'CHART';
+                const topWorkspace: TopWorkspaceTab =
+                    rawTab === 'OPTIONS_3D' || rawTab === 'MACRO' || rawTab === 'SIMULATOR' ? rawTab : 'CHART';
                 return {
                     theme: p.theme ?? 'dark',
-                    topWorkspace: p.topWorkspace ?? 'CHART',
+                    topWorkspace,
                     ivWallsOnlyMode: p.ivWallsOnlyMode ?? false,
-                    showHistoricalIvWalls: p.showHistoricalIvWalls ?? true,
-                    showAoiSignals: p.showAoiSignals ?? true,
-                    showTpoProfile: p.showTpoProfile ?? true,
-                    showDeltaProfile: version < 3 ? true : (p.showDeltaProfile ?? true),
-                    showStrategyMarkers: p.showStrategyMarkers ?? true,
+                    showHistoricalIvWalls: p.showHistoricalIvWalls ?? false,
+                    showAoiSignals: p.showAoiSignals ?? false,
+                    showTpoProfile: p.showTpoProfile ?? false,
+                    showDeltaProfile: p.showDeltaProfile ?? false,
+                    showStrategyMarkers: p.showStrategyMarkers ?? false,
                     showWatchZones: p.showWatchZones ?? true,
                     studyLegendCollapsed: p.studyLegendCollapsed ?? false,
                     vpSettings: p.vpSettings ?? DEFAULT_VOLUME_PROFILE_SETTINGS,
@@ -353,12 +356,15 @@ export const useUx21Store = create<Ux21StoreState>()(
                 };
             },
             merge: (persisted, current) => {
-                const p = (persisted as Partial<Ux21StoreState> | undefined) ?? {};
+                const p = (persisted as Partial<Ux21StoreState & { topWorkspace?: string }> | undefined) ?? {};
                 const parsedVp = VolumeProfileSettingsSchema.safeParse(p.vpSettings);
                 const parsedDelta = DeltaProfileSettingsSchema.safeParse(p.deltaSettings);
                 const parsedTpo = TpoSettingsSchema.safeParse(p.tpoSettings);
                 const parsedLux = LuxSessionsSettingsSchema.safeParse(p.luxSessionsSettings);
                 const parsedAmt = AmtDeltaSettingsSchema.safeParse(p.amtDeltaSettings);
+                const rawTab = typeof p.topWorkspace === 'string' ? p.topWorkspace : current.topWorkspace;
+                const safeTopWorkspace: TopWorkspaceTab =
+                    rawTab === 'OPTIONS_3D' || rawTab === 'MACRO' || rawTab === 'SIMULATOR' ? rawTab : 'CHART';
                 const savedPos =
                     p.savedRiskPosition &&
                     typeof p.savedRiskPosition.drawingId === 'string' &&
@@ -373,8 +379,9 @@ export const useUx21Store = create<Ux21StoreState>()(
                 return {
                     ...current,
                     ...p,
+                    topWorkspace: safeTopWorkspace,
                     studyLegendCollapsed: Boolean(p.studyLegendCollapsed ?? false),
-                    showAoiSignals: p.showAoiSignals ?? true,
+                    showAoiSignals: p.showAoiSignals ?? false,
                     vpSettings: parsedVp.success ? parsedVp.data : DEFAULT_VOLUME_PROFILE_SETTINGS,
                     deltaSettings: parsedDelta.success ? parsedDelta.data : DEFAULT_DELTA_PROFILE_SETTINGS,
                     tpoSettings: parsedTpo.success ? parsedTpo.data : { ...DEFAULT_TPO_SETTINGS, enabled: true },

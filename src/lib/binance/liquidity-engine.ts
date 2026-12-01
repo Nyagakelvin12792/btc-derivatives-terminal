@@ -7,12 +7,14 @@ import {
     type LiquidityIngestResult,
     type SequenceSafeOrderBookOptions,
 } from './liquidity-depth';
+import type { RawDepthTopBookSnapshot } from './liquidity-worker-protocol';
 import type {
     BinanceDepthSnapshot,
     BinanceOrderBook,
     LiquidityHeatmapCoverage,
     LiquidityHeatmapFrame,
     LiquiditySequenceStatus,
+    MarketVenue,
 } from './types';
 
 const DEFAULT_CAPTURE_DEPTH = 1_000;
@@ -23,6 +25,7 @@ export interface BinanceLiquidityEngineOptions {
     heatmap: LiquidityHeatmapBufferOptions;
     captureDepth?: number;
     staleAfterMs?: number;
+    venue?: MarketVenue;
 }
 
 export interface BinanceLiquidityEngineState {
@@ -55,12 +58,15 @@ export class BinanceLiquidityEngine {
     private readonly heatmap: LiquidityHeatmapBuffer;
     private readonly captureDepth: number;
     private readonly staleAfterMs: number;
+    private readonly venue: MarketVenue;
     private resyncRequired = false;
     private lastObservedEventTime: number | null = null;
 
     constructor(options: BinanceLiquidityEngineOptions) {
-        this.orderBook = new SequenceSafeOrderBook(options.orderBook);
-        this.heatmap = new LiquidityHeatmapBuffer(options.heatmap);
+        const venue = options.venue ?? options.orderBook?.venue ?? options.heatmap.venue ?? 'BINANCE_SPOT';
+        this.venue = venue;
+        this.orderBook = new SequenceSafeOrderBook({ venue, ...options.orderBook });
+        this.heatmap = new LiquidityHeatmapBuffer({ venue, ...options.heatmap });
         this.captureDepth = positiveInteger(options.captureDepth, DEFAULT_CAPTURE_DEPTH, 'captureDepth');
         this.staleAfterMs = positiveInteger(options.staleAfterMs, DEFAULT_STALE_AFTER_MS, 'staleAfterMs');
     }
@@ -74,7 +80,11 @@ export class BinanceLiquidityEngine {
     }
 
     bootstrap(snapshot: BinanceDepthSnapshot): LiquidityBootstrapResult {
-        if (snapshot.dataMode !== 'LIVE' || snapshot.source !== 'BINANCE_SPOT' || snapshot.symbol !== 'BTCUSDT') {
+        if (
+            snapshot.dataMode !== 'LIVE' ||
+            (snapshot.source !== 'BINANCE_PERP' && snapshot.source !== 'BINANCE_SPOT') ||
+            snapshot.symbol !== 'BTCUSDT'
+        ) {
             throw new TypeError('Unsupported Binance depth snapshot contract');
         }
         const result = this.orderBook.bootstrap(snapshot.book);
@@ -94,6 +104,23 @@ export class BinanceLiquidityEngine {
         const book = this.orderBook.getBook(this.captureDepth);
         if (!book) return null;
         return this.heatmap.append(book, now, this.lastObservedEventTime ?? now);
+    }
+
+    getRawDepthSnapshot(now = Date.now(), depthLimit = 50): RawDepthTopBookSnapshot | null {
+        const status = this.orderBook.getStatus(now, this.staleAfterMs);
+        if (status.state !== 'LIVE' || this.resyncRequired) return null;
+        const book = this.orderBook.getBook(depthLimit);
+        if (!book) return null;
+        return {
+            venue: this.venue,
+            capturedAt: now,
+            eventTime: this.lastObservedEventTime ?? now,
+            lastUpdateId: book.lastUpdateId,
+            bestBid: book.bestBid,
+            bestAsk: book.bestAsk,
+            bids: book.bids.map((level) => ({ price: level.price, quantity: level.quantity })),
+            asks: book.asks.map((level) => ({ price: level.price, quantity: level.quantity })),
+        };
     }
 
     beginReconnect(): void {

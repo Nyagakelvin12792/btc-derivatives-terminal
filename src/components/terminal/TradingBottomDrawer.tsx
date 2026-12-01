@@ -1,0 +1,325 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
+import { computeUnrealizedPnlUsd } from '../../lib/simulator/prop-firm-engine';
+import { collectAllJournalEntries, filterJournalEntries } from '../../lib/simulator/simulator-analytics';
+import { usePropSimulatorStore } from '../../lib/simulator/use-prop-simulator-store';
+
+export type TradingBottomTab = 'POSITIONS' | 'ORDERS' | 'FILLS' | 'HISTORY' | 'JOURNAL';
+
+export interface TradingBottomDrawerProps {
+    marketPrice: number;
+    open: boolean;
+    onToggleOpen: (open: boolean) => void;
+    activeTab: TradingBottomTab;
+    onSelectTab: (tab: TradingBottomTab) => void;
+}
+
+export default function TradingBottomDrawer({
+    marketPrice,
+    open,
+    onToggleOpen,
+    activeTab,
+    onSelectTab,
+}: TradingBottomDrawerProps) {
+    const activeEvaluation = usePropSimulatorStore((s) => s.activeEvaluation);
+    const archivedEvaluations = usePropSimulatorStore((s) => s.archivedEvaluations);
+    const idSeq = usePropSimulatorStore((s) => s.idSeq);
+    const closePosition = usePropSimulatorStore((s) => s.closePosition);
+    const cancelOrder = usePropSimulatorStore((s) => s.cancelOrder);
+    const updateJournalNote = usePropSimulatorStore((s) => s.updateJournalNote);
+
+    const [amtFilter, setAmtFilter] = useState<string>('ALL');
+    const [levelFilter, setLevelFilter] = useState<string>('ALL');
+    const [dirFilter, setDirFilter] = useState<'ALL' | 'LONG' | 'SHORT'>('ALL');
+    const [tfFilter, setTfFilter] = useState<string>('ALL');
+
+    const allJournal = useMemo(
+        () => collectAllJournalEntries({ activeEvaluation, archivedEvaluations, idSeq }),
+        [activeEvaluation, archivedEvaluations, idSeq],
+    );
+
+    const filteredJournal = useMemo(
+        () =>
+            filterJournalEntries(allJournal, {
+                amtEventType: amtFilter,
+                levelSource: levelFilter,
+                direction: dirFilter,
+                timeframe: tfFilter,
+            }),
+        [allJournal, amtFilter, dirFilter, levelFilter, tfFilter],
+    );
+
+    const tabs: Array<{ id: TradingBottomTab; label: string; count: number }> = [
+        { id: 'POSITIONS', label: 'Positions', count: activeEvaluation.openPositions.length },
+        { id: 'ORDERS', label: 'Orders', count: activeEvaluation.workingOrders.length },
+        { id: 'FILLS', label: 'Fills', count: activeEvaluation.fills.length },
+        { id: 'HISTORY', label: 'History', count: archivedEvaluations.length },
+        { id: 'JOURNAL', label: 'Journal', count: allJournal.length },
+    ];
+
+    return (
+        <section
+            data-testid="trading-bottom-drawer"
+            className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+        >
+            <div className="flex h-9 items-center justify-between px-2">
+                <div className="flex items-center gap-1 overflow-x-auto">
+                    {tabs.map((tab) => {
+                        const selected = open && activeTab === tab.id;
+                        return (
+                            <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => {
+                                    if (!open) {
+                                        onSelectTab(tab.id);
+                                        onToggleOpen(true);
+                                    } else if (activeTab === tab.id) {
+                                        onToggleOpen(false);
+                                    } else {
+                                        onSelectTab(tab.id);
+                                    }
+                                }}
+                                className={`flex h-7 items-center gap-1.5 rounded px-2.5 text-[12px] font-medium transition-colors ${
+                                    selected
+                                        ? 'bg-[var(--bg-elevated)] text-[var(--gold)]'
+                                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                }`}
+                            >
+                                <span>{tab.label}</span>
+                                <span className="rounded bg-[var(--bg-canvas)] px-1 text-[11px] tabular-nums">{tab.count}</span>
+                            </button>
+                        );
+                    })}
+                </div>
+                <button
+                    type="button"
+                    onClick={() => onToggleOpen(!open)}
+                    className="flex h-7 items-center gap-1 rounded border border-[var(--border-subtle)] px-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                >
+                    <span>Prop Balance: ${activeEvaluation.closedBalanceUsd.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
+                </button>
+            </div>
+
+            {open && (
+                <div className="max-h-56 overflow-auto border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-xs tabular-nums">
+                    {activeTab === 'POSITIONS' && (
+                        activeEvaluation.openPositions.length === 0 ? (
+                            <div className="py-4 text-center text-[12px] text-[var(--text-secondary)]">No open simulated positions.</div>
+                        ) : (
+                            <table className="w-full text-left text-[12px]">
+                                <thead className="border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]">
+                                    <tr>
+                                        <th className="py-1">Side</th>
+                                        <th>Qty</th>
+                                        <th>Entry</th>
+                                        <th>Stop / Target</th>
+                                        <th>Unrealized</th>
+                                        <th className="text-right">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {activeEvaluation.openPositions.map((pos) => {
+                                        const uPnl = computeUnrealizedPnlUsd(pos, marketPrice);
+                                        return (
+                                            <tr key={pos.id} className="border-b border-[var(--border-subtle)]/50">
+                                                <td className={`py-1.5 font-semibold ${pos.side === 'LONG' ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}`}>{pos.side}</td>
+                                                <td>{pos.quantityBtc} BTC</td>
+                                                <td>${pos.entryPrice.toFixed(1)}</td>
+                                                <td>{pos.stopPrice?.toFixed(1) ?? '—'} / {pos.targetPrice?.toFixed(1) ?? '—'}</td>
+                                                <td className={uPnl >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}>
+                                                    {uPnl >= 0 ? `+$${uPnl.toFixed(2)}` : `-$${Math.abs(uPnl).toFixed(2)}`}
+                                                </td>
+                                                <td className="space-x-1 py-1 text-right">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => closePosition(pos.id, marketPrice, pos.quantityBtc * 0.5)}
+                                                        className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-[11px] hover:bg-[var(--bg-hover)]"
+                                                    >
+                                                        Close 50%
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => closePosition(pos.id, marketPrice)}
+                                                        className="rounded border border-[var(--bear)]/50 px-1.5 py-0.5 text-[11px] text-[var(--bear)] hover:bg-[var(--bear-soft)]"
+                                                    >
+                                                        Close
+                                                    </button>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        )
+                    )}
+
+                    {activeTab === 'ORDERS' && (
+                        activeEvaluation.workingOrders.length === 0 ? (
+                            <div className="py-4 text-center text-[12px] text-[var(--text-secondary)]">No working limit/stop orders.</div>
+                        ) : (
+                            <table className="w-full text-left text-[12px]">
+                                <thead className="border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]">
+                                    <tr>
+                                        <th className="py-1">Type</th>
+                                        <th>Side</th>
+                                        <th>Trigger</th>
+                                        <th>Qty</th>
+                                        <th className="text-right">Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {activeEvaluation.workingOrders.map((o) => (
+                                        <tr key={o.id} className="border-b border-[var(--border-subtle)]/50">
+                                            <td className="py-1.5">{o.orderType}</td>
+                                            <td className={o.side === 'LONG' ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}>{o.side}</td>
+                                            <td>${o.limitOrStopPrice.toFixed(1)}</td>
+                                            <td>{o.quantityBtc} BTC</td>
+                                            <td className="text-right">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => cancelOrder(o.id)}
+                                                    className="rounded border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] hover:bg-[var(--bg-hover)]"
+                                                >
+                                                    Cancel
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        )
+                    )}
+
+                    {activeTab === 'FILLS' && (
+                        activeEvaluation.fills.length === 0 ? (
+                            <div className="py-4 text-center text-[12px] text-[var(--text-secondary)]">No simulated fills recorded yet.</div>
+                        ) : (
+                            <table className="w-full text-left text-[12px]">
+                                <thead className="border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]">
+                                    <tr>
+                                        <th className="py-1">Time (UTC)</th>
+                                        <th>Action</th>
+                                        <th>Side</th>
+                                        <th>Qty</th>
+                                        <th>Fill</th>
+                                        <th>Fee</th>
+                                        <th>Net PnL</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {[...activeEvaluation.fills].reverse().slice(0, 40).map((f) => (
+                                        <tr key={f.id} className="border-b border-[var(--border-subtle)]/50">
+                                            <td className="py-1">{new Date(f.timestampMs).toISOString().slice(11, 19)}Z</td>
+                                            <td>{f.action}</td>
+                                            <td>{f.side}</td>
+                                            <td>{f.quantityBtc}</td>
+                                            <td>${f.fillPrice.toFixed(1)}</td>
+                                            <td>${f.feeUsd.toFixed(2)}</td>
+                                            <td>${f.realizedPnlNetUsd.toFixed(2)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        )
+                    )}
+
+                    {activeTab === 'HISTORY' && (
+                        archivedEvaluations.length === 0 ? (
+                            <div className="py-4 text-center text-[12px] text-[var(--text-secondary)]">No completed or archived evaluations yet.</div>
+                        ) : (
+                            <div className="space-y-1.5">
+                                {archivedEvaluations.map((ev) => (
+                                    <div key={ev.evaluationId} className="flex items-center justify-between rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[12px]">
+                                        <span>Evaluation #{ev.evaluationNumber} · <b>{ev.status}</b> ({ev.journal.length} trades)</span>
+                                        <span>Final Balance: <b>${ev.closedBalanceUsd.toFixed(2)}</b></span>
+                                    </div>
+                                ))}
+                            </div>
+                        )
+                    )}
+
+                    {activeTab === 'JOURNAL' && (
+                        <div className="space-y-2">
+                            <div className="flex flex-wrap gap-2">
+                                <select value={amtFilter} onChange={(e) => setAmtFilter(e.target.value)} className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[11px]">
+                                    <option value="ALL">All AMT Events</option>
+                                    <option value="MANUAL">Manual</option>
+                                    <option value="CANDIDATE_SELL_ABSORPTION">Sell Absorption</option>
+                                    <option value="CANDIDATE_BUY_ABSORPTION">Buy Absorption</option>
+                                    <option value="REJECTION">Rejection</option>
+                                    <option value="ACCEPTANCE_CONTINUATION">Acceptance</option>
+                                    <option value="PULLBACK_RETEST">Pullback Retest</option>
+                                </select>
+                                <select value={levelFilter} onChange={(e) => setLevelFilter(e.target.value)} className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[11px]">
+                                    <option value="ALL">All Levels</option>
+                                    <option value="HVN">HVN</option>
+                                    <option value="POC">POC</option>
+                                    <option value="VAH">VAH</option>
+                                    <option value="VAL">VAL</option>
+                                    <option value="AVWAP">AVWAP</option>
+                                    <option value="USER">User</option>
+                                </select>
+                                <select value={dirFilter} onChange={(e) => setDirFilter(e.target.value as 'ALL' | 'LONG' | 'SHORT')} className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[11px]">
+                                    <option value="ALL">All Directions</option>
+                                    <option value="LONG">Long</option>
+                                    <option value="SHORT">Short</option>
+                                </select>
+                                <select value={tfFilter} onChange={(e) => setTfFilter(e.target.value)} className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[11px]">
+                                    <option value="ALL">All Timeframes</option>
+                                    <option value="1m">1m</option>
+                                    <option value="5m">5m</option>
+                                    <option value="15m">15m</option>
+                                    <option value="1H">1H</option>
+                                    <option value="4H">4H</option>
+                                    <option value="1D">1D</option>
+                                </select>
+                            </div>
+                            {filteredJournal.length === 0 ? (
+                                <div className="py-3 text-center text-[12px] text-[var(--text-secondary)]">No matching trade journal entries.</div>
+                            ) : (
+                                <table className="w-full text-left text-[12px]">
+                                    <thead className="border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]">
+                                        <tr>
+                                            <th className="py-1">Dir / TF</th>
+                                            <th>AMT Event · Level</th>
+                                            <th>Entry → Exit</th>
+                                            <th>Net PnL (R)</th>
+                                            <th>Rule v</th>
+                                            <th>Note</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {filteredJournal.map((j) => (
+                                            <tr key={j.id} className="border-b border-[var(--border-subtle)]/50">
+                                                <td className="py-1.5">{j.side} · {j.timeframe}</td>
+                                                <td>{j.amtEventType} ({j.levelSource})</td>
+                                                <td>${j.entryPrice.toFixed(1)} → ${j.exitPrice.toFixed(1)}</td>
+                                                <td className={j.netPnlUsd >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}>
+                                                    ${j.netPnlUsd.toFixed(2)} {j.realizedR !== null ? `(${j.realizedR}R)` : ''}
+                                                </td>
+                                                <td>{j.ruleVersion}</td>
+                                                <td>
+                                                    <input
+                                                        type="text"
+                                                        value={j.note}
+                                                        placeholder="Add note..."
+                                                        onChange={(e) => updateJournalNote(j.id, e.target.value)}
+                                                        className="h-6 w-36 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 text-[11px]"
+                                                    />
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            )}
+                        </div>
+                    )}
+                </div>
+            )}
+        </section>
+    );
+}

@@ -391,57 +391,9 @@ export default function ToolsDrawer({
 
                     {activeCategory === 'ORDER_FLOW' && (
                         <div className="space-y-2.5" data-testid="tools-section-order-flow">
-                            <span className="font-bold text-[#D8DEE8]">Synchronized Footprint &amp; CVD Layout</span>
-                            <div className="space-y-1">
-                                <span className="text-[8px] uppercase text-[#5C697A]">Split-Screen Workspace Mode</span>
-                                <div className="grid grid-cols-1 gap-1">
-                                    {(
-                                        [
-                                            { id: 'MODE_A_CANDLE_ONLY', label: 'Mode A · Candlestick Only' },
-                                            { id: 'MODE_B_CANDLE_AND_FOOTPRINT', label: 'Mode B · Candlestick + Footprint' },
-                                            {
-                                                id: 'MODE_C_DUAL_SYNC_CVD',
-                                                label: 'Mode C · Footprint + Candle + Dual Sync CVD',
-                                            },
-                                        ] as const
-                                    ).map((m) => (
-                                        <button
-                                            key={m.id}
-                                            type="button"
-                                            onClick={() => onChangeSplitLayoutMode(m.id)}
-                                            className={`rounded border px-2 py-1 text-left text-[9px] font-bold ${
-                                                splitLayoutMode === m.id
-                                                    ? 'border-[#39A9F5]/50 bg-[#39A9F5]/20 text-[#39A9F5]'
-                                                    : 'border-[#18212C] bg-[#070A0F] text-[#8390A0]'
-                                            }`}
-                                            data-testid={`split-layout-${m.id.toLowerCase()}`}
-                                        >
-                                            {m.label}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-
-                            <div className="space-y-1 pt-1">
-                                <span className="text-[8px] uppercase text-[#5C697A]">Footprint Analytical Preset</span>
-                                <div className="grid grid-cols-2 gap-1">
-                                    {Object.values(FOOTPRINT_PRESETS).map((fp) => (
-                                        <button
-                                            key={fp.id}
-                                            type="button"
-                                            onClick={() => onSelectFootprintPreset(fp.id)}
-                                            className={`rounded border px-2 py-1 text-left text-[9px] font-semibold ${
-                                                footprintPreset === fp.id
-                                                    ? 'border-[#2CC7A0]/50 bg-[#2CC7A0]/15 text-[#2CC7A0]'
-                                                    : 'border-[#18212C] bg-[#070A0F] text-[#8390A0]'
-                                            }`}
-                                            title={fp.description}
-                                            data-testid={`footprint-preset-${fp.id.toLowerCase()}`}
-                                        >
-                                            {fp.label}
-                                        </button>
-                                    ))}
-                                </div>
+                            <span className="font-bold text-[#D8DEE8]">Order Flow &amp; CVD Feed</span>
+                            <div className="rounded border border-[#18212C] bg-[#070A0F] p-2 text-[9px] text-[#8390A0] leading-relaxed">
+                                Live aggregate-trade tape and L2 depth feed the right-scale AMT Analyzer and Possible Replenishment detector while keeping the chart free of footprint &amp; DOM clutter.
                             </div>
 
                             <div className="flex items-center justify-between pt-1">

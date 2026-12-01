@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchBinanceHistoryPage } from '@/lib/binance/client.server';
-import type { BinanceInterval } from '@/lib/binance/types';
+import { normalizeMarketVenue, type BinanceInterval } from '../../../../lib/binance/types';
 
 const ALLOWED_INTERVALS = new Set<BinanceInterval>(['1m', '5m', '15m', '1h', '4h', '1d']);
 const HISTORICAL_CACHE_CONTROL = 'public, max-age=10, s-maxage=60, stale-while-revalidate=300';
@@ -10,6 +10,7 @@ export async function GET(request: NextRequest) {
     const intervalParam = request.nextUrl.searchParams.get('interval') ?? '1h';
     const limitParam = request.nextUrl.searchParams.get('limit') ?? '1000';
     const endTimeParam = request.nextUrl.searchParams.get('endTime');
+    const venueParam = request.nextUrl.searchParams.get('venue');
     if (!ALLOWED_INTERVALS.has(intervalParam as BinanceInterval)) {
         return NextResponse.json({ error: 'Unsupported Binance interval' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
     }
@@ -23,7 +24,10 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'endTime must be a non-negative millisecond timestamp' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
     }
 
-    const page = await fetchBinanceHistoryPage(intervalParam as BinanceInterval, limit, endTime).catch(() => null);
+    const page = await (venueParam !== null
+        ? fetchBinanceHistoryPage(intervalParam as BinanceInterval, limit, endTime, new Date(), normalizeMarketVenue(venueParam))
+        : fetchBinanceHistoryPage(intervalParam as BinanceInterval, limit, endTime)
+    ).catch(() => null);
     if (page === null) {
         console.error('Binance history request failed');
         return NextResponse.json(

@@ -40,10 +40,16 @@ export interface BinanceAggregateTradeFeed extends AggregateTradeFeedState {
     clear(): void;
 }
 
+export interface AggregateTradeCaptureHookOptions {
+    bypassServerGate?: boolean;
+}
+
 export function useBinanceAggregateTradeCapture(
     requested: boolean,
     overrides: AggregateTradeWorkerConfigOverrides = {},
+    options: AggregateTradeCaptureHookOptions = {},
 ): BinanceAggregateTradeFeed {
+    const bypassServerGate = Boolean(options.bypassServerGate);
     const configKey = JSON.stringify(createAggregateTradeWorkerConfig(overrides));
     const config = useMemo(() => JSON.parse(configKey) as AggregateTradeWorkerConfig, [configKey]);
     const workerRef = useRef<Worker | null>(null);
@@ -68,11 +74,13 @@ export function useBinanceAggregateTradeCapture(
             if (disposed) return;
             setState(initial);
             try {
-                const capability = await loadOrderflowCapability(controller.signal);
-                if (disposed) return;
-                if (!capability.enabled) {
-                    setState({ ...initial, capability: 'DISABLED' });
-                    return;
+                if (!bypassServerGate) {
+                    const capability = await loadOrderflowCapability(controller.signal);
+                    if (disposed) return;
+                    if (!capability.enabled) {
+                        setState({ ...initial, capability: 'DISABLED' });
+                        return;
+                    }
                 }
 
                 worker = new Worker(new URL('./aggregate-trade.worker.ts', import.meta.url), {
@@ -122,7 +130,7 @@ export function useBinanceAggregateTradeCapture(
             }
             if (workerRef.current === worker) workerRef.current = null;
         };
-    }, [config, requested]);
+    }, [bypassServerGate, config, requested]);
 
     const clear = useCallback(() => {
         const command: AggregateTradeWorkerCommand = { type: 'CLEAR' };

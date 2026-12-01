@@ -1,9 +1,36 @@
 export const BINANCE_MARKET_SCHEMA_VERSION = 1 as const;
 
+export type MarketVenue = 'BINANCE_PERP' | 'BINANCE_SPOT';
+export type MarketSource = MarketVenue;
+export const DEFAULT_MARKET_VENUE: MarketVenue = 'BINANCE_PERP';
+
 export type BinanceInterval = '1m' | '5m' | '15m' | '1h' | '4h' | '1d';
 export type BinanceProfileInterval = '1s' | '1m' | '5m' | '15m' | '30m' | '1h' | '4h' | '1d';
 export type MarketFeedState = 'CONNECTING' | 'LIVE' | 'STALE' | 'OFFLINE';
 export type LiquiditySequenceState = 'BUFFERING' | 'LIVE' | 'STALE' | 'GAP' | 'OFFLINE';
+
+export function normalizeMarketVenue(value: string | null | undefined, fallback: MarketVenue = DEFAULT_MARKET_VENUE): MarketVenue {
+    if (!value) return fallback;
+    const normalized = value.trim().toUpperCase();
+    if (normalized === 'BINANCE_SPOT' || normalized === 'SPOT') return 'BINANCE_SPOT';
+    if (normalized === 'BINANCE_PERP' || normalized === 'PERP' || normalized === 'FUTURES' || normalized === 'USDT_PERP') {
+        return 'BINANCE_PERP';
+    }
+    return fallback;
+}
+
+export function getVenueDisplayLabel(venue: MarketVenue): string {
+    return venue === 'BINANCE_PERP' ? 'Binance USDT-M Perp' : 'Binance Spot';
+}
+
+export function getVenueShortLabel(venue: MarketVenue): string {
+    return venue === 'BINANCE_PERP' ? 'BTCUSDT.P · Last' : 'BTCUSDT · Spot Last';
+}
+
+export function getVenueTickSize(venue: MarketVenue): number {
+    // Verified live against exchangeInfo for BTCUSDT on both Perp and Spot
+    return venue === 'BINANCE_PERP' ? 0.1 : 0.01;
+}
 
 export interface BinanceMarketBar {
     time: number;
@@ -43,7 +70,8 @@ export interface BinanceOrderBook {
 export interface BinanceDepthSnapshot {
     schemaVersion: typeof BINANCE_MARKET_SCHEMA_VERSION;
     dataMode: 'LIVE';
-    source: 'BINANCE_SPOT';
+    source: MarketSource;
+    venue?: MarketVenue;
     symbol: 'BTCUSDT';
     timestamp: string;
     upstreamLatencyMs: number;
@@ -61,6 +89,7 @@ export interface BinanceDepthDiffEvent {
     symbol: 'BTCUSDT';
     firstUpdateId: number;
     finalUpdateId: number;
+    pu?: number;
     bids: BinanceDepthLevelUpdate[];
     asks: BinanceDepthLevelUpdate[];
 }
@@ -74,9 +103,9 @@ export interface LiquidityHeatmapLevel {
 
 export interface LiquidityHeatmapFrame {
     schemaVersion: typeof BINANCE_MARKET_SCHEMA_VERSION;
-    source: 'BINANCE_SPOT';
+    source: MarketSource;
     symbol: 'BTCUSDT';
-    venue: 'BINANCE_SPOT';
+    venue: MarketVenue;
     capturedAt: number;
     eventTime: number;
     lastUpdateId: number;
@@ -118,7 +147,9 @@ export interface BinanceTicker24h {
 export interface BinanceMarketSnapshot {
     schemaVersion: typeof BINANCE_MARKET_SCHEMA_VERSION;
     dataMode: 'LIVE';
-    source: 'BINANCE_SPOT';
+    source: MarketSource;
+    venue?: MarketVenue;
+    priceBasis?: 'LAST_TRADED';
     symbol: 'BTCUSDT';
     interval: BinanceInterval;
     timestamp: string;
@@ -131,7 +162,8 @@ export interface BinanceMarketSnapshot {
 export interface BinanceHistorySnapshot {
     schemaVersion: typeof BINANCE_MARKET_SCHEMA_VERSION;
     dataMode: 'LIVE';
-    source: 'BINANCE_SPOT';
+    source: MarketSource;
+    venue?: MarketVenue;
     symbol: 'BTCUSDT';
     interval: BinanceInterval;
     timestamp: string;
@@ -142,7 +174,8 @@ export interface BinanceHistorySnapshot {
 export interface BinanceVolumeProfileSnapshot {
     schemaVersion: typeof BINANCE_MARKET_SCHEMA_VERSION;
     dataMode: 'LIVE';
-    source: 'BINANCE_SPOT';
+    source: MarketSource;
+    venue?: MarketVenue;
     symbol: 'BTCUSDT';
     interval: BinanceProfileInterval;
     startTime: number;
@@ -153,5 +186,7 @@ export interface BinanceVolumeProfileSnapshot {
 
 export interface BinanceKlineStreamEvent {
     eventTime: number;
+    feedArrivalTime?: number;
+    venue?: MarketVenue;
     bar: BinanceMarketBar;
 }

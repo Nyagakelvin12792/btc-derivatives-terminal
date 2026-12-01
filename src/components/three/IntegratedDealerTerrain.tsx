@@ -23,6 +23,7 @@ import {
     DEALER_SCENARIOS,
     type DealerScenarioId,
 } from './glslSurfaceShader';
+import OptionsExpirySliceChart from '../terminal/OptionsExpirySliceChart';
 
 interface IntegratedDealerTerrainProps {
     data: TerrainDataContractV2;
@@ -80,6 +81,7 @@ export default function IntegratedDealerTerrain({
     const [showCharmGlyphs, setShowCharmGlyphs] = useState(true);
     const [showConfluenceFloor, setShowConfluenceFloor] = useState(true);
     const [historicalStats, setHistoricalStats] = useState<IvWallHistoricalAnalysisV1 | null>(null);
+    const [selectedSliceExpiry, setSelectedSliceExpiry] = useState<string | null>(null);
 
     const scenarioData = useMemo(
         () => applyScenarioToTerrainData(data, scenarioId),
@@ -487,7 +489,9 @@ export default function IntegratedDealerTerrain({
                             ? cell.vannaExposure
                             : activeMetric === 'charm'
                               ? cell.charmExposure
-                              : cell.gexExposure;
+                              : activeMetric === 'iv'
+                                ? (cell.iv ?? 0)
+                                : cell.gexExposure;
                     setHover({
                         cell,
                         metricValue,
@@ -590,6 +594,19 @@ export default function IntegratedDealerTerrain({
                 ],
             };
         }
+        if (activeMetric === 'iv') {
+            const ivScale = metricConfig.scale(scenarioData);
+            return {
+                title: 'IMPLIED VOLATILITY SURFACE',
+                items: [
+                    { label: 'ATM OI-Wtd IV', value: `${ivSnap.atmIvPct.toFixed(1)}%`, color: 'text-[var(--gold)] font-bold' },
+                    { label: 'Observed IV Range', value: `${ivScale.min.toFixed(1)}%–${ivScale.max.toFixed(1)}%`, color: 'text-[var(--text-primary)]' },
+                    { label: '25Δ Call-Put Skew', value: `${ivSnap.skew25dPct >= 0 ? '+' : ''}${ivSnap.skew25dPct.toFixed(2)}%`, color: 'text-sky-400' },
+                    { label: 'Term Slope (Far-Near)', value: `${ivSnap.termStructurePct >= 0 ? '+' : ''}${ivSnap.termStructurePct.toFixed(2)}%`, color: 'text-[var(--text-primary)]' },
+                    { label: '1σ Move Band', value: `${formatCompactStrike(ivSnap.lower1Sigma)}–${formatCompactStrike(ivSnap.upper1Sigma)}`, color: 'text-[var(--bull)]' },
+                ],
+            };
+        }
         return {
             title: 'COMBINED PRESSURE',
             items: [
@@ -600,7 +617,7 @@ export default function IntegratedDealerTerrain({
                 { label: 'IV 25Δ Skew', value: `${ivSnap.skew25dPct >= 0 ? '+' : ''}${ivSnap.skew25dPct.toFixed(1)}%`, color: 'text-[var(--text-primary)]' },
             ],
         };
-    }, [scenarioData, activeMetric, ivSnap, peakExtrema]);
+    }, [scenarioData, activeMetric, ivSnap, peakExtrema, metricConfig]);
 
     const maxBarAbsGex = useMemo(
         () => Math.max(1, ...peakExtrema.strikeProfile.map(([, v]) => Math.abs(v))),
@@ -617,9 +634,10 @@ export default function IntegratedDealerTerrain({
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)] z-20">
                 <div className="flex items-center gap-3">
                     <span className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
-                        {activeMetric === 'gex' && 'GEX Surface · Black-76 WebGL2'}
+                        {activeMetric === 'gex' && 'GEX Surface · Black-76 (r=0) WebGL2'}
                         {activeMetric === 'vanna' && 'Vanna Volatility Sensitivity'}
-                        {activeMetric === 'charm' && 'Charm Time-Decay Surface'}
+                        {activeMetric === 'charm' && 'Charm Time-Decay Surface (/calendar day)'}
+                        {activeMetric === 'iv' && 'Implied Volatility Surface (%)'}
                         {activeMetric === 'combined' && 'Combined Dealer Mechanics'}
                     </span>
                     <span className="text-[10px] text-[var(--text-secondary)] hidden xl:inline">{metricConfig.unit}</span>
@@ -647,10 +665,11 @@ export default function IntegratedDealerTerrain({
 
                 {/* Metric Modes & Camera */}
                 <div className="flex items-center gap-1 bg-[var(--bg-canvas)] p-0.5 rounded-lg border border-[var(--border-subtle)]">
-                    {(['gex', 'vanna', 'charm', 'combined'] as const).map((m) => (
+                    {(['gex', 'vanna', 'charm', 'iv', 'combined'] as const).map((m) => (
                         <button
                             key={m}
                             type="button"
+                            data-testid={`terrain-metric-${m}`}
                             onClick={() => setActiveMetric(m)}
                             className={`px-2.5 py-1 rounded text-[11px] font-bold uppercase transition-colors ${
                                 activeMetric === m
@@ -688,11 +707,13 @@ export default function IntegratedDealerTerrain({
                     </button>
                     <button
                         type="button"
+                        data-testid="terrain-reset-camera"
                         onClick={handleReset}
-                        className="p-1 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
                         title="Reset Scenario & Camera"
                     >
-                        <RotateCcw className="w-3.5 h-3.5" />
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Reset Camera</span>
                     </button>
                 </div>
             </div>
@@ -742,6 +763,49 @@ export default function IntegratedDealerTerrain({
                         </div>
                     </div>
 
+                    {/* DTE Z-Axis Tick Labels */}
+                    <div
+                        data-testid="terrain-dte-axis"
+                        className="absolute top-14 right-3 bottom-12 flex flex-col justify-between items-end pointer-events-none z-10 select-none text-[9px] text-[var(--text-secondary)]"
+                    >
+                        <span className="text-[8px] uppercase text-[var(--text-muted)]">DTE (Z)</span>
+                        {viewport.dteTicks.slice().reverse().map((tick, idx) => (
+                            <span key={idx} className="tabular-nums rounded bg-[var(--bg-canvas)]/75 px-1">
+                                {tick.label}D
+                            </span>
+                        ))}
+                    </div>
+
+                    {/* Color Scale Legend & Snapshot Timestamp */}
+                    <div
+                        data-testid="terrain-color-legend"
+                        className="pointer-events-none absolute bottom-7 left-14 z-10 flex items-center gap-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/90 px-2 py-1 text-[9px] text-[var(--text-secondary)]"
+                    >
+                        <div className="flex items-center gap-1.5">
+                            <span className="tabular-nums">{metricConfig.negativeLabel}</span>
+                            <div
+                                className="h-2 w-24 rounded-sm"
+                                style={{
+                                    background:
+                                        activeMetric === 'iv'
+                                            ? 'linear-gradient(90deg, #1b2440 0%, #2ec2e0 48%, #f5b81f 100%)'
+                                            : activeMetric === 'vanna'
+                                              ? 'linear-gradient(90deg, #4f46e5 0%, #162235 50%, #ec4899 100%)'
+                                              : activeMetric === 'charm'
+                                                ? 'linear-gradient(90deg, #db4f14 0%, #162235 50%, #f5ba17 100%)'
+                                                : 'linear-gradient(90deg, #f02e57 0%, #162235 50%, #0de0a8 100%)',
+                                }}
+                            />
+                            <span className="tabular-nums">{metricConfig.positiveLabel}</span>
+                        </div>
+                        <span className="tabular-nums text-[var(--text-muted)]">
+                            Range: {activeMetric === 'iv' ? `${Math.round(viewport.exposureDomain[0])}%..${Math.round(viewport.exposureDomain[1])}%` : `${formatGex(viewport.exposureDomain[0])}..${formatGex(viewport.exposureDomain[1])}`}
+                        </span>
+                        <span className="hidden sm:inline tabular-nums text-[var(--text-muted)]">
+                            Snapshot: {scenarioData.timestamp.replace('T', ' ').slice(0, 19)} UTC
+                        </span>
+                    </div>
+
                     {/* Strike X-Axis */}
                     <div className="absolute bottom-2 left-14 right-14 flex justify-between text-[9px] text-[var(--text-secondary)] pointer-events-none z-10">
                         {viewport.strikeTicks.map((tick, idx) => (
@@ -761,21 +825,33 @@ export default function IntegratedDealerTerrain({
                     {/* Tooltip */}
                     {hover && (
                         <div
-                            className="absolute pointer-events-none z-30 bg-[var(--bg-canvas)]/95 border border-[var(--border-strong)] p-2.5 rounded-lg shadow-xl text-[10px] space-y-1"
+                            data-testid="terrain-hover-tooltip"
+                            className="absolute pointer-events-none z-30 bg-[var(--bg-canvas)]/95 border border-[var(--border-strong)] p-2.5 rounded-lg shadow-xl text-[10px] space-y-1.5 min-w-[235px]"
                             style={{
-                                left: Math.max(12, Math.min((canvasRectRef.current.width || 600) - 220, hover.screenX + 14)),
-                                top: Math.max(12, hover.screenY - 90),
+                                left: Math.max(12, Math.min((canvasRectRef.current.width || 600) - 250, hover.screenX + 14)),
+                                top: Math.max(12, hover.screenY - 105),
                             }}
                         >
-                            <div className="flex items-center justify-between gap-4 border-b border-[var(--border-subtle)] pb-1">
+                            <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-1">
                                 <span className="font-bold text-[var(--text-primary)]">${hover.cell.strike.toLocaleString()}</span>
-                                <span className="text-sky-400">{hover.cell.dte}D ({hover.cell.expiry})</span>
+                                <span className="text-sky-400">{hover.cell.dte.toFixed(1)}D ({hover.cell.expiry})</span>
+                                <span
+                                    className={`rounded px-1 py-0.5 text-[8px] font-bold ${
+                                        hover.isObserved
+                                            ? 'bg-[var(--bull-soft)] text-[var(--bull)]'
+                                            : 'bg-[var(--gold-soft)] text-[var(--gold)]'
+                                    }`}
+                                >
+                                    {hover.isObserved ? 'OBSERVED' : 'INTERPOLATED'}
+                                </span>
                             </div>
-                            <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[var(--text-secondary)]">
+                            <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[var(--text-secondary)] tabular-nums">
+                                <span>IV: <strong className="text-[var(--gold)]">{hover.cell.iv !== null ? `${hover.cell.iv.toFixed(2)}%` : 'N/A'}</strong></span>
                                 <span>GEX: <strong className={hover.cell.gexExposure >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}>{formatGex(hover.cell.gexExposure)}</strong></span>
-                                <span>OI: <strong className="text-[var(--text-primary)]">{hover.cell.openInterestBtc.toFixed(0)} BTC</strong></span>
                                 <span>Vanna: <strong className="text-pink-400">{formatGex(hover.cell.vannaExposure)}</strong></span>
-                                <span>IV: <strong className="text-[var(--gold)]">{hover.cell.iv !== null ? `${hover.cell.iv.toFixed(1)}%` : 'N/A'}</strong></span>
+                                <span>Charm: <strong className="text-[var(--gold)]">{formatGex(hover.cell.charmExposure)}/d</strong></span>
+                                <span>OI: <strong className="text-[var(--text-primary)]">{hover.cell.openInterestBtc.toFixed(1)} BTC</strong></span>
+                                <span>{metricConfig.label}: <strong className="text-[var(--text-primary)]">{activeMetric === 'iv' ? `${hover.metricValue.toFixed(2)}%` : formatGex(hover.metricValue)}</strong></span>
                             </div>
                         </div>
                     )}
@@ -909,6 +985,12 @@ export default function IntegratedDealerTerrain({
                     </div>
                 </div>
             </div>
+
+            <OptionsExpirySliceChart
+                data={scenarioData}
+                selectedExpiry={selectedSliceExpiry}
+                onSelectExpiry={setSelectedSliceExpiry}
+            />
         </div>
     );
 }

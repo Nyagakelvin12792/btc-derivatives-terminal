@@ -24,6 +24,15 @@ import { buildDemoTerrainDataContract, buildTerrainDataContract } from '../../..
 import type { TerrainDataContractV2 } from '../../../../../lib/terrain/types';
 
 const CACHE_CONTROL = 'public, max-age=15, s-maxage=45, stale-while-revalidate=120';
+const IV_HISTORY_CACHE_TTL_MS = 15_000;
+
+interface CachedIvHistoryPayload {
+    readonly expiresAtMs: number;
+    readonly body: Record<string, unknown>;
+}
+
+const ivHistoryResponseCache = new Map<string, CachedIvHistoryPayload>();
+const ivHistoryInFlight = new Map<string, Promise<Record<string, unknown>>>();
 
 function extractLatestUtcDayOpen(
     candles: readonly { time: number; open: number; close: number }[],
@@ -70,50 +79,69 @@ export async function GET(request: NextRequest) {
 
     const rawLimit = Number(request.nextUrl.searchParams.get('limit') ?? '168');
     const limit = Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 720 ? rawLimit : 168;
-
-    const [{ rows: storedRows, source: storageSource }, liveContract, klines, dvolCandles] = await Promise.all([
-        queryIvWallSnapshots(dteParam, limit),
-        buildLiveOrFallbackContract(dteParam, now),
-        fetchBinanceHistoryPage('1h', Math.min(240, limit + 24)).catch(() => null),
-        fetchDeribitDvolHistory(Math.min(720, Math.max(48, limit)), 3600, now.getTime()).catch(() => []),
-    ]);
-
-    const candles = klines?.candles ?? [];
-    const todayUtcOpen = extractLatestUtcDayOpen(candles);
-    const current = buildIvWallSnapshotFromContract(liveContract, dteParam, todayUtcOpen);
-
-    if (current.source === 'DERIBIT_LIVE') {
-        await upsertIvWallSnapshots([current]);
+    const cacheKey = `${dteParam}:${limit}`;
+    const nowMs = now.getTime();
+    const cached = ivHistoryResponseCache.get(cacheKey);
+    if (cached && cached.expiresAtMs > nowMs) {
+        return NextResponse.json(cached.body, { headers: { 'Cache-Control': CACHE_CONTROL } });
     }
 
-    const mergedByHour = new Map<number, IvWallSnapshotV1>();
-    for (const row of storedRows) {
-        mergedByHour.set(Math.floor(row.timestampMs / 3_600_000), row);
+    let pending = ivHistoryInFlight.get(cacheKey);
+    if (!pending) {
+        pending = (async () => {
+            const [{ rows: storedRows, source: storageSource }, liveContract, klines, dvolCandles] = await Promise.all([
+                queryIvWallSnapshots(dteParam, limit),
+                buildLiveOrFallbackContract(dteParam, now),
+                fetchBinanceHistoryPage('1h', Math.min(240, limit + 24)).catch(() => null),
+                fetchDeribitDvolHistory(Math.min(720, Math.max(48, limit)), 3600, now.getTime()).catch(() => []),
+            ]);
+
+            const candles = klines?.candles ?? [];
+            const todayUtcOpen = extractLatestUtcDayOpen(candles);
+            const current = buildIvWallSnapshotFromContract(liveContract, dteParam, todayUtcOpen);
+
+            if (current.source === 'DERIBIT_LIVE') {
+                await upsertIvWallSnapshots([current]);
+            }
+
+            const mergedByHour = new Map<number, IvWallSnapshotV1>();
+            for (const row of storedRows) {
+                mergedByHour.set(Math.floor(row.timestampMs / 3_600_000), row);
+            }
+            mergedByHour.set(Math.floor(current.timestampMs / 3_600_000), current);
+
+            const snapshots = [...mergedByHour.values()]
+                .sort((a, b) => a.timestampMs - b.timestampMs)
+                .slice(-limit);
+
+            const latestBarRaw = candles.length > 0 ? candles[candles.length - 1].time : undefined;
+            const latestBarMs = latestBarRaw !== undefined ? (latestBarRaw > 1e11 ? latestBarRaw : latestBarRaw * 1000) : undefined;
+            const rawCorridor = buildHistoricalDvolCorridor(candles, dvolCandles, dteParam);
+            const dvolCorridor = calibrateHistoricalDvolCorridorToLive(rawCorridor, current, latestBarMs);
+            const wallShifts = detectObservedWallShifts(snapshots);
+            const reactions = analyzeIvWallReactions(candles, snapshots, dvolCorridor);
+
+            return {
+                dteBucket: dteParam,
+                current,
+                snapshots,
+                reactions,
+                dvolCorridor,
+                wallShifts,
+                storageSource,
+                fetchedAt: now.toISOString(),
+            };
+        })()
+            .then((body) => {
+                ivHistoryResponseCache.set(cacheKey, { expiresAtMs: Date.now() + IV_HISTORY_CACHE_TTL_MS, body });
+                return body;
+            })
+            .finally(() => {
+                ivHistoryInFlight.delete(cacheKey);
+            });
+        ivHistoryInFlight.set(cacheKey, pending);
     }
-    mergedByHour.set(Math.floor(current.timestampMs / 3_600_000), current);
 
-    const snapshots = [...mergedByHour.values()]
-        .sort((a, b) => a.timestampMs - b.timestampMs)
-        .slice(-limit);
-
-    const latestBarRaw = candles.length > 0 ? candles[candles.length - 1].time : undefined;
-    const latestBarMs = latestBarRaw !== undefined ? (latestBarRaw > 1e11 ? latestBarRaw : latestBarRaw * 1000) : undefined;
-    const rawCorridor = buildHistoricalDvolCorridor(candles, dvolCandles, dteParam);
-    const dvolCorridor = calibrateHistoricalDvolCorridorToLive(rawCorridor, current, latestBarMs);
-    const wallShifts = detectObservedWallShifts(snapshots);
-    const reactions = analyzeIvWallReactions(candles, snapshots, dvolCorridor);
-
-    return NextResponse.json(
-        {
-            dteBucket: dteParam,
-            current,
-            snapshots,
-            reactions,
-            dvolCorridor,
-            wallShifts,
-            storageSource,
-            fetchedAt: now.toISOString(),
-        },
-        { headers: { 'Cache-Control': CACHE_CONTROL } },
-    );
+    const body = await pending;
+    return NextResponse.json(body, { headers: { 'Cache-Control': CACHE_CONTROL } });
 }

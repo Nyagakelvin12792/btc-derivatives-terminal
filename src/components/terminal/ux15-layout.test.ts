@@ -29,17 +29,14 @@ describe('UX15.0 lower study dock and pane helpers', () => {
         }
     });
 
-    it('switches to a different tab without collapsing when expanded', () => {
+    it('exposes the streamlined active studies without DOM Book or Liquidity panels', () => {
+        expect(ORDER_FLOW_STUDIES).toEqual(['CVD', 'DELTA', 'NET_DRIFT']);
         expect(resolveStudyTabClick('DELTA', 'CVD', true)).toEqual({
             nextStudy: 'DELTA',
             nextOpen: true,
         });
-        expect(resolveStudyTabClick('BOOK', 'DELTA', true)).toEqual({
-            nextStudy: 'BOOK',
-            nextOpen: true,
-        });
-        expect(resolveStudyTabClick('LIQUIDITY', 'BOOK', true)).toEqual({
-            nextStudy: 'LIQUIDITY',
+        expect(resolveStudyTabClick('NET_DRIFT', 'DELTA', true)).toEqual({
+            nextStudy: 'NET_DRIFT',
             nextOpen: true,
         });
     });
@@ -49,8 +46,8 @@ describe('UX15.0 lower study dock and pane helpers', () => {
             nextStudy: 'CVD',
             nextOpen: false,
         });
-        expect(resolveStudyTabClick('LIQUIDITY', 'LIQUIDITY', true)).toEqual({
-            nextStudy: 'LIQUIDITY',
+        expect(resolveStudyTabClick('NET_DRIFT', 'NET_DRIFT', true)).toEqual({
+            nextStudy: 'NET_DRIFT',
             nextOpen: false,
         });
     });
@@ -59,8 +56,6 @@ describe('UX15.0 lower study dock and pane helpers', () => {
         expect(formatStudyTabLabel('CVD')).toBe('CVD');
         expect(formatStudyTabLabel('DELTA')).toBe('Delta');
         expect(formatStudyTabLabel('NET_DRIFT')).toBe('Net Drift');
-        expect(formatStudyTabLabel('BOOK')).toBe('Book');
-        expect(formatStudyTabLabel('LIQUIDITY')).toBe('Liquidity');
     });
 
     it('enforces minimum and maximum height bounds so neither pane crushes the other', () => {

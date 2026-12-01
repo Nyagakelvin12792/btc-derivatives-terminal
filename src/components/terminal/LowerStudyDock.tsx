@@ -6,7 +6,7 @@ import { cn } from '../../lib/ui/cn';
 
 export type OrderFlowStudy = 'CVD' | 'DELTA' | 'NET_DRIFT' | 'BOOK' | 'LIQUIDITY';
 
-export const ORDER_FLOW_STUDIES: readonly OrderFlowStudy[] = ['CVD', 'DELTA', 'NET_DRIFT', 'BOOK', 'LIQUIDITY'] as const;
+export const ORDER_FLOW_STUDIES: readonly OrderFlowStudy[] = ['CVD', 'DELTA', 'NET_DRIFT'] as const;
 
 export interface StudyTabTransition {
     nextStudy: OrderFlowStudy;

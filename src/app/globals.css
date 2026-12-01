@@ -5,11 +5,11 @@
   --background: #0B0E11;
   --foreground: #EAECEF;
   --bg-canvas: #0B0E11;
-  --bg-surface: #12161C;
-  --bg-elevated: #181E27;
-  --bg-hover: #1E2530;
-  --border-subtle: #222936;
-  --border-strong: #2F3846;
+  --bg-surface: #181A20;
+  --bg-elevated: #1E2329;
+  --bg-hover: #2B3139;
+  --border-subtle: #2B3139;
+  --border-strong: #363C47;
   --text-primary: #EAECEF;
   --text-secondary: #848E9C;
   --text-muted: #5E6673;
@@ -17,8 +17,8 @@
   --bull-soft: rgba(14, 203, 129, 0.14);
   --bear: #F6465D;
   --bear-soft: rgba(246, 70, 93, 0.14);
-  --accent: #2962FF;
-  --accent-soft: rgba(41, 98, 255, 0.14);
+  --accent: #F0B90B;
+  --accent-soft: rgba(240, 185, 11, 0.14);
   --gold: #F0B90B;
   --gold-soft: rgba(240, 185, 11, 0.14);
   color-scheme: dark;
@@ -107,6 +107,7 @@ body {
 .font-mono,
 .tabular-nums {
   font-feature-settings: "tnum" 1;
+  font-variant-numeric: tabular-nums;
 }
 
 button,

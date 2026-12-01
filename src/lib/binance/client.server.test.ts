@@ -7,7 +7,32 @@ afterEach(() => {
 });
 
 describe('fetchBinanceDepthSnapshot', () => {
-    it('requests an uncached public snapshot and returns the normalized bootstrap contract', async () => {
+    it('defaults to BINANCE_PERP and requests the futures order book snapshot', async () => {
+        const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+            lastUpdateId: 456,
+            bids: [['100', '2'], ['99', '1']],
+            asks: [['101', '3'], ['102', '1']],
+        }), { status: 200, headers: { 'content-type': 'application/json' } }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        const result = await fetchBinanceDepthSnapshot(500, new Date('2026-10-25T00:00:00.000Z'));
+        expect(fetchMock).toHaveBeenCalledWith(
+            'https://fapi.binance.com/fapi/v1/depth?symbol=BTCUSDT&limit=500',
+            expect.objectContaining({ cache: 'no-store', headers: { accept: 'application/json' } }),
+        );
+        expect(result).toEqual(expect.objectContaining({
+            schemaVersion: 1,
+            dataMode: 'LIVE',
+            source: 'BINANCE_PERP',
+            venue: 'BINANCE_PERP',
+            symbol: 'BTCUSDT',
+            timestamp: '2026-10-25T00:00:00.000Z',
+            depthLimit: 500,
+            book: expect.objectContaining({ lastUpdateId: 456, bestBid: 100, bestAsk: 101 }),
+        }));
+    });
+
+    it('supports explicit BINANCE_SPOT depth requests', async () => {
         const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
             lastUpdateId: 123,
             bids: [['100', '2'], ['99', '1']],
@@ -15,7 +40,7 @@ describe('fetchBinanceDepthSnapshot', () => {
         }), { status: 200, headers: { 'content-type': 'application/json' } }));
         vi.stubGlobal('fetch', fetchMock);
 
-        const result = await fetchBinanceDepthSnapshot(500, new Date('2026-10-25T00:00:00.000Z'));
+        const result = await fetchBinanceDepthSnapshot(500, new Date('2026-10-25T00:00:00.000Z'), 'BINANCE_SPOT');
         expect(fetchMock).toHaveBeenCalledWith(
             'https://data-api.binance.vision/api/v3/depth?symbol=BTCUSDT&limit=500',
             expect.objectContaining({ cache: 'no-store', headers: { accept: 'application/json' } }),

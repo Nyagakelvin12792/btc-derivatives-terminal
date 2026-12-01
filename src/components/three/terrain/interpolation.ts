@@ -5,6 +5,8 @@ export interface RenderSample {
     strike: number;
     dte: number;
     value: number;
+    observed: boolean;
+    observedWeight: number;
     sourceCell: TerrainSurfaceCell;
 }
 
@@ -35,14 +37,56 @@ export function buildInterpolatedRenderGrid(
         strikeSamples,
         dteSamples,
         samples: dteSamples.map((dte) => strikeSamples.map((strike) => {
-            const value = interpolateCellValue(surfaceGrid, strikeAxis, dteAxis, strike, dte, metric);
+            const sample = interpolateObservedCell(surfaceGrid, strikeAxis, dteAxis, strike, dte, metric);
             return {
                 strike,
                 dte,
-                value,
+                value: sample.value,
+                observed: sample.observed,
+                observedWeight: sample.observedWeight,
                 sourceCell: nearestCell(surfaceGrid, strikeAxis, dteAxis, strike, dte),
             };
         })),
+    };
+}
+
+export function interpolateObservedCell(
+    surfaceGrid: readonly TerrainSurfaceCell[][],
+    strikeAxis: readonly number[],
+    dteAxis: readonly number[],
+    strike: number,
+    dte: number,
+    metric: MetricConfig
+): { value: number; observed: boolean; observedWeight: number } {
+    const x = bracketAxis(strikeAxis, strike);
+    const z = bracketAxis(dteAxis, dte);
+
+    const corners: Array<{ cell: TerrainSurfaceCell | undefined; weight: number }> = [
+        { cell: surfaceGrid[z.lower]?.[x.lower], weight: (1 - x.weight) * (1 - z.weight) },
+        { cell: surfaceGrid[z.lower]?.[x.upper], weight: x.weight * (1 - z.weight) },
+        { cell: surfaceGrid[z.upper]?.[x.lower], weight: (1 - x.weight) * z.weight },
+        { cell: surfaceGrid[z.upper]?.[x.upper], weight: x.weight * z.weight },
+    ];
+
+    let weightedSum = 0;
+    let observedWeight = 0;
+
+    for (const corner of corners) {
+        if (!corner.cell || corner.cell.observed !== true) continue;
+        const val = metric.value(corner.cell);
+        if (!Number.isFinite(val)) continue;
+        weightedSum += val * corner.weight;
+        observedWeight += corner.weight;
+    }
+
+    if (observedWeight <= 0) {
+        return { value: 0, observed: false, observedWeight: 0 };
+    }
+
+    return {
+        value: weightedSum / observedWeight,
+        observed: true,
+        observedWeight,
     };
 }
 
@@ -54,15 +98,7 @@ export function interpolateCellValue(
     dte: number,
     metric: MetricConfig
 ): number {
-    const x = bracketAxis(strikeAxis, strike);
-    const z = bracketAxis(dteAxis, dte);
-    const q11 = metric.value(surfaceGrid[z.lower]?.[x.lower] ?? surfaceGrid[0][0]);
-    const q21 = metric.value(surfaceGrid[z.lower]?.[x.upper] ?? surfaceGrid[0][0]);
-    const q12 = metric.value(surfaceGrid[z.upper]?.[x.lower] ?? surfaceGrid[0][0]);
-    const q22 = metric.value(surfaceGrid[z.upper]?.[x.upper] ?? surfaceGrid[0][0]);
-    const top = q11 + (q21 - q11) * x.weight;
-    const bottom = q12 + (q22 - q12) * x.weight;
-    return top + (bottom - top) * z.weight;
+    return interpolateObservedCell(surfaceGrid, strikeAxis, dteAxis, strike, dte, metric).value;
 }
 
 export function nearestCell(

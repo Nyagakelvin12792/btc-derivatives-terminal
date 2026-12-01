@@ -10,14 +10,17 @@ import {
     mergeCandlesContiguously,
     sanitizeAndSortCandles,
 } from './candle-continuity';
-import type {
-    BinanceInterval,
-    BinanceHistorySnapshot,
-    BinanceMarketBar,
-    BinanceMarketSnapshot,
-    BinanceOrderBook,
-    BinanceTicker24h,
-    MarketFeedState,
+import { inspectCandleSeriesIntegrity, type CandleSeriesDiagnostics } from './candle-diagnostics';
+import {
+    DEFAULT_MARKET_VENUE,
+    type BinanceInterval,
+    type BinanceHistorySnapshot,
+    type BinanceMarketBar,
+    type BinanceMarketSnapshot,
+    type BinanceOrderBook,
+    type BinanceTicker24h,
+    type MarketFeedState,
+    type MarketVenue,
 } from './types';
 
 const REST_REFRESH_MS = 30_000;
@@ -30,6 +33,15 @@ const HISTORY_STALE_MS = 30 * 60_000;
 const GAP_FILL_COOLDOWN_MS = 4_000;
 const VISIBILITY_REFETCH_MS = 15_000;
 const EMPTY_BARS: BinanceMarketBar[] = [];
+const LATENCY_SAMPLE_LIMIT = 60;
+
+function streamBaseUrlForVenue(venue: MarketVenue): string {
+    return venue === 'BINANCE_PERP' ? 'wss://fstream.binance.com/stream' : 'wss://stream.binance.com:9443/stream';
+}
+
+function isAcceptedLiveSource(source: unknown): boolean {
+    return source === 'BINANCE_PERP' || source === 'BINANCE_SPOT';
+}
 
 function finite(value: unknown): number | null {
     const parsed = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN;
@@ -72,26 +84,34 @@ function parseCombinedMessage(raw: string): { stream: string; data: unknown; eve
     }
 }
 
-export async function fetchMarketSnapshot(interval: BinanceInterval): Promise<BinanceMarketSnapshot> {
-    const response = await fetch(`/api/binance/market?interval=${interval}&limit=${HISTORY_PAGE_SIZE}`, { cache: 'no-store' });
+export async function fetchMarketSnapshot(
+    interval: BinanceInterval,
+    venue: MarketVenue = DEFAULT_MARKET_VENUE,
+): Promise<BinanceMarketSnapshot> {
+    const response = await fetch(`/api/binance/market?interval=${interval}&limit=${HISTORY_PAGE_SIZE}&venue=${venue}`, { cache: 'no-store' });
     if (!response.ok) throw new Error(`Binance market feed failed with ${response.status}`);
     const payload = await response.json() as BinanceMarketSnapshot;
-    if (payload.dataMode !== 'LIVE' || payload.source !== 'BINANCE_SPOT' || !Array.isArray(payload.candles)) {
+    if (payload.dataMode !== 'LIVE' || !isAcceptedLiveSource(payload.source) || !Array.isArray(payload.candles)) {
         throw new Error('Binance market feed returned an invalid contract');
     }
     return payload;
 }
 
-export function prefetchBinanceMarketInterval(queryClient: QueryClient, interval: BinanceInterval): void {
+export function prefetchBinanceMarketInterval(
+    queryClient: QueryClient,
+    interval: BinanceInterval,
+    venue: MarketVenue = DEFAULT_MARKET_VENUE,
+): void {
     void queryClient.prefetchQuery({
-        queryKey: ['binance-market', interval],
-        queryFn: () => fetchMarketSnapshot(interval),
+        queryKey: ['binance-market', venue, interval],
+        queryFn: () => fetchMarketSnapshot(interval, venue),
         staleTime: 10_000,
     });
 }
 
 async function fetchHistoricalCandles(
     interval: BinanceInterval,
+    venue: MarketVenue,
     earliestSnapshotSec: number,
     signal?: AbortSignal,
 ): Promise<BinanceMarketBar[]> {
@@ -105,11 +125,12 @@ async function fetchHistoricalCandles(
                 interval,
                 limit: String(HISTORY_PAGE_SIZE),
                 endTime: String(endTime),
+                venue,
             });
             const response = await fetch(`/api/binance/history?${query}`, { cache: 'no-store', signal });
             if (!response.ok) throw new Error(`Binance history feed failed with ${response.status}`);
             const payload = await response.json() as BinanceHistorySnapshot;
-            if (payload.dataMode !== 'LIVE' || payload.source !== 'BINANCE_SPOT' || !Array.isArray(payload.candles)) {
+            if (payload.dataMode !== 'LIVE' || !isAcceptedLiveSource(payload.source) || !Array.isArray(payload.candles)) {
                 throw new Error('Binance history feed returned an invalid contract');
             }
             return payload.candles;
@@ -136,10 +157,12 @@ async function fetchHistoricalCandles(
 
 export interface BinanceMarketFeed {
     state: MarketFeedState;
+    venue: MarketVenue;
     candles: BinanceMarketBar[];
     book: BinanceOrderBook | null;
     ticker: BinanceTicker24h | null;
     latencyMs: number | null;
+    renderLatencyMs: number | null;
     lastEventAt: number | null;
     coveragePercent: number;
     historyBarCount: number;
@@ -148,14 +171,20 @@ export interface BinanceMarketFeed {
     isSwitchingInterval: boolean;
     gapCount: number;
     isError: boolean;
+    diagnostics: CandleSeriesDiagnostics;
 }
 
-export function useBinanceMarketFeed(interval: BinanceInterval, enabled: boolean): BinanceMarketFeed {
+export function useBinanceMarketFeed(
+    interval: BinanceInterval,
+    enabled: boolean,
+    venue: MarketVenue = DEFAULT_MARKET_VENUE,
+): BinanceMarketFeed {
     const intervalSec = INTERVAL_SECONDS[interval];
+    const subscriptionKey = `${venue}:${interval}`;
 
     const query = useQuery({
-        queryKey: ['binance-market', interval],
-        queryFn: () => fetchMarketSnapshot(interval),
+        queryKey: ['binance-market', venue, interval],
+        queryFn: () => fetchMarketSnapshot(interval, venue),
         enabled,
         refetchInterval: enabled ? REST_REFRESH_MS : false,
         staleTime: 2_000,
@@ -174,8 +203,8 @@ export function useBinanceMarketFeed(interval: BinanceInterval, enabled: boolean
         : null;
 
     const historyQuery = useQuery({
-        queryKey: ['binance-history', interval, HISTORY_BAR_TARGET, earliestBucket],
-        queryFn: ({ signal }) => fetchHistoricalCandles(interval, earliestSnapshotSec!, signal),
+        queryKey: ['binance-history', venue, interval, HISTORY_BAR_TARGET, earliestBucket],
+        queryFn: ({ signal }) => fetchHistoricalCandles(interval, venue, earliestSnapshotSec!, signal),
         enabled: enabled && earliestSnapshotSec !== null,
         staleTime: HISTORY_STALE_MS,
         gcTime: HISTORY_STALE_MS * 2,
@@ -183,40 +212,62 @@ export function useBinanceMarketFeed(interval: BinanceInterval, enabled: boolean
         retry: 1,
     });
 
-    const [streamBars, setStreamBars] = useState<{ interval: BinanceInterval; bars: BinanceMarketBar[] }>({ interval, bars: [] });
-    const [streamBook, setStreamBook] = useState<{ interval: BinanceInterval; book: BinanceOrderBook } | null>(null);
-    const [socketStatus, setSocketStatus] = useState<{ interval: BinanceInterval; state: MarketFeedState }>({ interval, state: 'OFFLINE' });
+    const [streamBars, setStreamBars] = useState<{ key: string; bars: BinanceMarketBar[] }>({ key: subscriptionKey, bars: [] });
+    const [streamBook, setStreamBook] = useState<{ key: string; book: BinanceOrderBook } | null>(null);
+    const [socketStatus, setSocketStatus] = useState<{ key: string; state: MarketFeedState }>({ key: subscriptionKey, state: 'OFFLINE' });
     const [latencyMs, setLatencyMs] = useState<number | null>(null);
+    const [renderLatencyMs, setRenderLatencyMs] = useState<number | null>(null);
+    const [renderLatencySamples, setRenderLatencySamples] = useState<number[]>([]);
     const [lastEventAt, setLastEventAt] = useState<number | null>(null);
 
     const queryRefetchRef = useRef(query.refetch);
     queryRefetchRef.current = query.refetch;
     const lastGapRefetchMsRef = useRef(0);
+    const subscriptionGenerationRef = useRef(0);
 
     const pendingSocketRef = useRef<{
-        interval: BinanceInterval;
+        key: string;
+        generation: number;
         bar: BinanceMarketBar | null;
         book: BinanceOrderBook | null;
         latencyMs: number | null;
+        arrivedPerfMs: number | null;
         lastEventAt: number | null;
         dirty: boolean;
-    }>({ interval, bar: null, book: null, latencyMs: null, lastEventAt: null, dirty: false });
+    }>({
+        key: subscriptionKey,
+        generation: 0,
+        bar: null,
+        book: null,
+        latencyMs: null,
+        arrivedPerfMs: null,
+        lastEventAt: null,
+        dirty: false,
+    });
 
     useEffect(() => {
+        const generation = subscriptionGenerationRef.current + 1;
+        subscriptionGenerationRef.current = generation;
         pendingSocketRef.current = {
-            interval,
+            key: subscriptionKey,
+            generation,
             bar: null,
             book: null,
             latencyMs: null,
+            arrivedPerfMs: null,
             lastEventAt: null,
             dirty: false,
         };
+        setRenderLatencyMs(null);
+        setRenderLatencySamples([]);
         if (!enabled) return;
 
         let stopped = false;
         let hasConnectedOnce = false;
         let socket: WebSocket | null = null;
         let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+        let rafHandle: number | null = null;
+        let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
         let attempt = 0;
         let lastHiddenAtMs: number | null = null;
         const expectedKlineStream = `btcusdt@kline_${interval}`;
@@ -237,54 +288,76 @@ export function useBinanceMarketFeed(interval: BinanceInterval, enabled: boolean
             document.addEventListener('visibilitychange', onVisibilityChange);
         }
 
-        const flushInterval = setInterval(() => {
+        const flushPending = () => {
+            rafHandle = null;
+            fallbackTimer = null;
             const p = pendingSocketRef.current;
-            if (!p.dirty || stopped || p.interval !== interval) return;
+            if (!p.dirty || stopped || p.generation !== generation || p.key !== subscriptionKey) return;
             p.dirty = false;
+
             if (p.lastEventAt !== null) setLastEventAt(p.lastEventAt);
             if (p.latencyMs !== null) setLatencyMs(p.latencyMs);
+            if (p.arrivedPerfMs !== null) {
+                const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+                const deltaMs = Math.max(0, Math.round((nowPerf - p.arrivedPerfMs) * 10) / 10);
+                p.arrivedPerfMs = null;
+                setRenderLatencyMs(deltaMs);
+                setRenderLatencySamples((prev) => [...prev.slice(-(LATENCY_SAMPLE_LIMIT - 1)), deltaMs]);
+            }
             if (p.bar) {
                 const bar = p.bar;
                 p.bar = null;
                 setStreamBars((current) => {
-                    const prevBars = current.interval === interval ? current.bars : [];
+                    const prevBars = current.key === subscriptionKey ? current.bars : [];
                     const previous = prevBars[prevBars.length - 1];
-                    if (!previous || previous.time < bar.time) return { interval, bars: [...prevBars.slice(-63), bar] };
-                    if (previous.time === bar.time) return { interval, bars: [...prevBars.slice(0, -1), bar] };
+                    if (!previous || previous.time < bar.time) return { key: subscriptionKey, bars: [...prevBars.slice(-63), bar] };
+                    if (previous.time === bar.time) return { key: subscriptionKey, bars: [...prevBars.slice(0, -1), bar] };
                     return current;
                 });
             }
             if (p.book) {
                 const nextBook = p.book;
                 p.book = null;
-                setStreamBook({ interval, book: nextBook });
+                setStreamBook({ key: subscriptionKey, book: nextBook });
             }
-        }, 1_000);
+        };
+
+        const scheduleFlush = () => {
+            if (stopped || rafHandle !== null || fallbackTimer !== null) return;
+            if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+                rafHandle = window.requestAnimationFrame(() => flushPending());
+            } else {
+                fallbackTimer = setTimeout(flushPending, 16);
+            }
+        };
 
         const connect = () => {
             if (stopped) return;
-            setSocketStatus((prev) => (prev.interval === interval && prev.state === 'CONNECTING' ? prev : { interval, state: 'CONNECTING' }));
-            socket = new WebSocket(`wss://stream.binance.com:9443/stream?streams=${expectedKlineStream}/btcusdt@depth20`);
+            setSocketStatus((prev) => (prev.key === subscriptionKey && prev.state === 'CONNECTING' ? prev : { key: subscriptionKey, state: 'CONNECTING' }));
+            socket = new WebSocket(`${streamBaseUrlForVenue(venue)}?streams=${expectedKlineStream}/btcusdt@depth20@100ms`);
             socket.onopen = () => {
+                if (stopped || subscriptionGenerationRef.current !== generation) return;
                 attempt = 0;
                 const isReconnect = hasConnectedOnce;
                 hasConnectedOnce = true;
-                setSocketStatus((prev) => (prev.interval === interval && prev.state === 'LIVE' ? prev : { interval, state: 'LIVE' }));
+                setSocketStatus((prev) => (prev.key === subscriptionKey && prev.state === 'LIVE' ? prev : { key: subscriptionKey, state: 'LIVE' }));
                 if (isReconnect) {
                     void queryRefetchRef.current();
                 }
             };
             socket.onmessage = (message) => {
-                if (stopped) return;
+                if (stopped || subscriptionGenerationRef.current !== generation) return;
                 const combined = parseCombinedMessage(String(message.data));
                 if (!combined) return;
                 const p = pendingSocketRef.current;
-                if (p.interval !== interval) return;
+                if (p.generation !== generation || p.key !== subscriptionKey) return;
                 const receivedAt = Date.now();
+                const arrivedPerf = typeof performance !== 'undefined' ? performance.now() : receivedAt;
                 p.lastEventAt = receivedAt;
                 p.latencyMs = combined.eventTime === null ? null : Math.max(0, receivedAt - combined.eventTime);
+                if (p.arrivedPerfMs === null) p.arrivedPerfMs = arrivedPerf;
                 p.dirty = true;
-                setSocketStatus((prev) => (prev.interval === interval && prev.state === 'LIVE' ? prev : { interval, state: 'LIVE' }));
+                setSocketStatus((prev) => (prev.key === subscriptionKey && prev.state === 'LIVE' ? prev : { key: subscriptionKey, state: 'LIVE' }));
 
                 if (combined.stream === expectedKlineStream) {
                     const bar = parseKlineEvent(combined.data);
@@ -298,11 +371,15 @@ export function useBinanceMarketFeed(interval: BinanceInterval, enabled: boolean
                         // Keep the last validated snapshot until the next valid depth event.
                     }
                 }
+                scheduleFlush();
             };
-            socket.onerror = () => setSocketStatus((prev) => (prev.interval === interval && prev.state === 'STALE' ? prev : { interval, state: 'STALE' }));
+            socket.onerror = () => {
+                if (stopped || subscriptionGenerationRef.current !== generation) return;
+                setSocketStatus((prev) => (prev.key === subscriptionKey && prev.state === 'STALE' ? prev : { key: subscriptionKey, state: 'STALE' }));
+            };
             socket.onclose = () => {
-                if (stopped) return;
-                setSocketStatus((prev) => (prev.interval === interval && prev.state === 'OFFLINE' ? prev : { interval, state: 'OFFLINE' }));
+                if (stopped || subscriptionGenerationRef.current !== generation) return;
+                setSocketStatus((prev) => (prev.key === subscriptionKey && prev.state === 'OFFLINE' ? prev : { key: subscriptionKey, state: 'OFFLINE' }));
                 const delay = Math.min(MAX_RECONNECT_MS, 1_000 * 2 ** attempt);
                 attempt += 1;
                 reconnectTimer = setTimeout(connect, delay);
@@ -313,7 +390,7 @@ export function useBinanceMarketFeed(interval: BinanceInterval, enabled: boolean
         const staleTimer = setInterval(() => {
             setLastEventAt((last) => {
                 if (last !== null && Date.now() - last > STALE_AFTER_MS) {
-                    setSocketStatus((prev) => (prev.interval === interval && prev.state === 'STALE' ? prev : { interval, state: 'STALE' }));
+                    setSocketStatus((prev) => (prev.key === subscriptionKey && prev.state === 'STALE' ? prev : { key: subscriptionKey, state: 'STALE' }));
                 }
                 return last;
             });
@@ -322,22 +399,27 @@ export function useBinanceMarketFeed(interval: BinanceInterval, enabled: boolean
         return () => {
             stopped = true;
             pendingSocketRef.current = {
-                interval,
+                key: subscriptionKey,
+                generation,
                 bar: null,
                 book: null,
                 latencyMs: null,
+                arrivedPerfMs: null,
                 lastEventAt: null,
                 dirty: false,
             };
             if (typeof document !== 'undefined') {
                 document.removeEventListener('visibilitychange', onVisibilityChange);
             }
-            clearInterval(flushInterval);
+            if (rafHandle !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+                window.cancelAnimationFrame(rafHandle);
+            }
+            if (fallbackTimer !== null) clearTimeout(fallbackTimer);
             clearInterval(staleTimer);
             if (reconnectTimer) clearTimeout(reconnectTimer);
             socket?.close();
         };
-    }, [enabled, interval, intervalSec]);
+    }, [enabled, interval, intervalSec, subscriptionKey, venue]);
 
     const baseCandles = useMemo(() => {
         return sanitizeAndSortCandles(
@@ -348,38 +430,52 @@ export function useBinanceMarketFeed(interval: BinanceInterval, enabled: boolean
     }, [historyQuery.data, intervalSec, query.data?.candles]);
 
     const { candles, needsGapFill, gapCount } = useMemo(() => {
-        const activeStreamBars = streamBars.interval === interval ? streamBars.bars : EMPTY_BARS;
+        const activeStreamBars = streamBars.key === subscriptionKey ? streamBars.bars : EMPTY_BARS;
         return mergeCandlesContiguously(baseCandles, activeStreamBars, intervalSec, HISTORY_BAR_TARGET);
-    }, [baseCandles, interval, intervalSec, streamBars]);
+    }, [baseCandles, intervalSec, streamBars, subscriptionKey]);
+
+    const diagnostics = useMemo(
+        () => inspectCandleSeriesIntegrity(candles, interval, venue, renderLatencySamples),
+        [candles, interval, renderLatencySamples, venue],
+    );
 
     useEffect(() => {
         if (!enabled || !needsGapFill || query.isFetching) return;
+        // Skip endless refetches if the only gaps in history are multi-bar exchange maintenance windows.
+        const hasRecentSingleGap = diagnostics.gapWindows.some(
+            (w) => w.classification === 'MISSING_BUCKET_GAP' && candles.length > 0 && w.beforeTimeSec >= candles[Math.max(0, candles.length - 48)].time,
+        );
+        if (!hasRecentSingleGap && candles.length > 0 && streamBars.key === subscriptionKey && streamBars.bars.length === 0) {
+            return;
+        }
         const now = Date.now();
         if (now - lastGapRefetchMsRef.current < GAP_FILL_COOLDOWN_MS) return;
         lastGapRefetchMsRef.current = now;
         void query.refetch();
-    }, [enabled, needsGapFill, query]);
+    }, [candles, diagnostics.gapWindows, enabled, needsGapFill, query, streamBars.bars.length, streamBars.key, subscriptionKey]);
 
-    const book = streamBook?.interval === interval ? streamBook.book : query.data?.book ?? null;
+    const book = streamBook?.key === subscriptionKey ? streamBook.book : query.data?.book ?? null;
     const ticker = query.data?.ticker ?? null;
     const effectiveLastEventAt = lastEventAt ?? (query.data ? Date.parse(query.data.timestamp) : null);
     const effectiveLatencyMs = latencyMs ?? query.data?.upstreamLatencyMs ?? null;
 
     const state = useMemo<MarketFeedState>(() => {
         if (!enabled) return 'OFFLINE';
-        if (socketStatus.interval === interval && socketStatus.state === 'LIVE') return 'LIVE';
+        if (socketStatus.key === subscriptionKey && socketStatus.state === 'LIVE') return 'LIVE';
         if (candles.length) return 'STALE';
         if (query.isFetching) return 'CONNECTING';
         if (query.isError) return 'OFFLINE';
-        return socketStatus.interval === interval ? socketStatus.state : 'CONNECTING';
-    }, [candles.length, enabled, interval, query.isError, query.isFetching, socketStatus]);
+        return socketStatus.key === subscriptionKey ? socketStatus.state : 'CONNECTING';
+    }, [candles.length, enabled, query.isError, query.isFetching, socketStatus, subscriptionKey]);
 
     return {
         state,
+        venue,
         candles,
         book,
         ticker,
         latencyMs: effectiveLatencyMs,
+        renderLatencyMs,
         lastEventAt: effectiveLastEventAt,
         coveragePercent: Math.min(100, Math.round((candles.length / HISTORY_BAR_TARGET) * 100)),
         historyBarCount: candles.length,
@@ -388,5 +484,6 @@ export function useBinanceMarketFeed(interval: BinanceInterval, enabled: boolean
         isSwitchingInterval: enabled && candles.length === 0 && (query.isFetching || historyQuery.isFetching),
         gapCount,
         isError: query.isError && candles.length === 0,
+        diagnostics,
     };
 }

@@ -19,11 +19,12 @@ interface ChartDrawingLayerProps {
     selectedId: string | null;
     onSelect: (id: string) => void;
     onStartDrag: (event: React.PointerEvent<SVGElement>, id: string, target: DrawingDragTarget) => void;
+    onEditText?: (id: string) => void;
     riskResults?: Record<string, PositionRiskResult | null>;
 }
 
 const visibleLine = { strokeLinecap: 'round' as const, vectorEffect: 'non-scaling-stroke' as const };
-const hitLine = { stroke: 'transparent', strokeWidth: 16, pointerEvents: 'stroke' as const, cursor: 'move' };
+const hitLine = { stroke: 'transparent', strokeWidth: 16, pointerEvents: 'stroke' as const, cursor: 'move', touchAction: 'none' as const };
 
 function lineDrawing(
     view: DrawingView,
@@ -93,10 +94,22 @@ function rectangleDrawing(
 ) {
     const [first, second = first] = view.points;
     const left = Math.min(first.x, second.x);
+    const right = Math.max(first.x, second.x);
     const top = Math.min(first.y, second.y);
+    const bottom = Math.max(first.y, second.y);
     const width = Math.abs(second.x - first.x);
     const height = Math.abs(second.y - first.y);
-    const color = '#49c1ff';
+    const rectSettings = view.drawing.rectangle;
+    const borderColor = rectSettings?.borderColor ?? '#38bdf8';
+    const fillColor = rectSettings?.fillColor ?? '#38bdf8';
+    const fillOpacity = rectSettings?.fillOpacity ?? 0.1;
+    const lineDash = rectSettings?.lineStyle === 'dashed' ? '6 4' : rectSettings?.lineStyle === 'dotted' ? '2 2' : undefined;
+    const corners: Array<{ corner: 'nw' | 'ne' | 'sw' | 'se'; x: number; y: number; cursor: string }> = [
+        { corner: 'nw', x: left, y: top, cursor: 'nwse-resize' },
+        { corner: 'ne', x: right, y: top, cursor: 'nesw-resize' },
+        { corner: 'sw', x: left, y: bottom, cursor: 'nesw-resize' },
+        { corner: 'se', x: right, y: bottom, cursor: 'nwse-resize' },
+    ];
 
     return (
         <g
@@ -105,6 +118,8 @@ function rectangleDrawing(
             data-drawing-type={view.drawing.type}
             data-start-time={view.drawing.points[0]?.time}
             data-start-price={view.drawing.points[0]?.price}
+            data-end-time={view.drawing.points[1]?.time}
+            data-end-price={view.drawing.points[1]?.price}
             data-locked={view.drawing.locked}
             onClick={(event) => {
                 if (view.preview) return;
@@ -117,14 +132,29 @@ function rectangleDrawing(
                 y={top}
                 width={Math.max(1, width)}
                 height={Math.max(1, height)}
-                fill="rgba(73, 193, 255, 0.08)"
-                stroke={color}
-                strokeWidth={selected ? 2.5 : 1.5}
-                opacity={view.preview ? 0.7 : 1}
+                fill={fillColor}
+                fillOpacity={view.preview ? fillOpacity * 0.7 : fillOpacity}
+                stroke={borderColor}
+                strokeWidth={selected ? 2 : 1.5}
+                strokeDasharray={lineDash}
+                opacity={view.preview ? 0.75 : 1}
                 vectorEffect="non-scaling-stroke"
             />
-            {!view.preview && (
+            {rectSettings?.showLabel !== false && rectSettings?.label && (
+                <text
+                    x={left + 6}
+                    y={top + 14}
+                    fill={borderColor}
+                    fontSize="11"
+                    fontWeight="600"
+                    style={{ pointerEvents: 'none' }}
+                >
+                    {rectSettings.label}
+                </text>
+            )}
+            {!view.preview && !view.drawing.locked && (
                 <rect
+                    data-testid="rectangle-hit-body"
                     x={left}
                     y={top}
                     width={Math.max(8, width)}
@@ -132,13 +162,35 @@ function rectangleDrawing(
                     fill="transparent"
                     stroke="transparent"
                     strokeWidth={10}
-                    style={{ pointerEvents: 'all', cursor: 'move' }}
+                    style={{ pointerEvents: 'all', cursor: 'move', touchAction: 'none' }}
                     onPointerDown={(event) => {
                         onSelect(view.drawing.id);
                         onStartDrag(event, view.drawing.id, { kind: 'body' });
                     }}
                 />
             )}
+            {selected && !view.preview && !view.drawing.locked && corners.map((c) => (
+                <g key={c.corner}>
+                    <circle
+                        cx={c.x}
+                        cy={c.y}
+                        r={4}
+                        fill="#0B0E11"
+                        stroke={borderColor}
+                        strokeWidth={2}
+                        style={{ pointerEvents: 'none' }}
+                    />
+                    <circle
+                        data-testid={`rectangle-handle-${c.corner}`}
+                        cx={c.x}
+                        cy={c.y}
+                        r={12}
+                        fill="transparent"
+                        style={{ pointerEvents: 'all', cursor: c.cursor, touchAction: 'none' }}
+                        onPointerDown={(event) => onStartDrag(event, view.drawing.id, { kind: 'rect-corner', corner: c.corner })}
+                    />
+                </g>
+            ))}
         </g>
     );
 }
@@ -298,9 +350,18 @@ function positionDrawing(
     const isInvalid = riskResult?.status === 'invalid';
     const isBlocked = riskResult?.status === 'blocked';
 
-    const profitColor = '#31c5a0';
-    const lossColor = '#ef6277';
-    const entryColor = '#dce6f2';
+    const profitColor = '#0ECB81';
+    const lossColor = '#F6465D';
+    const entryColor = '#B7BDC6';
+    const showDetails = selected || Boolean(view.drawing.positionDisplay?.showDetailsWhenUnselected);
+    const targetHandleX = Math.abs(targetY - entryY) < 12 ? Math.max(leftX + 14, rightX - 18) : rightX;
+    const stopHandleX = Math.abs(stopY - entryY) < 12 ? Math.max(leftX + 14, rightX - 18) : rightX;
+    const rawStopDist = Math.abs(view.drawing.position.entry - view.drawing.position.stop);
+    const rawTargetDist = Math.abs(view.drawing.position.target - view.drawing.position.entry);
+    const rawRr = rawStopDist > 0 ? rawTargetDist / rawStopDist : 0;
+    const displayedRr = riskResult?.metrics ? riskResult.metrics.rewardToRisk : rawRr;
+    const rrLabel = `${isLong ? 'L' : 'S'} 1:${displayedRr.toFixed(2)}`;
+    const compactPillWidth = Math.max(58, rrLabel.length * 7 + 14);
 
     return (
         <g
@@ -318,7 +379,7 @@ function positionDrawing(
             data-position-quantity={riskResult?.metrics ? riskResult.metrics.quantity.toFixed(riskResult.metrics.quantityPrecision) : undefined}
             data-position-loss={riskResult?.metrics ? riskResult.metrics.lossAtStopUsd.toFixed(2) : undefined}
             data-position-profit={riskResult?.metrics ? riskResult.metrics.profitAtTargetUsd.toFixed(2) : undefined}
-            data-position-rr={riskResult?.metrics ? riskResult.metrics.rewardToRisk.toFixed(2) : undefined}
+            data-position-rr={displayedRr.toFixed(2)}
             data-position-notional={riskResult?.metrics ? riskResult.metrics.notionalUsd.toFixed(2) : undefined}
             data-locked={view.drawing.locked}
             onClick={(event) => {
@@ -333,10 +394,10 @@ function positionDrawing(
                 y={profitTop}
                 width={width}
                 height={Math.max(1, profitHeight)}
-                fill="rgba(49, 197, 160, 0.12)"
+                fill="rgba(14, 203, 129, 0.10)"
                 stroke={profitColor}
-                strokeWidth={selected ? 2 : 1}
-                strokeDasharray="4 2"
+                strokeWidth={selected ? 1.5 : 0.8}
+                strokeOpacity={selected ? 0.9 : 0.45}
                 vectorEffect="non-scaling-stroke"
             />
 
@@ -346,10 +407,10 @@ function positionDrawing(
                 y={lossTop}
                 width={width}
                 height={Math.max(1, lossHeight)}
-                fill="rgba(239, 98, 119, 0.12)"
+                fill="rgba(246, 70, 93, 0.10)"
                 stroke={lossColor}
-                strokeWidth={selected ? 2 : 1}
-                strokeDasharray="4 2"
+                strokeWidth={selected ? 1.5 : 0.8}
+                strokeOpacity={selected ? 0.9 : 0.45}
                 vectorEffect="non-scaling-stroke"
             />
 
@@ -360,7 +421,7 @@ function positionDrawing(
                 x2={rightX}
                 y2={targetY}
                 stroke={profitColor}
-                strokeWidth={2}
+                strokeWidth={selected ? 2 : 1.4}
                 vectorEffect="non-scaling-stroke"
             />
 
@@ -371,7 +432,7 @@ function positionDrawing(
                 x2={rightX}
                 y2={entryY}
                 stroke={entryColor}
-                strokeWidth={2}
+                strokeWidth={selected ? 1.8 : 1.2}
                 strokeDasharray="3 3"
                 vectorEffect="non-scaling-stroke"
             />
@@ -383,11 +444,11 @@ function positionDrawing(
                 x2={rightX}
                 y2={stopY}
                 stroke={lossColor}
-                strokeWidth={2}
+                strokeWidth={selected ? 2 : 1.4}
                 vectorEffect="non-scaling-stroke"
             />
 
-            {/* Whole Object Drag Area (Rendered underneath handles and price lines so specific hit areas take priority) */}
+            {/* Whole Object Drag Area (rendered beneath handles & lines) */}
             {!view.preview && !view.drawing.locked && (
                 <rect
                     data-testid="position-hit-body"
@@ -397,7 +458,7 @@ function positionDrawing(
                     height={Math.max(8, profitHeight + lossHeight)}
                     fill="transparent"
                     stroke="transparent"
-                    style={{ pointerEvents: 'all', cursor: 'move' }}
+                    style={{ pointerEvents: 'all', cursor: 'move', touchAction: 'none' }}
                     onPointerDown={(event) => {
                         onSelect(view.drawing.id);
                         onStartDrag(event, view.drawing.id, { kind: 'body' });
@@ -405,95 +466,87 @@ function positionDrawing(
                 />
             )}
 
-            {/* Draggable Price Line Hit Areas (Entry, Stop, Target) rendered ON TOP of body hit area */}
+            {/* Draggable Price Line Hit Areas rendered ABOVE body hit area */}
             {!view.preview && !view.drawing.locked && (
                 <>
-                    {/* Entry Line Hit Target */}
                     <line
                         data-testid="position-hit-entry"
                         x1={leftX}
                         y1={entryY}
                         x2={rightX}
                         y2={entryY}
-                        style={{ stroke: 'transparent', strokeWidth: 14, pointerEvents: 'stroke', cursor: 'ns-resize' }}
+                        style={{ stroke: 'transparent', strokeWidth: 14, pointerEvents: 'stroke', cursor: 'ns-resize', touchAction: 'none' }}
                         onPointerDown={(event) => {
                             onSelect(view.drawing.id);
                             onStartDrag(event, view.drawing.id, { kind: 'position-line', line: 'entry' });
                         }}
                     />
-                    {/* Stop Line Hit Target */}
                     <line
                         data-testid="position-hit-stop"
                         x1={leftX}
                         y1={stopY}
                         x2={rightX}
                         y2={stopY}
-                        style={{ stroke: 'transparent', strokeWidth: 14, pointerEvents: 'stroke', cursor: 'ns-resize' }}
+                        style={{ stroke: 'transparent', strokeWidth: 14, pointerEvents: 'stroke', cursor: 'ns-resize', touchAction: 'none' }}
                         onPointerDown={(event) => {
                             onSelect(view.drawing.id);
                             onStartDrag(event, view.drawing.id, { kind: 'position-line', line: 'stop' });
                         }}
                     />
-                    {/* Target Line Hit Target */}
                     <line
                         data-testid="position-hit-target"
                         x1={leftX}
                         y1={targetY}
                         x2={rightX}
                         y2={targetY}
-                        style={{ stroke: 'transparent', strokeWidth: 14, pointerEvents: 'stroke', cursor: 'ns-resize' }}
+                        style={{ stroke: 'transparent', strokeWidth: 14, pointerEvents: 'stroke', cursor: 'ns-resize', touchAction: 'none' }}
                         onPointerDown={(event) => {
                             onSelect(view.drawing.id);
                             onStartDrag(event, view.drawing.id, { kind: 'position-line', line: 'target' });
                         }}
                     />
 
-                    {/* Left/Right Extent Handles */}
+                    {/* TradingView-style Handles (visible r=4 dot inside r=12 transparent hit target, separated on overlap) */}
                     {selected && (
                         <>
+                            <circle cx={leftX} cy={entryY} r={4} fill="#0B0E11" stroke="#EAECEF" strokeWidth={2} style={{ pointerEvents: 'none' }} />
                             <circle
                                 data-testid="position-handle-left"
                                 cx={leftX}
                                 cy={entryY}
-                                r={5}
-                                fill="#07111c"
-                                stroke="#dce6f2"
-                                strokeWidth={2}
-                                style={{ pointerEvents: 'all', cursor: 'ew-resize' }}
+                                r={12}
+                                fill="transparent"
+                                style={{ pointerEvents: 'all', cursor: 'ew-resize', touchAction: 'none' }}
                                 onPointerDown={(event) => onStartDrag(event, view.drawing.id, { kind: 'position-extent', edge: 'left' })}
                             />
+                            <circle cx={rightX} cy={entryY} r={4} fill="#0B0E11" stroke="#EAECEF" strokeWidth={2} style={{ pointerEvents: 'none' }} />
                             <circle
                                 data-testid="position-handle-right"
                                 cx={rightX}
                                 cy={entryY}
-                                r={5}
-                                fill="#07111c"
-                                stroke="#dce6f2"
-                                strokeWidth={2}
-                                style={{ pointerEvents: 'all', cursor: 'ew-resize' }}
+                                r={12}
+                                fill="transparent"
+                                style={{ pointerEvents: 'all', cursor: 'ew-resize', touchAction: 'none' }}
                                 onPointerDown={(event) => onStartDrag(event, view.drawing.id, { kind: 'position-extent', edge: 'right' })}
                             />
-                            {/* Target & Stop Anchor Handles */}
+                            <circle cx={targetHandleX} cy={targetY} r={4} fill="#0B0E11" stroke={profitColor} strokeWidth={2} style={{ pointerEvents: 'none' }} />
                             <circle
                                 data-testid="position-handle-target"
-                                cx={rightX}
+                                cx={targetHandleX}
                                 cy={targetY}
-                                r={5}
-                                fill="#07111c"
-                                stroke={profitColor}
-                                strokeWidth={2}
-                                style={{ pointerEvents: 'all', cursor: 'ns-resize' }}
+                                r={12}
+                                fill="transparent"
+                                style={{ pointerEvents: 'all', cursor: 'ns-resize', touchAction: 'none' }}
                                 onPointerDown={(event) => onStartDrag(event, view.drawing.id, { kind: 'position-line', line: 'target' })}
                             />
+                            <circle cx={stopHandleX} cy={stopY} r={4} fill="#0B0E11" stroke={lossColor} strokeWidth={2} style={{ pointerEvents: 'none' }} />
                             <circle
                                 data-testid="position-handle-stop"
-                                cx={rightX}
+                                cx={stopHandleX}
                                 cy={stopY}
-                                r={5}
-                                fill="#07111c"
-                                stroke={lossColor}
-                                strokeWidth={2}
-                                style={{ pointerEvents: 'all', cursor: 'ns-resize' }}
+                                r={12}
+                                fill="transparent"
+                                style={{ pointerEvents: 'all', cursor: 'ns-resize', touchAction: 'none' }}
                                 onPointerDown={(event) => onStartDrag(event, view.drawing.id, { kind: 'position-line', line: 'stop' })}
                             />
                         </>
@@ -501,78 +554,86 @@ function positionDrawing(
                 </>
             )}
 
-            {/* Chart Sizing & Risk HUD Badge */}
-            <g transform={`translate(${leftX + 6}, ${profitTop + 14})`} style={{ pointerEvents: 'none' }}>
-                <rect
-                    x={0}
-                    y={-10}
-                    width={selected ? 190 : 130}
-                    height={selected ? (isReady ? 62 : 44) : 26}
-                    rx={3}
-                    fill="#080e17"
-                    fillOpacity={0.92}
-                    stroke={isReady ? profitColor : isInvalid ? lossColor : '#eab308'}
-                    strokeWidth={1}
-                />
-                <text
-                    x={6}
-                    y={2}
-                    fill="#ffffff"
-                    fontSize="9"
-                    fontFamily="var(--font-geist-mono), monospace"
-                    fontWeight="700"
-                    data-testid="position-hud-status"
-                >
-                    {isLong ? 'LONG' : 'SHORT'} · {riskResult?.status.toUpperCase() ?? 'EVAL'}
-                    {riskResult?.metrics && ` · 1:${riskResult.metrics.rewardToRisk.toFixed(2)}`}
-                </text>
-                <text
-                    x={6}
-                    y={13}
-                    fill="#a1a1aa"
-                    fontSize="8"
-                    fontFamily="var(--font-geist-mono), monospace"
-                >
-                    {riskResult?.metrics
-                        ? `Qty: ${riskResult.metrics.quantity} · Risk: $${Math.round(riskResult.metrics.lossAtStopUsd).toLocaleString()}`
-                        : isInvalid
-                        ? 'Invalid Geometry'
-                        : isBlocked
-                        ? 'Capacity Blocked'
-                        : 'Evaluating...'}
-                </text>
-                {selected && isReady && riskResult.metrics && (
-                    <>
-                        <text
-                            x={6}
-                            y={27}
-                            fill="#34d399"
-                            fontSize="8"
-                            fontFamily="var(--font-geist-mono), monospace"
-                        >
-                            Target: +${Math.round(riskResult.metrics.profitAtTargetUsd).toLocaleString()} ({riskResult.metrics.targetDistancePercent.toFixed(1)}%)
-                        </text>
-                        <text
-                            x={6}
-                            y={38}
-                            fill="#f87171"
-                            fontSize="8"
-                            fontFamily="var(--font-geist-mono), monospace"
-                        >
-                            Stop: -${Math.round(riskResult.metrics.lossAtStopUsd).toLocaleString()} ({riskResult.metrics.stopDistancePercent.toFixed(1)}%)
-                        </text>
-                        <text
-                            x={6}
-                            y={48}
-                            fill="#67e8f9"
-                            fontSize="7.5"
-                            fontFamily="var(--font-geist-mono), monospace"
-                        >
-                            Notional: ${Math.round(riskResult.metrics.notionalUsd).toLocaleString()} · Lev: {riskResult.metrics.limitedBy}
-                        </text>
-                    </>
-                )}
-            </g>
+            {/* Minimal Default R:R Pill when unselected; rich metrics only when selected or toggled in settings */}
+            {!showDetails ? (
+                <g transform={`translate(${leftX + 4}, ${entryY - 9})`} style={{ pointerEvents: 'none' }}>
+                    <rect
+                        x={0}
+                        y={-9}
+                        width={compactPillWidth}
+                        height={18}
+                        rx={3}
+                        fill="#181A20"
+                        fillOpacity={0.9}
+                        stroke={isInvalid ? lossColor : '#2B3139'}
+                        strokeWidth={1}
+                    />
+                    <text
+                        x={7}
+                        y={3}
+                        fill={isInvalid ? lossColor : '#EAECEF'}
+                        fontSize="10"
+                        fontWeight="600"
+                        style={{ fontVariantNumeric: 'tabular-nums' }}
+                        data-testid="position-hud-status"
+                    >
+                        {isInvalid ? 'INVALID' : rrLabel}
+                    </text>
+                </g>
+            ) : (
+                <g transform={`translate(${leftX + 6}, ${profitTop + 14})`} style={{ pointerEvents: 'none' }}>
+                    <rect
+                        x={0}
+                        y={-10}
+                        width={205}
+                        height={isReady ? 62 : 42}
+                        rx={4}
+                        fill="#181A20"
+                        fillOpacity={0.95}
+                        stroke={isReady ? profitColor : isInvalid ? lossColor : '#F0B90B'}
+                        strokeWidth={1}
+                    />
+                    <text
+                        x={7}
+                        y={2}
+                        fill="#EAECEF"
+                        fontSize="10"
+                        fontWeight="700"
+                        style={{ fontVariantNumeric: 'tabular-nums' }}
+                        data-testid="position-hud-status"
+                    >
+                        {isLong ? 'LONG' : 'SHORT'} · {riskResult?.status.toUpperCase() ?? 'EVAL'} · 1:{displayedRr.toFixed(2)}
+                    </text>
+                    <text
+                        x={7}
+                        y={15}
+                        fill="#848E9C"
+                        fontSize="9"
+                        style={{ fontVariantNumeric: 'tabular-nums' }}
+                    >
+                        {riskResult?.metrics
+                            ? `Qty: ${riskResult.metrics.quantity} BTC · Risk: $${Math.round(riskResult.metrics.lossAtStopUsd).toLocaleString()}`
+                            : isInvalid
+                              ? 'Invalid Geometry (Check Stop / Target)'
+                              : isBlocked
+                                ? 'Capacity Blocked'
+                                : 'Evaluating...'}
+                    </text>
+                    {isReady && riskResult.metrics && (
+                        <>
+                            <text x={7} y={28} fill={profitColor} fontSize="9" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                                Target: +${Math.round(riskResult.metrics.profitAtTargetUsd).toLocaleString()} ({riskResult.metrics.targetDistancePercent.toFixed(2)}%)
+                            </text>
+                            <text x={7} y={40} fill={lossColor} fontSize="9" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                                Stop: -${Math.round(riskResult.metrics.lossAtStopUsd).toLocaleString()} ({riskResult.metrics.stopDistancePercent.toFixed(2)}%)
+                            </text>
+                            <text x={7} y={50} fill="#B7BDC6" fontSize="8.5" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                                Notional: ${Math.round(riskResult.metrics.notionalUsd).toLocaleString()} · {riskResult.metrics.limitedBy}
+                            </text>
+                        </>
+                    )}
+                </g>
+            )}
         </g>
     );
 }
@@ -582,6 +643,7 @@ export default function ChartDrawingLayer({
     selectedId,
     onSelect,
     onStartDrag,
+    onEditText,
     riskResults,
 }: ChartDrawingLayerProps) {
     return (
@@ -615,6 +677,13 @@ export default function ChartDrawingLayer({
                 } else {
                     const point = view.points[0];
                     if (!point) return null;
+                    const textCfg = view.drawing.text;
+                    const content = textCfg?.content ?? 'Text note';
+                    const fontSize = textCfg?.fontSize ?? 12;
+                    const textColor = textCfg?.color ?? '#EAECEF';
+                    const bgColor = textCfg?.background ?? 'rgba(24, 26, 32, 0.88)';
+                    const boxWidth = Math.max(64, content.length * (fontSize * 0.62) + 16);
+                    const boxHeight = fontSize + 12;
                     shape = (
                         <g
                             key={view.drawing.id}
@@ -628,24 +697,40 @@ export default function ChartDrawingLayer({
                                 event.stopPropagation();
                                 onSelect(view.drawing.id);
                             }}
+                            onDoubleClick={(event) => {
+                                if (view.preview || view.drawing.locked) return;
+                                event.stopPropagation();
+                                onEditText?.(view.drawing.id);
+                            }}
                         >
+                            <rect
+                                x={point.x - 4}
+                                y={point.y - fontSize - 4}
+                                width={boxWidth}
+                                height={boxHeight}
+                                rx={4}
+                                fill={bgColor}
+                                stroke={selected ? '#F0B90B' : '#2B3139'}
+                                strokeWidth={selected ? 1.5 : 1}
+                            />
                             <text
-                                x={point.x}
-                                y={point.y}
-                                fill="#dce6f2"
-                                fontSize="11"
+                                x={point.x + 4}
+                                y={point.y - 1}
+                                fill={textColor}
+                                fontSize={fontSize}
                                 fontWeight="600"
                             >
-                                NOTE
+                                {content}
                             </text>
                             {!view.preview && (
                                 <rect
-                                    x={point.x - 5}
-                                    y={point.y - 16}
-                                    width={42}
-                                    height={22}
+                                    data-testid="text-hit-body"
+                                    x={point.x - 4}
+                                    y={point.y - fontSize - 4}
+                                    width={boxWidth}
+                                    height={boxHeight}
                                     fill="transparent"
-                                    style={{ pointerEvents: 'all', cursor: 'move' }}
+                                    style={{ pointerEvents: 'all', cursor: 'move', touchAction: 'none' }}
                                     onPointerDown={(event) => {
                                         onSelect(view.drawing.id);
                                         onStartDrag(event, view.drawing.id, { kind: 'body' });
@@ -663,20 +748,29 @@ export default function ChartDrawingLayer({
                             !view.drawing.locked &&
                             view.drawing.type !== 'long-position' &&
                             view.drawing.type !== 'short-position' &&
+                            view.drawing.type !== 'rectangle' &&
                             view.points.map((point, pointIndex) => (
-                                <circle
-                                    key={`${view.drawing.id}-anchor-${pointIndex}`}
-                                    cx={point.x}
-                                    cy={point.y}
-                                    r={5}
-                                    fill="#07111c"
-                                    stroke="#8ddcff"
-                                    strokeWidth={2}
-                                    style={{ pointerEvents: 'all', cursor: 'crosshair' }}
-                                    onPointerDown={(event) =>
-                                        onStartDrag(event, view.drawing.id, { kind: 'anchor', pointIndex })
-                                    }
-                                />
+                                <g key={`${view.drawing.id}-anchor-${pointIndex}`}>
+                                    <circle
+                                        cx={point.x}
+                                        cy={point.y}
+                                        r={4}
+                                        fill="#0B0E11"
+                                        stroke="#8ddcff"
+                                        strokeWidth={2}
+                                        style={{ pointerEvents: 'none' }}
+                                    />
+                                    <circle
+                                        cx={point.x}
+                                        cy={point.y}
+                                        r={12}
+                                        fill="transparent"
+                                        style={{ pointerEvents: 'all', cursor: 'crosshair', touchAction: 'none' }}
+                                        onPointerDown={(event) =>
+                                            onStartDrag(event, view.drawing.id, { kind: 'anchor', pointIndex })
+                                        }
+                                    />
+                                </g>
                             ))}
                     </React.Fragment>
                 );

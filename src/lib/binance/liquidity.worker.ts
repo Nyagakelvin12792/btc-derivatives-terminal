@@ -37,7 +37,12 @@ async function fetchSnapshot(url: string): Promise<BinanceDepthSnapshot> {
     const response = await fetch(url, { cache: 'no-store' });
     if (!response.ok) throw new Error('Depth snapshot request failed');
     const payload = await response.json() as Partial<BinanceDepthSnapshot>;
-    if (payload.dataMode !== 'LIVE' || payload.source !== 'BINANCE_SPOT' || payload.symbol !== 'BTCUSDT' || !payload.book) {
+    if (
+        payload.dataMode !== 'LIVE' ||
+        (payload.source !== 'BINANCE_PERP' && payload.source !== 'BINANCE_SPOT') ||
+        payload.symbol !== 'BTCUSDT' ||
+        !payload.book
+    ) {
         throw new TypeError('Depth snapshot contract was invalid');
     }
     return payload as BinanceDepthSnapshot;

@@ -1,6 +1,6 @@
 import type { TerrainDataContractV2, TerrainScale, TerrainSurfaceCell } from '@/lib/terrain/types';
 
-export type TerrainMetric = 'gex' | 'vanna' | 'charm' | 'combined';
+export type TerrainMetric = 'gex' | 'vanna' | 'charm' | 'iv' | 'combined';
 
 export interface MetricConfig {
     id: TerrainMetric;
@@ -51,6 +51,39 @@ export const METRIC_CONFIGS: Record<Exclude<TerrainMetric, 'combined'>, MetricCo
         negativeLabel: 'Negative Charm',
         positiveLabel: 'Positive Charm',
         zeroLabel: 'Zero charm plane',
+    },
+    iv: {
+        id: 'iv',
+        label: 'IV',
+        title: 'Implied Volatility Surface',
+        unit: 'Implied Volatility (%)',
+        scale: (data) => {
+            const observedIvs: number[] = [];
+            for (const row of data.surfaceGrid) {
+                for (const cell of row) {
+                    if (cell.observed && cell.iv !== null && Number.isFinite(cell.iv) && cell.iv > 0) {
+                        observedIvs.push(cell.iv);
+                    }
+                }
+            }
+            const minIv = observedIvs.length ? Math.min(...observedIvs) : 0;
+            const maxIv = observedIvs.length ? Math.max(...observedIvs) : 100;
+            const robustMax = Math.max(40, Math.ceil(maxIv / 10) * 10);
+            return {
+                min: Number(minIv.toFixed(2)),
+                max: Number(maxIv.toFixed(2)),
+                robustAbsMax: robustMax,
+                unit: 'Implied Volatility (%)',
+            };
+        },
+        value: (cell) => (cell.observed && cell.iv !== null && Number.isFinite(cell.iv) ? cell.iv : 0),
+        intensity: (cell) =>
+            cell.observed && cell.iv !== null && Number.isFinite(cell.iv)
+                ? Math.min(100, Math.max(0, Math.round(cell.iv)))
+                : 0,
+        negativeLabel: 'Low IV',
+        positiveLabel: 'High IV',
+        zeroLabel: '0% IV baseline',
     },
 };
 

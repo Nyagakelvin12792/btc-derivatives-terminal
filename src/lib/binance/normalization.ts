@@ -1,11 +1,13 @@
 import {
     BINANCE_MARKET_SCHEMA_VERSION,
+    DEFAULT_MARKET_VENUE,
     type BinanceBookLevel,
     type BinanceInterval,
     type BinanceMarketBar,
     type BinanceMarketSnapshot,
     type BinanceOrderBook,
     type BinanceTicker24h,
+    type MarketVenue,
 } from './types';
 
 export class BinancePayloadError extends Error {
@@ -111,14 +113,18 @@ export function buildBinanceMarketSnapshot(params: {
     interval: BinanceInterval;
     now: Date;
     startedAtMs: number;
+    venue?: MarketVenue;
     klinePayload: unknown;
     bookPayload: unknown;
     tickerPayload: unknown;
 }): BinanceMarketSnapshot {
+    const venue = params.venue ?? DEFAULT_MARKET_VENUE;
     return {
         schemaVersion: BINANCE_MARKET_SCHEMA_VERSION,
         dataMode: 'LIVE',
-        source: 'BINANCE_SPOT',
+        source: venue,
+        venue,
+        priceBasis: 'LAST_TRADED',
         symbol: 'BTCUSDT',
         interval: params.interval,
         timestamp: params.now.toISOString(),

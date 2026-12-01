@@ -11,6 +11,7 @@ export type AggregateTradeWorkerErrorCode = 'INVALID_CONFIG' | 'INVALID_EVENT' |
 
 export interface AggregateTradeWorkerConfig extends AggregateTradeTapeOptions {
     streamUrl: string;
+    venue: 'BINANCE_PERP' | 'BINANCE_SPOT';
     flushIntervalMs: number;
     statusIntervalMs: number;
     reconnectBaseMs: number;
@@ -49,6 +50,7 @@ export type AggregateTradeWorkerEvent =
 
 const DEFAULT_CONFIG: AggregateTradeWorkerConfig = Object.freeze({
     streamUrl: 'wss://stream.binance.com:9443/stream?streams=btcusdt@aggTrade',
+    venue: 'BINANCE_SPOT',
     flushIntervalMs: 250,
     statusIntervalMs: 1_000,
     reconnectBaseMs: 1_000,
@@ -82,7 +84,16 @@ function websocketUrl(value: string): string {
 export function createAggregateTradeWorkerConfig(
     overrides: AggregateTradeWorkerConfigOverrides = {},
 ): AggregateTradeWorkerConfig {
-    const config = { ...DEFAULT_CONFIG, ...overrides };
+    const resolvedVenue = overrides.venue === 'BINANCE_PERP' ? 'BINANCE_PERP' : DEFAULT_CONFIG.venue;
+    const defaultStreamForVenue = resolvedVenue === 'BINANCE_PERP'
+        ? 'wss://fstream.binance.com/stream?streams=btcusdt@aggTrade'
+        : DEFAULT_CONFIG.streamUrl;
+    const config = {
+        ...DEFAULT_CONFIG,
+        ...overrides,
+        venue: resolvedVenue,
+        streamUrl: overrides.streamUrl ?? defaultStreamForVenue,
+    };
     config.streamUrl = websocketUrl(config.streamUrl);
     config.flushIntervalMs = positiveInteger(config.flushIntervalMs, 'flushIntervalMs');
     config.statusIntervalMs = positiveInteger(config.statusIntervalMs, 'statusIntervalMs');

@@ -23,6 +23,11 @@ export const METRIC_PALETTES: Record<Exclude<TerrainMetric, 'combined'>, MetricP
         zero: '#111827',
         positive: '#f59e0b',
     },
+    iv: {
+        negative: '#3b82f6',
+        zero: '#111827',
+        positive: '#f59e0b',
+    },
 };
 
 export function colorForMetricValue(metric: Exclude<TerrainMetric, 'combined'>, value: number, bound: number): THREE.Color {

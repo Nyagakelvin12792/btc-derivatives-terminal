@@ -47,8 +47,8 @@ export function applyScenarioToTerrainData(
             const tte = dteDays / 365;
             const ivDecimal = Math.max(0.08, ((cell.iv ?? 50) / 100) * ivMult);
 
-            const callGreeks = calculateBlack76Greeks(shockedSpot, cell.strike, tte, ivDecimal, 0.04, 'call');
-            const putGreeks = calculateBlack76Greeks(shockedSpot, cell.strike, tte, ivDecimal, 0.04, 'put');
+            const callGreeks = calculateBlack76Greeks(shockedSpot, cell.strike, tte, ivDecimal, 0.0, 'call');
+            const putGreeks = calculateBlack76Greeks(shockedSpot, cell.strike, tte, ivDecimal, 0.0, 'put');
 
             // Preserve signed OI split proportionality across call vs put open interest
             const callSign = cell.callGex >= 0 ? 1 : -1;
@@ -67,7 +67,7 @@ export function applyScenarioToTerrainData(
             const vannaExposure =
                 (callSign * callGreeks.vanna * callOi + putSign * putGreeks.vanna * putOi) * shockedSpot * 0.01;
             const charmExposure =
-                (callSign * callGreeks.charm * callOi + putSign * putGreeks.charm * putOi) * shockedSpot;
+                ((callSign * callGreeks.charm * callOi + putSign * putGreeks.charm * putOi) * shockedSpot) / 365;
 
             netGex += gexExposure;
             totalVanna += vannaExposure;
@@ -146,6 +146,11 @@ void main() {
         negColor = vec3(0.86, 0.31, 0.08);
         zeroColor = mix(vec3(0.08, 0.11, 0.17), vec3(0.84, 0.88, 0.94), uIsLightTheme);
         posColor = vec3(0.96, 0.73, 0.09);
+    } else if (uMetricMode == 3) {
+        // IV: Deep Slate-Violet (low IV) -> Cyan (ATM) -> Bright Amber/Gold (wing skew)
+        negColor = vec3(0.24, 0.30, 0.68);
+        zeroColor = mix(vec3(0.08, 0.12, 0.22), vec3(0.84, 0.88, 0.94), uIsLightTheme);
+        posColor = mix(vec3(0.18, 0.76, 0.88), vec3(0.96, 0.72, 0.12), smoothstep(0.32, 0.95, absH));
     } else {
         // GEX / COMBINED: Deep Ruby Red -> Obsidian/Slate Zero Plane -> Electric Cyan-Teal
         negColor = vec3(0.94, 0.18, 0.34);
@@ -153,9 +158,11 @@ void main() {
         posColor = vec3(0.05, 0.88, 0.66);
     }
 
-    vec3 baseColor = shaped >= 0.0
-        ? mix(zeroColor, posColor, abs(shaped))
-        : mix(zeroColor, negColor, abs(shaped));
+    vec3 baseColor = uMetricMode == 3
+        ? mix(zeroColor, posColor, clamp(h, 0.0, 1.0))
+        : (shaped >= 0.0
+            ? mix(zeroColor, posColor, abs(shaped))
+            : mix(zeroColor, negColor, abs(shaped)));
 
     // Peak hotness shimmer at outer amplitude quartiles
     if (absH > 0.72) {
@@ -191,8 +198,8 @@ void main() {
     vec3 lineColor = uIsLightTheme > 0.5 ? vec3(0.15, 0.22, 0.34) : vec3(0.75, 0.92, 1.0);
     vec3 finalColor = mix(shaded, lineColor, clamp(isoStrength + gridStrength, 0.0, 0.48));
 
-    // Crisp bright 0-Gamma transition seam ridge
-    float zeroBand = 1.0 - smoothstep(0.0, 0.035, absH);
+    // Crisp bright 0-Gamma transition seam ridge (disabled in IV mode)
+    float zeroBand = uMetricMode == 3 ? 0.0 : (1.0 - smoothstep(0.0, 0.035, absH));
     finalColor = mix(finalColor, vec3(0.24, 0.72, 0.98), zeroBand * 0.16);
 
     gl_FragColor = vec4(finalColor, 0.97);
@@ -200,11 +207,18 @@ void main() {
 `;
 
 export function createGlslTerrainMaterial(options: {
-    metricMode: 'gex' | 'vanna' | 'charm' | 'combined';
+    metricMode: 'gex' | 'vanna' | 'charm' | 'iv' | 'combined';
     isLightTheme: boolean;
     showWireGrid: boolean;
 }): THREE.ShaderMaterial {
-    const modeInt = options.metricMode === 'vanna' ? 1 : options.metricMode === 'charm' ? 2 : 0;
+    const modeInt =
+        options.metricMode === 'vanna'
+            ? 1
+            : options.metricMode === 'charm'
+              ? 2
+              : options.metricMode === 'iv'
+                ? 3
+                : 0;
     return new THREE.ShaderMaterial({
         uniforms: {
             uMetricMode: { value: modeInt },

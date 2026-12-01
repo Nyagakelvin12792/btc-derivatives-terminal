@@ -532,3 +532,164 @@ export function analyzeIvWallReactions(
         reactionsSource,
     };
 }
+
+export type FrozenIvLevelState =
+    | 'UNTOUCHED'
+    | 'TOUCHED'
+    | 'REJECTED'
+    | 'CONTINUATION_CONFIRMED'
+    | 'FAILED_HOLD';
+
+export type IvCrossDriftReason = 'NONE' | 'PRICE_CROSSING' | 'RECALCULATION_DRIFT';
+
+export interface FrozenIvBarInput {
+    timestampMs: number;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    recomputedUpper1Sigma?: number;
+    recomputedLower1Sigma?: number;
+}
+
+export interface FrozenIvLevelTestResult {
+    frozenAtTimestampMs: number;
+    frozenAtSpot: number;
+    frozenUpper1Sigma: number;
+    frozenLower1Sigma: number;
+    state: FrozenIvLevelState;
+    sideTested: 'UPPER_1SIGMA' | 'LOWER_1SIGMA' | 'NONE';
+    driftReason: IvCrossDriftReason;
+    touchCount: number;
+    consecutiveOutsideCloses: number;
+    firstTouchTimestampMs: number | null;
+    confirmedAtTimestampMs: number | null;
+    failedAtTimestampMs: number | null;
+    summary: string;
+}
+
+/**
+ * Evaluates a frozen +1σ / -1σ implied-volatility corridor without retroactively shifting
+ * historical touch/rejection/continuation levels as spot or ATM IV recomputes forward.
+ */
+export function evaluateFrozenIvLevelTest(params: {
+    frozenAtTimestampMs: number;
+    frozenAtSpot: number;
+    frozenUpper1Sigma: number;
+    frozenLower1Sigma: number;
+    bars: readonly FrozenIvBarInput[];
+    requiredConsecutiveCloses?: number;
+    touchToleranceRatio?: number;
+}): FrozenIvLevelTestResult {
+    const requiredCloses = Math.max(1, params.requiredConsecutiveCloses ?? 2);
+    const tol = Math.max(0, params.touchToleranceRatio ?? 0.0005);
+
+    let state: FrozenIvLevelState = 'UNTOUCHED';
+    let sideTested: FrozenIvLevelTestResult['sideTested'] = 'NONE';
+    let touchCount = 0;
+    let consecutiveOutsideCloses = 0;
+    let firstTouchTimestampMs: number | null = null;
+    let confirmedAtTimestampMs: number | null = null;
+    let failedAtTimestampMs: number | null = null;
+
+    const upperTouchFloor = params.frozenUpper1Sigma * (1 - tol);
+    const lowerTouchCeil = params.frozenLower1Sigma * (1 + tol);
+
+    for (const bar of params.bars) {
+        if (bar.timestampMs < params.frozenAtTimestampMs) continue;
+
+        const touchedUpper = params.frozenUpper1Sigma > 0 && bar.high >= upperTouchFloor;
+        const touchedLower = params.frozenLower1Sigma > 0 && bar.low <= lowerTouchCeil;
+
+        if (touchedUpper || touchedLower) {
+            touchCount += 1;
+            if (firstTouchTimestampMs === null) {
+                firstTouchTimestampMs = bar.timestampMs;
+            }
+            if (sideTested === 'NONE') {
+                sideTested = touchedUpper ? 'UPPER_1SIGMA' : 'LOWER_1SIGMA';
+            }
+        }
+
+        if (sideTested === 'UPPER_1SIGMA') {
+            if (bar.close > params.frozenUpper1Sigma) {
+                consecutiveOutsideCloses += 1;
+                if (consecutiveOutsideCloses >= requiredCloses && state !== 'CONTINUATION_CONFIRMED' && state !== 'FAILED_HOLD') {
+                    state = 'CONTINUATION_CONFIRMED';
+                    confirmedAtTimestampMs = bar.timestampMs;
+                } else if (state === 'UNTOUCHED') {
+                    state = 'TOUCHED';
+                }
+            } else {
+                if (state === 'CONTINUATION_CONFIRMED') {
+                    state = 'FAILED_HOLD';
+                    failedAtTimestampMs = bar.timestampMs;
+                } else if (touchedUpper || bar.high >= params.frozenUpper1Sigma) {
+                    state = 'REJECTED';
+                } else if (state === 'UNTOUCHED' && touchedUpper) {
+                    state = 'TOUCHED';
+                }
+                consecutiveOutsideCloses = 0;
+            }
+        } else if (sideTested === 'LOWER_1SIGMA') {
+            if (bar.close < params.frozenLower1Sigma) {
+                consecutiveOutsideCloses += 1;
+                if (consecutiveOutsideCloses >= requiredCloses && state !== 'CONTINUATION_CONFIRMED' && state !== 'FAILED_HOLD') {
+                    state = 'CONTINUATION_CONFIRMED';
+                    confirmedAtTimestampMs = bar.timestampMs;
+                } else if (state === 'UNTOUCHED') {
+                    state = 'TOUCHED';
+                }
+            } else {
+                if (state === 'CONTINUATION_CONFIRMED') {
+                    state = 'FAILED_HOLD';
+                    failedAtTimestampMs = bar.timestampMs;
+                } else if (touchedLower || bar.low <= params.frozenLower1Sigma) {
+                    state = 'REJECTED';
+                } else if (state === 'UNTOUCHED' && touchedLower) {
+                    state = 'TOUCHED';
+                }
+                consecutiveOutsideCloses = 0;
+            }
+        }
+    }
+
+    const latestBar = params.bars[params.bars.length - 1];
+    let driftReason: IvCrossDriftReason = 'NONE';
+    if (touchCount > 0 || state !== 'UNTOUCHED') {
+        driftReason = 'PRICE_CROSSING';
+    } else if (latestBar) {
+        const crossedRecomputedUpper =
+            latestBar.recomputedUpper1Sigma !== undefined &&
+            latestBar.close > latestBar.recomputedUpper1Sigma &&
+            latestBar.close < params.frozenUpper1Sigma;
+        const crossedRecomputedLower =
+            latestBar.recomputedLower1Sigma !== undefined &&
+            latestBar.close < latestBar.recomputedLower1Sigma &&
+            latestBar.close > params.frozenLower1Sigma;
+        if (crossedRecomputedUpper || crossedRecomputedLower) {
+            driftReason = 'RECALCULATION_DRIFT';
+        }
+    }
+
+    const summary =
+        driftReason === 'RECALCULATION_DRIFT'
+            ? `Price remained inside frozen $${Math.round(params.frozenUpper1Sigma).toLocaleString()} corridor; apparent line breach came from forward IV/spot recalculation drift.`
+            : `Frozen +1σ $${Math.round(params.frozenUpper1Sigma).toLocaleString()} / -1σ $${Math.round(params.frozenLower1Sigma).toLocaleString()} state: ${state} (${touchCount} touch(es)).`;
+
+    return {
+        frozenAtTimestampMs: params.frozenAtTimestampMs,
+        frozenAtSpot: params.frozenAtSpot,
+        frozenUpper1Sigma: params.frozenUpper1Sigma,
+        frozenLower1Sigma: params.frozenLower1Sigma,
+        state,
+        sideTested,
+        driftReason,
+        touchCount,
+        consecutiveOutsideCloses,
+        firstTouchTimestampMs,
+        confirmedAtTimestampMs,
+        failedAtTimestampMs,
+        summary,
+    };
+}

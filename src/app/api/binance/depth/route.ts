@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchBinanceDepthSnapshot } from '@/lib/binance/client.server';
+import { normalizeMarketVenue } from '../../../../lib/binance/types';
 
 const DEFAULT_DEPTH_LIMIT = 500;
 const MIN_DEPTH_LIMIT = 100;
@@ -8,6 +9,7 @@ const NO_STORE = 'no-store';
 
 export async function GET(request: NextRequest) {
     const limit = Number(request.nextUrl.searchParams.get('limit') ?? DEFAULT_DEPTH_LIMIT);
+    const venueParam = request.nextUrl.searchParams.get('venue');
     if (!Number.isSafeInteger(limit) || limit < MIN_DEPTH_LIMIT || limit > MAX_DEPTH_LIMIT) {
         return NextResponse.json(
             { error: `Limit must be an integer between ${MIN_DEPTH_LIMIT} and ${MAX_DEPTH_LIMIT}` },
@@ -17,7 +19,9 @@ export async function GET(request: NextRequest) {
 
     let snapshot = null;
     try {
-        snapshot = await fetchBinanceDepthSnapshot(limit);
+        snapshot = venueParam !== null
+            ? await fetchBinanceDepthSnapshot(limit, new Date(), normalizeMarketVenue(venueParam))
+            : await fetchBinanceDepthSnapshot(limit);
     } catch {
         // The response below deliberately exposes no upstream details.
     }

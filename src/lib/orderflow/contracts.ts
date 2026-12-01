@@ -14,12 +14,13 @@ function approximatelyEqual(left: number, right: number): boolean {
 
 export const OrderflowDataModeSchema = z.enum(['LIVE', 'REPLAY', 'SHADOW']);
 export const OrderflowSourceSchema = z.enum([
+    'BINANCE_PERP',
     'BINANCE_SPOT',
     'DERIBIT_OPTIONS',
     'ORDERFLOW_DERIVED',
     'UX16_FIXTURE',
 ]);
-export const OrderflowVenueSchema = z.enum(['BINANCE_SPOT', 'DERIBIT', 'MIXED', 'NOT_APPLICABLE']);
+export const OrderflowVenueSchema = z.enum(['BINANCE_PERP', 'BINANCE_SPOT', 'DERIBIT', 'MIXED', 'NOT_APPLICABLE']);
 export const OrderflowSequenceStateSchema = z.enum([
     'BUFFERING',
     'LIVE',
@@ -91,7 +92,7 @@ export type CaptureCoverageV1 = z.infer<typeof CaptureCoverageV1Schema>;
 
 export const ClassifiedTradeV1Schema = z.object({
     schemaVersion: z.literal(ORDERFLOW_SCHEMA_VERSION),
-    venue: z.literal('BINANCE_SPOT'),
+    venue: z.enum(['BINANCE_PERP', 'BINANCE_SPOT']),
     symbol: z.literal('BTCUSDT'),
     aggregateTradeId: safeInteger,
     firstTradeId: safeInteger,

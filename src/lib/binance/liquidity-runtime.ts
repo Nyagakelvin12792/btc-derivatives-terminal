@@ -52,6 +52,7 @@ export class BinanceLiquidityRuntime {
         this.stop(false);
         this.config = config;
         this.engine = new BinanceLiquidityEngine({
+            venue: config.venue,
             orderBook: config.orderBook,
             heatmap: config.heatmap,
             captureDepth: config.captureDepth,
@@ -196,10 +197,12 @@ export class BinanceLiquidityRuntime {
 
     private capture(): void {
         if (!this.running || this.paused || !this.engine) return;
-        const frame = this.engine.capture(this.dependencies.now());
+        const now = this.dependencies.now();
+        const frame = this.engine.capture(now);
         if (!frame) return;
-        const telemetry = this.engine.getTelemetry(this.dependencies.now());
-        this.dependencies.emit({ type: 'FRAME', frame, coverage: telemetry.coverage });
+        const telemetry = this.engine.getTelemetry(now);
+        const topBook = this.engine.getRawDepthSnapshot(now, 50);
+        this.dependencies.emit({ type: 'FRAME', frame, coverage: telemetry.coverage, topBook });
         this.emitStatus();
     }
 

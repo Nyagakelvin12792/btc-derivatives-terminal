@@ -51,11 +51,15 @@ import {
     loadPersistedChartScale,
     savePersistedChartScale,
 } from '../../lib/chart-coordination/chart-scale-persistence';
-import { Eye, EyeOff, Lock, Move, Settings, Trash2, Undo2, Unlock } from 'lucide-react';
+import { Copy, Eye, EyeOff, Lock, Move, Settings, Trash2, Type as TypeIcon, Undo2, Unlock } from 'lucide-react';
 import type { TerrainDataContractV2 } from '../../lib/terrain/types';
 import { buildCvdBars, buildDeltaHistogram, selectLiquidityLevels, type CvdAnchor } from '../../lib/binance/analytics';
 import type { BinanceMarketFeed } from '../../lib/binance/use-market-feed';
 import type { BinanceLiquidityHeatmapFeed } from '../../lib/binance/use-liquidity-heatmap';
+import type { BinanceAggregateTradeFeed } from '../../lib/orderflow/use-aggregate-trade-capture';
+import { useAmtAnalyzer } from '../../lib/amt/use-amt-analyzer';
+import type { AmtLevelInput } from '../../lib/amt/amt-visit-analyzer';
+import AmtAnalyzerLane from './AmtAnalyzerLane';
 import type { TrueFlowSnapshotV1 } from '../../lib/orderflow/true-flow-contracts';
 import type { NetDriftSummaryV1 } from '../../lib/options/net-drift';
 import { isCvdBar, projectCapturedCvdToChartTimes, type FlowCvdPoint } from './true-cvd-chart-data';
@@ -119,10 +123,13 @@ import type { LiquidityDensityMode } from '../../lib/binance/liquidity-surface-c
 import {
     applyDrawingDrag,
     cloneDrawing,
+    createDefaultRectangleSettings,
+    createDefaultTextSettings,
     createDrawing,
     createPositionDrawing,
     drawingLabel,
     drawingsEqual,
+    duplicateDrawing,
     EMPTY_HISTORY,
     isPositionType,
     nudgeDrawing,
@@ -144,6 +151,8 @@ import {
     type FibonacciLevelSetting,
     type FibonacciSettings,
     type PositionPrices,
+    type RectangleSettings,
+    type TextSettings,
 } from './drawing-model';
 import {
     evaluatePositionRiskForDrawing,
@@ -175,11 +184,13 @@ interface MarketStructureChartProps {
     data: TerrainDataContractV2;
     marketFeed: BinanceMarketFeed;
     liquidityFeed: BinanceLiquidityHeatmapFeed;
+    aggregateTradeFeed?: BinanceAggregateTradeFeed;
     activeTool: ChartTool;
     keepDrawing?: boolean;
     timeframe: ChartTimeframe;
     replayActive: boolean;
     onActiveToolChange: (tool: ChartTool) => void;
+    onOpenAmtGuide?: () => void;
     selectedDrawing?: DrawingObject | null;
     onSelectedDrawingChange?: (drawing: DrawingObject | null) => void;
     onRegisterPositionUpdater?: (updater: ((prices: PositionPrices, drawingId?: string) => void) | null) => void;
@@ -319,11 +330,13 @@ export default function MarketStructureChart({
     data,
     marketFeed,
     liquidityFeed,
+    aggregateTradeFeed,
     activeTool,
     keepDrawing = false,
     timeframe,
     replayActive,
     onActiveToolChange,
+    onOpenAmtGuide,
     onSelectedDrawingChange,
     onRegisterPositionUpdater,
     riskSettings: propRiskSettings,
@@ -609,6 +622,10 @@ export default function MarketStructureChart({
     const [drawingDrag, setDrawingDrag] = useState<DrawingDragState | null>(null);
     const [lastDeletedDrawing, setLastDeletedDrawing] = useState<DrawingObject | null>(null);
     const [fibSettingsOpen, setFibSettingsOpen] = useState(false);
+    const [rectSettingsOpen, setRectSettingsOpen] = useState(false);
+    const [textEditorOpen, setTextEditorOpen] = useState(false);
+    const [rightGutterPx, setRightGutterPx] = useState(68);
+    const activeDragElementRef = useRef<{ el: Element; pointerId: number } | null>(null);
     const [drawingStatus, setDrawingStatus] = useState('');
     const dragOriginRef = useRef<{ logical: number; start: number; end: number } | null>(null);
     const dragTargetRafRef = useRef<number | null>(null);
@@ -712,6 +729,9 @@ export default function MarketStructureChart({
     const {
         activeWorkspace,
         dataMode,
+        marketVenue,
+        selectedAmtLevelId,
+        setSelectedAmtLevelId,
         chartLayers,
         activeOrderFlowStudy,
         studyPaneOpen,
@@ -725,6 +745,9 @@ export default function MarketStructureChart({
         useShallow((s) => ({
             activeWorkspace: s.activeWorkspace,
             dataMode: s.dataMode,
+            marketVenue: s.marketVenue,
+            selectedAmtLevelId: s.selectedAmtLevelId,
+            setSelectedAmtLevelId: s.setSelectedAmtLevelId,
             chartLayers: s.chartLayers,
             activeOrderFlowStudy: s.activeOrderFlowStudy,
             studyPaneOpen: s.studyPaneOpen,
@@ -1024,7 +1047,7 @@ export default function MarketStructureChart({
         return () => clearTimeout(timer);
     }, [bars.length, dataMode, dragTarget, selectedEndTime, selectedStartTime, timeframe]);
 
-    const intrabarProfile = useBinanceVolumeProfile(profileQueryRange, dataMode === 'LIVE');
+    const intrabarProfile = useBinanceVolumeProfile(profileQueryRange, dataMode === 'LIVE', marketVenue);
     const intrabarProfileBars = useMemo<DemoMarketBar[]>(() => intrabarProfile.candles.map((bar) => ({ ...bar, time: bar.time as DemoMarketBar['time'] })), [intrabarProfile.candles]);
     const profileSourceBars = dataMode === 'LIVE' && intrabarProfileBars.length ? intrabarProfileBars : bars;
     const profileSourceStart = profileSourceBars === bars ? profileStartIndex : 0;
@@ -1224,9 +1247,9 @@ export default function MarketStructureChart({
     const profileSourceLabel = dataMode === 'LIVE'
         ? intrabarProfile.state === 'LIVE' && intrabarProfile.interval ? `${intrabarProfile.interval}` : timeframe
         : timeframe;
-    const scaleContextKey = `${dataMode}:${timeframe}`;
+    const scaleContextKey = `${marketVenue}:${dataMode}:${timeframe}`;
     scaleContextKeyRef.current = scaleContextKey;
-    const chartContextKey = `${dataMode}:${timeframe}:${replayActive ? 'REPLAY' : 'LIVE'}`;
+    const chartContextKey = `${marketVenue}:${dataMode}:${timeframe}:${replayActive ? 'REPLAY' : 'LIVE'}`;
     const hasChartData = bars.length >= 2;
 
     useEffect(() => {
@@ -1602,8 +1625,14 @@ export default function MarketStructureChart({
         dvolLowerSeriesRef.current = dvolLowerSeries;
         markersPluginRef.current = seriesMarkersPlugin;
         refreshCachedRects();
+        const syncRightGutter = () => {
+            const w = chart.priceScale('right').width();
+            if (Number.isFinite(w) && w > 24) setRightGutterPx(Math.round(w));
+        };
+        syncRightGutter();
         const observer = new ResizeObserver(() => {
             refreshCachedRects();
+            syncRightGutter();
             scheduleImperativePaint();
             scheduleOverlayUpdate();
         });
@@ -2929,6 +2958,128 @@ export default function MarketStructureChart({
     );
     amtDataRef.current = amtSnapshot;
 
+    const amtInputLevels = useMemo<AmtLevelInput[]>(() => {
+        const out: AmtLevelInput[] = [];
+        const rows = profile;
+        const binSize = rows[0] ? Math.abs(rows[0].high - rows[0].low) : undefined;
+        const findRowStats = (price: number) => {
+            if (!rows.length) return { buy: 0, sell: 0 };
+            let best = rows[0];
+            let dist = Math.abs(best.price - price);
+            for (const row of rows) {
+                const d = Math.abs(row.price - price);
+                if (d < dist) {
+                    best = row;
+                    dist = d;
+                }
+            }
+            return { buy: best.upVolume, sell: best.downVolume };
+        };
+
+        if (profileLevels) {
+            const pocStats = findRowStats(profileLevels.poc);
+            out.push({
+                id: 'vp-poc',
+                source: 'POC',
+                label: 'POC',
+                price: profileLevels.poc,
+                anchorLabel: `VP (${vpApproachMode})`,
+                profileBuyBtc: pocStats.buy,
+                profileSellBtc: pocStats.sell,
+                profileBinSize: binSize,
+                userSelected: selectedAmtLevelId === 'vp-poc',
+            });
+            const vahStats = findRowStats(profileLevels.vah);
+            out.push({
+                id: 'vp-vah',
+                source: 'VAH',
+                label: 'VAH',
+                price: profileLevels.vah,
+                anchorLabel: `VP (${vpApproachMode})`,
+                profileBuyBtc: vahStats.buy,
+                profileSellBtc: vahStats.sell,
+                profileBinSize: binSize,
+                userSelected: selectedAmtLevelId === 'vp-vah',
+            });
+            const valStats = findRowStats(profileLevels.val);
+            out.push({
+                id: 'vp-val',
+                source: 'VAL',
+                label: 'VAL',
+                price: profileLevels.val,
+                anchorLabel: `VP (${vpApproachMode})`,
+                profileBuyBtc: valStats.buy,
+                profileSellBtc: valStats.sell,
+                profileBinSize: binSize,
+                userSelected: selectedAmtLevelId === 'vp-val',
+            });
+        }
+
+        // Top 2 High-Volume Nodes distinct from POC
+        if (rows.length > 0 && profileLevels) {
+            const hvns = [...rows]
+                .filter((r) => Math.abs(r.price - profileLevels.poc) > (binSize ?? 10) * 2)
+                .sort((a, b) => b.volume - a.volume)
+                .slice(0, 2);
+            hvns.forEach((hvn, idx) => {
+                const id = `vp-hvn-${idx + 1}`;
+                out.push({
+                    id,
+                    source: 'HVN',
+                    label: `HVN ${idx + 1}`,
+                    price: hvn.price,
+                    bandLow: hvn.low,
+                    bandHigh: hvn.high,
+                    anchorLabel: `VP (${vpApproachMode})`,
+                    profileBuyBtc: hvn.upVolume,
+                    profileSellBtc: hvn.downVolume,
+                    profileBinSize: binSize,
+                    userSelected: selectedAmtLevelId === id,
+                });
+            });
+        }
+
+        const latestAvwap = multiBandAvwap.center.at(-1)?.value;
+        if (chartLayers.avwap && latestAvwap && Number.isFinite(latestAvwap)) {
+            out.push({
+                id: 'avwap-center',
+                source: 'AVWAP',
+                label: 'AVWAP',
+                price: Number(latestAvwap),
+                bandLow: multiBandAvwap.band1Lower.at(-1)?.value,
+                bandHigh: multiBandAvwap.band1Upper.at(-1)?.value,
+                anchorLabel: `AVWAP (${avwapSettings.anchorMode})`,
+                userSelected: selectedAmtLevelId === 'avwap-center',
+            });
+        }
+
+        for (const d of drawings) {
+            if (d.type === 'horizontal' && !d.hidden && d.points[0]) {
+                out.push({
+                    id: `user-${d.id}`,
+                    source: 'USER',
+                    label: 'Marked Level',
+                    price: d.points[0].price,
+                    anchorLabel: 'User Horizontal Line',
+                    userSelected: selectedAmtLevelId === `user-${d.id}` || d.id === selectedDrawingId,
+                });
+            }
+        }
+        return out;
+    }, [avwapSettings.anchorMode, chartLayers.avwap, drawings, multiBandAvwap, profile, profileLevels, selectedAmtLevelId, selectedDrawingId, vpApproachMode]);
+
+    const amtAnalyzer = useAmtAnalyzer({
+        venue: marketVenue,
+        levels: amtInputLevels,
+        selectedLevelId: selectedAmtLevelId,
+        closedBars: marketFeed.candles,
+        trades: aggregateTradeFeed?.trades ?? [],
+        topBook: liquidityFeed.topBook,
+        sequenceState: liquidityFeed.sequence.state,
+        resyncRequired: liquidityFeed.resyncRequired,
+        tradeConnected: Boolean(aggregateTradeFeed?.connected),
+    });
+
     const handleSelectVpApproach = useCallback((mode: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD') => {
         setVpApproachMode(mode);
         if (storeVpSettings.extendLeft || storeVpSettings.extendRight) {
@@ -3084,6 +3235,7 @@ export default function MarketStructureChart({
             }
             setLastDeletedDrawing(null);
             setDrawingStatus(`${drawingLabel(tool)} added`);
+            requestAnimationFrame(() => persistScaleRef.current());
             if (!keepDrawing) onActiveToolChange('cursor');
             return;
         }
@@ -3095,10 +3247,12 @@ export default function MarketStructureChart({
                 setHistory((h) => pushHistory(h, current));
                 return next;
             });
-            setSelectedDrawingId(null);
+            setSelectedDrawingId(tool === 'text' ? newDrawing.id : null);
+            setTextEditorOpen(tool === 'text');
             setSelectedObject(null);
             setLastDeletedDrawing(null);
             setDrawingStatus(`${drawingLabel(tool)} added`);
+            requestAnimationFrame(() => persistScaleRef.current());
             if (!keepDrawing) onActiveToolChange('cursor');
             return;
         }
@@ -3123,10 +3277,11 @@ export default function MarketStructureChart({
             return next;
         });
         setDrawingDraft(null);
-        setSelectedDrawingId(null);
+        setSelectedDrawingId(tool === 'rectangle' ? newDrawing.id : null);
         setSelectedObject(null);
         setLastDeletedDrawing(null);
         setDrawingStatus(`${drawingLabel(tool)} added`);
+        requestAnimationFrame(() => persistScaleRef.current());
         if (!keepDrawing) onActiveToolChange('cursor');
     }
 
@@ -3146,6 +3301,12 @@ export default function MarketStructureChart({
         if (!original || original.locked || event.button !== 0) return;
         const startPoint = drawingPointFromClient(event.clientX, event.clientY);
         if (!startPoint) return;
+        try {
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+            activeDragElementRef.current = { el: event.currentTarget, pointerId: event.pointerId };
+        } catch {
+            activeDragElementRef.current = null;
+        }
         setHistory((h) => pushHistory(h, drawings));
         setDrawingDrag({
             drawingId,
@@ -3270,16 +3431,27 @@ export default function MarketStructureChart({
                 cancelAnimationFrame(drawingDragRafRef.current);
                 drawingDragRafRef.current = null;
             }
+            if (activeDragElementRef.current) {
+                try {
+                    activeDragElementRef.current.el.releasePointerCapture?.(activeDragElementRef.current.pointerId);
+                } catch {
+                    // ignore
+                }
+                activeDragElementRef.current = null;
+            }
             applyPoint(event.clientX, event.clientY);
             pendingDrawingDragPointRef.current = null;
             setDrawingDrag(null);
             setDrawingStatus('Drawing updated');
+            requestAnimationFrame(() => persistScaleRef.current());
         };
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up, { once: true });
+        window.addEventListener('pointercancel', up, { once: true });
         return () => {
             window.removeEventListener('pointermove', move);
             window.removeEventListener('pointerup', up);
+            window.removeEventListener('pointercancel', up);
             if (drawingDragRafRef.current !== null) {
                 cancelAnimationFrame(drawingDragRafRef.current);
                 drawingDragRafRef.current = null;
@@ -3305,6 +3477,20 @@ export default function MarketStructureChart({
                 if (!selected || selected.locked) return;
                 event.preventDefault();
                 removeDrawing(selectedDrawingId);
+                return;
+            }
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd' && selectedDrawingId) {
+                const selected = drawings.find((d) => d.id === selectedDrawingId);
+                if (!selected) return;
+                event.preventDefault();
+                const copy = duplicateDrawing(selected, crypto.randomUUID(), TIMEFRAME_SECONDS[timeframe] * 2);
+                setDrawings((current) => {
+                    const next = [...current, copy];
+                    setHistory((h) => pushHistory(h, current));
+                    return next;
+                });
+                setSelectedDrawingId(copy.id);
+                setDrawingStatus(`${drawingLabel(copy.type)} duplicated`);
                 return;
             }
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !event.shiftKey) {
@@ -3410,8 +3596,8 @@ export default function MarketStructureChart({
     const toolbarPosition = selectedDrawingAnchor
         ? constrainToolbarPosition(selectedDrawingAnchor, overlayLayout)
         : { left: 0, top: 0 };
-    const showLeftExecutionPane = chartLayers.leftExecutionPane !== false;
-    showLeftExecutionPaneRef.current = showLeftExecutionPane;
+    const showLeftExecutionPane = false;
+    showLeftExecutionPaneRef.current = false;
 
     return (
         <div ref={workspaceContainerRef} className="flex h-full min-h-0 flex-col bg-[#080d14]">
@@ -3593,17 +3779,16 @@ export default function MarketStructureChart({
                 )}
 
                 {!ivWallsOnlyMode && (
-                    <RightScaleAmtDeltaStrip
-                        ref={amtStripRef}
+                    <AmtAnalyzerLane
                         theme={theme}
-                        width={overlayLayout.width}
                         height={overlayLayout.height}
+                        rightGutterPx={rightGutterPx}
                         priceToY={sessionPriceToY}
-                        timeToX={sessionTimeToX}
-                        amtDataRef={amtDataRef}
-                        amtSnapshot={amtSnapshot}
-                        settings={amtDeltaSettings}
-                        onSettingsChange={setAmtDeltaSettings}
+                        events={amtAnalyzer.events}
+                        replenishment={amtAnalyzer.replenishment}
+                        dataSource={amtAnalyzer.dataSource}
+                        onSelectLevel={(levelId) => setSelectedAmtLevelId(levelId)}
+                        onOpenGuide={onOpenAmtGuide}
                     />
                 )}
 
@@ -3655,20 +3840,8 @@ export default function MarketStructureChart({
                     />
                 )}
 
-                {!ivWallsOnlyMode && chartLayers.liquidityHeatmap !== false && (
-                    <LiquidityHeatmapOverlay
-                        cells={overlayLayout.heatmapCells}
-                        width={overlayLayout.width}
-                        height={overlayLayout.height}
-                        state={liquidityFeed.sequence.state}
-                        connected={liquidityFeed.connected}
-                        paused={liquidityFeed.paused}
-                        frameCount={liquidityFeed.coverage.frameCount}
-                        warmupPercent={liquidityFeed.coverage.warmupPercent}
-                        errorMessage={liquidityFeed.error?.message}
-                        densityMode={liquidityDensityMode}
-                        onToggleDensityMode={() => setLiquidityDensityMode((prev) => prev === 'FOCUSED' ? 'FULL' : 'FOCUSED')}
-                    />
+                {false && chartLayers.liquidityHeatmap !== false && (
+                    <span className="hidden" />
                 )}
 
                 {!ivWallsOnlyMode && chartLayers.footprint && (
@@ -4172,6 +4345,7 @@ export default function MarketStructureChart({
                     selectedId={selectedDrawingId}
                     onSelect={(drawingId) => { setSelectedDrawingId(drawingId); setSelectedObject(null); }}
                     onStartDrag={beginDrawingDrag}
+                    onEditText={(drawingId) => { setSelectedDrawingId(drawingId); setTextEditorOpen(true); }}
                     riskResults={riskResults}
                 />
                 {selectedDrawing && selectedDrawingView && <div
@@ -4307,6 +4481,188 @@ export default function MarketStructureChart({
                             </Popover.Portal>
                         </Popover.Root>
                     )}
+                    {selectedDrawing.type === 'rectangle' && (
+                        <Popover.Root open={rectSettingsOpen} onOpenChange={setRectSettingsOpen}>
+                            <Popover.Trigger asChild>
+                                <button
+                                    type="button"
+                                    aria-label="Rectangle style"
+                                    title="Rectangle style & label"
+                                    className="rounded p-1.5 text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
+                                >
+                                    <Settings className="size-3.5" />
+                                </button>
+                            </Popover.Trigger>
+                            <Popover.Portal>
+                                <Popover.Content
+                                    side="bottom"
+                                    align="center"
+                                    sideOffset={8}
+                                    className="z-50 w-64 rounded-md border border-[#2B3139] bg-[#181A20] p-3 text-xs text-[#EAECEF] shadow-xl"
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                >
+                                    <div className="border-b border-[#2B3139] pb-1.5 font-semibold">Rectangle Style</div>
+                                    <div className="mt-2 space-y-2">
+                                        <label className="block">
+                                            <span className="text-[11px] text-[#848E9C]">Label</span>
+                                            <input
+                                                type="text"
+                                                value={selectedDrawing.rectangle?.label ?? ''}
+                                                placeholder="e.g. Demand Zone"
+                                                onChange={(e) => {
+                                                    const label = e.target.value;
+                                                    setDrawings((curr) => curr.map((d) => d.id === selectedDrawing.id
+                                                        ? { ...d, rectangle: { ...createDefaultRectangleSettings(), ...d.rectangle, label } }
+                                                        : d));
+                                                }}
+                                                className="mt-1 h-7 w-full rounded border border-[#2B3139] bg-[#0B0E11] px-2 text-xs"
+                                            />
+                                        </label>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <label className="flex items-center gap-1.5 text-[11px]">
+                                                <span>Color</span>
+                                                <input
+                                                    type="color"
+                                                    value={selectedDrawing.rectangle?.borderColor ?? '#38bdf8'}
+                                                    onChange={(e) => {
+                                                        const color = e.target.value;
+                                                        setDrawings((curr) => curr.map((d) => d.id === selectedDrawing.id
+                                                            ? { ...d, rectangle: { ...createDefaultRectangleSettings(), ...d.rectangle, borderColor: color, fillColor: color } }
+                                                            : d));
+                                                    }}
+                                                    className="h-6 w-8 cursor-pointer bg-transparent"
+                                                />
+                                            </label>
+                                            <label className="flex items-center gap-1.5 text-[11px]">
+                                                <span>Style</span>
+                                                <select
+                                                    value={selectedDrawing.rectangle?.lineStyle ?? 'solid'}
+                                                    onChange={(e) => {
+                                                        const lineStyle = e.target.value as DrawingLineStyle;
+                                                        setDrawings((curr) => curr.map((d) => d.id === selectedDrawing.id
+                                                            ? { ...d, rectangle: { ...createDefaultRectangleSettings(), ...d.rectangle, lineStyle } }
+                                                            : d));
+                                                    }}
+                                                    className="h-6 rounded border border-[#2B3139] bg-[#0B0E11] px-1 text-[11px]"
+                                                >
+                                                    <option value="solid">Solid</option>
+                                                    <option value="dashed">Dashed</option>
+                                                    <option value="dotted">Dotted</option>
+                                                </select>
+                                            </label>
+                                        </div>
+                                        <label className="flex items-center justify-between text-[11px]">
+                                            <span>Fill Opacity</span>
+                                            <input
+                                                type="range"
+                                                min={0}
+                                                max={0.5}
+                                                step={0.05}
+                                                value={selectedDrawing.rectangle?.fillOpacity ?? 0.1}
+                                                onChange={(e) => {
+                                                    const fillOpacity = Number(e.target.value);
+                                                    setDrawings((curr) => curr.map((d) => d.id === selectedDrawing.id
+                                                        ? { ...d, rectangle: { ...createDefaultRectangleSettings(), ...d.rectangle, fillOpacity } }
+                                                        : d));
+                                                }}
+                                            />
+                                        </label>
+                                    </div>
+                                </Popover.Content>
+                            </Popover.Portal>
+                        </Popover.Root>
+                    )}
+                    {selectedDrawing.type === 'text' && (
+                        <Popover.Root open={textEditorOpen} onOpenChange={setTextEditorOpen}>
+                            <Popover.Trigger asChild>
+                                <button
+                                    type="button"
+                                    aria-label="Edit text note"
+                                    title="Edit text content & style"
+                                    className="rounded p-1.5 text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
+                                >
+                                    <TypeIcon className="size-3.5" />
+                                </button>
+                            </Popover.Trigger>
+                            <Popover.Portal>
+                                <Popover.Content
+                                    side="bottom"
+                                    align="center"
+                                    sideOffset={8}
+                                    className="z-50 w-64 rounded-md border border-[#2B3139] bg-[#181A20] p-3 text-xs text-[#EAECEF] shadow-xl"
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                >
+                                    <div className="border-b border-[#2B3139] pb-1.5 font-semibold">Edit Text Annotation</div>
+                                    <div className="mt-2 space-y-2">
+                                        <input
+                                            type="text"
+                                            data-testid="drawing-text-input"
+                                            value={selectedDrawing.text?.content ?? 'Text note'}
+                                            onChange={(e) => {
+                                                const content = e.target.value;
+                                                setDrawings((curr) => curr.map((d) => d.id === selectedDrawing.id
+                                                    ? { ...d, text: { ...createDefaultTextSettings(), ...d.text, content } }
+                                                    : d));
+                                            }}
+                                            className="h-7 w-full rounded border border-[#2B3139] bg-[#0B0E11] px-2 text-xs"
+                                        />
+                                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                                            <label className="flex items-center gap-1.5">
+                                                <span>Size</span>
+                                                <select
+                                                    value={selectedDrawing.text?.fontSize ?? 12}
+                                                    onChange={(e) => {
+                                                        const fontSize = Number(e.target.value);
+                                                        setDrawings((curr) => curr.map((d) => d.id === selectedDrawing.id
+                                                            ? { ...d, text: { ...createDefaultTextSettings(), ...d.text, fontSize } }
+                                                            : d));
+                                                    }}
+                                                    className="h-6 rounded border border-[#2B3139] bg-[#0B0E11] px-1 text-[11px]"
+                                                >
+                                                    <option value={11}>11px</option>
+                                                    <option value={12}>12px</option>
+                                                    <option value={14}>14px</option>
+                                                    <option value={16}>16px</option>
+                                                </select>
+                                            </label>
+                                            <label className="flex items-center gap-1.5">
+                                                <span>Color</span>
+                                                <input
+                                                    type="color"
+                                                    value={selectedDrawing.text?.color ?? '#EAECEF'}
+                                                    onChange={(e) => {
+                                                        const color = e.target.value;
+                                                        setDrawings((curr) => curr.map((d) => d.id === selectedDrawing.id
+                                                            ? { ...d, text: { ...createDefaultTextSettings(), ...d.text, color } }
+                                                            : d));
+                                                    }}
+                                                    className="h-6 w-8 cursor-pointer bg-transparent"
+                                                />
+                                            </label>
+                                        </div>
+                                    </div>
+                                </Popover.Content>
+                            </Popover.Portal>
+                        </Popover.Root>
+                    )}
+                    <button
+                        type="button"
+                        aria-label="Duplicate selected drawing"
+                        title="Duplicate drawing (Ctrl+D)"
+                        onClick={() => {
+                            const copy = duplicateDrawing(selectedDrawing, crypto.randomUUID(), TIMEFRAME_SECONDS[timeframe] * 2);
+                            setDrawings((current) => {
+                                const next = [...current, copy];
+                                setHistory((h) => pushHistory(h, current));
+                                return next;
+                            });
+                            setSelectedDrawingId(copy.id);
+                            setDrawingStatus(`${drawingLabel(copy.type)} duplicated`);
+                        }}
+                        className="rounded p-1.5 text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
+                    >
+                        <Copy className="size-3.5" />
+                    </button>
                     <button
                         type="button"
                         aria-label={selectedDrawing.hidden ? 'Show selected drawing' : 'Hide selected drawing'}

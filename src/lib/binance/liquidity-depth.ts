@@ -8,6 +8,7 @@ import type {
     LiquidityHeatmapLevel,
     LiquiditySequenceState,
     LiquiditySequenceStatus,
+    MarketVenue,
 } from './types';
 
 const DEFAULT_MAX_BUFFERED_EVENTS = 5_000;
@@ -60,6 +61,7 @@ export function parseBinanceDepthDiffEvent(payload: unknown): BinanceDepthDiffEv
     }
     const firstUpdateId = nonNegativeSafeInteger(record.U, 'depth first update ID');
     const finalUpdateId = nonNegativeSafeInteger(record.u, 'depth final update ID');
+    const pu = record.pu !== undefined ? nonNegativeSafeInteger(record.pu, 'depth previous final update ID') : undefined;
     if (finalUpdateId < firstUpdateId) {
         throw new BinanceDepthPayloadError('Binance depth update ID range was reversed');
     }
@@ -68,6 +70,7 @@ export function parseBinanceDepthDiffEvent(payload: unknown): BinanceDepthDiffEv
         symbol: 'BTCUSDT',
         firstUpdateId,
         finalUpdateId,
+        ...(pu !== undefined ? { pu } : {}),
         bids: parseLevelUpdates(record.b, 'bid'),
         asks: parseLevelUpdates(record.a, 'ask'),
     };
@@ -84,6 +87,7 @@ export interface LiquidityBootstrapResult {
 export interface SequenceSafeOrderBookOptions {
     maxBufferedEvents?: number;
     maxLevelsPerSide?: number;
+    venue?: MarketVenue;
 }
 
 function positiveInteger(value: number | undefined, fallback: number, field: string): number {
@@ -100,18 +104,21 @@ function positiveInteger(value: number | undefined, fallback: number, field: str
 export class SequenceSafeOrderBook {
     private readonly maxBufferedEvents: number;
     private readonly maxLevelsPerSide: number;
+    private readonly venue: MarketVenue;
     private readonly bids = new Map<number, number>();
     private readonly asks = new Map<number, number>();
     private bufferedEvents: BinanceDepthDiffEvent[] = [];
     private phase: Exclude<LiquiditySequenceState, 'STALE'> = 'BUFFERING';
     private lastUpdateId: number | null = null;
     private lastEventTime: number | null = null;
+    private hasAppliedLiveDiffAfterBootstrap = false;
     private gapCount = 0;
     private successfulBootstrapCount = 0;
 
     constructor(options: SequenceSafeOrderBookOptions = {}) {
         this.maxBufferedEvents = positiveInteger(options.maxBufferedEvents, DEFAULT_MAX_BUFFERED_EVENTS, 'maxBufferedEvents');
         this.maxLevelsPerSide = positiveInteger(options.maxLevelsPerSide, DEFAULT_MAX_LEVELS_PER_SIDE, 'maxLevelsPerSide');
+        this.venue = options.venue ?? 'BINANCE_SPOT';
     }
 
     ingest(event: BinanceDepthDiffEvent): LiquidityIngestResult {
@@ -131,6 +138,35 @@ export class SequenceSafeOrderBook {
 
     bootstrap(snapshot: BinanceOrderBook): LiquidityBootstrapResult {
         this.assertSnapshot(snapshot);
+        if (this.venue === 'BINANCE_PERP') {
+            const pending = this.bufferedEvents.filter((event) => event.finalUpdateId >= snapshot.lastUpdateId);
+            const discardedStaleEvents = this.bufferedEvents.length - pending.length;
+            if (pending.length > 0 && pending[0].firstUpdateId > snapshot.lastUpdateId) {
+                this.invalidateForGap(pending);
+                return { state: 'RESYNC_REQUIRED', appliedBufferedEvents: 0, discardedStaleEvents };
+            }
+
+            this.replaceBook(snapshot);
+            this.bufferedEvents = [];
+            this.phase = 'LIVE';
+            this.lastUpdateId = snapshot.lastUpdateId;
+            this.hasAppliedLiveDiffAfterBootstrap = false;
+            let appliedBufferedEvents = 0;
+
+            for (let index = 0; index < pending.length; index += 1) {
+                const event = pending[index];
+                const result = this.applyLiveEvent(event);
+                if (result === 'RESYNC_REQUIRED') {
+                    for (const remaining of pending.slice(index + 1)) this.bufferEvent(remaining);
+                    return { state: 'RESYNC_REQUIRED', appliedBufferedEvents, discardedStaleEvents };
+                }
+                if (result === 'APPLIED') appliedBufferedEvents += 1;
+            }
+
+            this.successfulBootstrapCount += 1;
+            return { state: 'LIVE', appliedBufferedEvents, discardedStaleEvents };
+        }
+
         const pending = this.bufferedEvents.filter((event) => event.finalUpdateId > snapshot.lastUpdateId);
         const discardedStaleEvents = this.bufferedEvents.length - pending.length;
         const nextUpdateId = snapshot.lastUpdateId + 1;
@@ -144,6 +180,7 @@ export class SequenceSafeOrderBook {
         this.bufferedEvents = [];
         this.phase = 'LIVE';
         this.lastUpdateId = snapshot.lastUpdateId;
+        this.hasAppliedLiveDiffAfterBootstrap = false;
         let appliedBufferedEvents = 0;
 
         for (let index = 0; index < pending.length; index += 1) {
@@ -163,6 +200,7 @@ export class SequenceSafeOrderBook {
     startResync(): void {
         this.phase = 'BUFFERING';
         this.lastUpdateId = null;
+        this.hasAppliedLiveDiffAfterBootstrap = false;
         this.bids.clear();
         this.asks.clear();
         this.bufferedEvents = [];
@@ -171,6 +209,7 @@ export class SequenceSafeOrderBook {
     markOffline(): void {
         this.phase = 'OFFLINE';
         this.lastUpdateId = null;
+        this.hasAppliedLiveDiffAfterBootstrap = false;
         this.bids.clear();
         this.asks.clear();
         this.bufferedEvents = [];
@@ -231,6 +270,31 @@ export class SequenceSafeOrderBook {
             this.bufferEvent(event);
             return 'BUFFERED';
         }
+        if (this.venue === 'BINANCE_PERP') {
+            if (!this.hasAppliedLiveDiffAfterBootstrap) {
+                if (event.finalUpdateId < this.lastUpdateId) return 'IGNORED_STALE';
+                const bridgedByRange = event.firstUpdateId <= this.lastUpdateId && event.finalUpdateId >= this.lastUpdateId;
+                const bridgedByPu = event.pu !== undefined && event.pu === this.lastUpdateId;
+                if (!bridgedByRange && !bridgedByPu) {
+                    this.invalidateForGap([event]);
+                    return 'RESYNC_REQUIRED';
+                }
+            } else {
+                if (event.finalUpdateId <= this.lastUpdateId) return 'IGNORED_STALE';
+                if (event.pu === undefined || event.pu !== this.lastUpdateId) {
+                    this.invalidateForGap([event]);
+                    return 'RESYNC_REQUIRED';
+                }
+            }
+            this.applySide(this.bids, event.bids);
+            this.applySide(this.asks, event.asks);
+            this.pruneSides();
+            this.lastUpdateId = event.finalUpdateId;
+            this.lastEventTime = event.eventTime;
+            this.hasAppliedLiveDiffAfterBootstrap = true;
+            return 'APPLIED';
+        }
+
         if (event.finalUpdateId <= this.lastUpdateId) return 'IGNORED_STALE';
         const nextUpdateId = this.lastUpdateId + 1;
         if (event.firstUpdateId > nextUpdateId) {
@@ -282,6 +346,7 @@ export class SequenceSafeOrderBook {
         this.gapCount += 1;
         this.phase = 'GAP';
         this.lastUpdateId = null;
+        this.hasAppliedLiveDiffAfterBootstrap = false;
         this.bids.clear();
         this.asks.clear();
         this.bufferedEvents = [];
@@ -326,6 +391,7 @@ export interface LiquidityHeatmapBufferOptions {
     maxFrames?: number;
     bucketMs?: number;
     maxLevelsPerSide?: number;
+    venue?: MarketVenue;
 }
 
 function positiveFinite(value: number | undefined, fallback: number, field: string): number {
@@ -341,6 +407,7 @@ export class LiquidityHeatmapBuffer {
     private readonly maxFrames: number;
     private readonly bucketMs: number;
     private readonly maxLevelsPerSide: number;
+    private readonly venue: MarketVenue;
     private frames: LiquidityHeatmapFrame[] = [];
 
     constructor(options: LiquidityHeatmapBufferOptions) {
@@ -351,6 +418,7 @@ export class LiquidityHeatmapBuffer {
         this.maxFrames = positiveInteger(options.maxFrames, 1_800, 'maxFrames');
         this.bucketMs = positiveInteger(options.bucketMs, 500, 'bucketMs');
         this.maxLevelsPerSide = positiveInteger(options.maxLevelsPerSide, 400, 'maxLevelsPerSide');
+        this.venue = options.venue ?? 'BINANCE_SPOT';
     }
 
     append(book: BinanceOrderBook, capturedAt: number, eventTime: number): LiquidityHeatmapFrame | null {
@@ -362,9 +430,9 @@ export class LiquidityHeatmapBuffer {
 
         const frame: LiquidityHeatmapFrame = {
             schemaVersion: BINANCE_MARKET_SCHEMA_VERSION,
-            source: 'BINANCE_SPOT',
+            source: this.venue,
             symbol: 'BTCUSDT',
-            venue: 'BINANCE_SPOT',
+            venue: this.venue,
             capturedAt,
             eventTime,
             lastUpdateId: book.lastUpdateId,

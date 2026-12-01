@@ -15,6 +15,7 @@ export const BinanceAggregateTradePayloadSchema = z.object({
     a: safeInteger,
     p: numericString,
     q: numericString,
+    nq: numericString.optional(),
     f: safeInteger,
     l: safeInteger,
     T: safeInteger,
@@ -41,6 +42,7 @@ function positiveNumber(value: string, field: string): number {
 
 export interface ParseAggregateTradeOptions {
     previousAggregateTradeId?: number;
+    venue?: 'BINANCE_PERP' | 'BINANCE_SPOT';
 }
 
 export function parseBinanceAggregateTrade(
@@ -72,7 +74,7 @@ export function parseBinanceAggregateTrade(
 
     return ClassifiedTradeV1Schema.parse({
         schemaVersion: ORDERFLOW_SCHEMA_VERSION,
-        venue: 'BINANCE_SPOT',
+        venue: options.venue ?? 'BINANCE_SPOT',
         symbol: 'BTCUSDT',
         aggregateTradeId: parsed.data.a,
         firstTradeId: parsed.data.f,

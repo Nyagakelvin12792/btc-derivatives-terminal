@@ -54,7 +54,12 @@ export function createTerrainViewportModel(
     const zoomLevel = sanitizeZoom(options.zoomLevel ?? 1);
     const strikeDomain = zoomDomain(fullDomains.strike, options.centerStrike ?? midpoint(fullDomains.strike), zoomLevel);
     const dteDomain = zoomDomain(fullDomains.dte, options.centerDte ?? midpoint(fullDomains.dte), zoomLevel);
-    const exposureDomain = zoomDomain(fullDomains.exposure, options.centerExposure ?? 0, zoomLevel);
+    const exposureDomain = zoomDomain(
+        fullDomains.exposure,
+        options.centerExposure ?? (metric === 'iv' ? midpoint(fullDomains.exposure) : 0),
+        zoomLevel,
+    );
+    const exposureFormatter = metric === 'iv' ? formatPercentAxis : formatFinancialAxis;
 
     return {
         metric,
@@ -63,7 +68,7 @@ export function createTerrainViewportModel(
         exposureDomain,
         strikeTicks: generateLinearTicks(strikeDomain, 8, formatStrikeAxis),
         dteTicks: generateLinearTicks(dteDomain, 7, formatDte),
-        exposureTicks: generateLinearTicks(exposureDomain, 9, formatFinancialAxis),
+        exposureTicks: generateLinearTicks(exposureDomain, 9, exposureFormatter),
         zoomLevel,
         structuralAnchors: buildStructuralAnchors(data, strikeDomain),
     };
@@ -101,6 +106,14 @@ function getFullDomains(data: TerrainDataContractV2, metric: TerrainMetric): Ful
     const strike = minMax(data.strikes);
     const dte = minMax(data.dtes);
     const scale = getMetricConfig(metric).scale(data);
+    if (metric === 'iv') {
+        const ivCeiling = Math.max(40, niceCeil(scale.robustAbsMax));
+        return {
+            strike,
+            dte,
+            exposure: [0, ivCeiling],
+        };
+    }
     const exposureBound = createSymmetricFinancialScale(scale.robustAbsMax, 9).bound;
     return {
         strike,
@@ -227,6 +240,11 @@ function clamp(value: number, min: number, max: number): number {
 
 function formatDte(value: number): string {
     return Number.isInteger(value) ? `${value}` : value.toFixed(1).replace(/\.0$/, '');
+}
+
+function formatPercentAxis(value: number): string {
+    if (!Number.isFinite(value)) return 'N/A';
+    return `${Math.round(value)}%`;
 }
 
 function round(value: number, digits: number): number {

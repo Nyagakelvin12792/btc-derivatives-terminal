@@ -273,13 +273,17 @@ export default function MacroSvafWorkspace() {
                                 return (
                                     <div
                                         key={view.definition.id}
+                                        data-testid="macro-metric-card"
                                         className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 flex flex-col justify-between gap-2 hover:border-[var(--border-strong)] transition-colors"
                                         title={view.reason}
                                     >
                                         <div className="flex items-start justify-between gap-2">
                                             <div>
                                                 <div className="text-xs font-semibold text-[var(--text-primary)]">{view.definition.name}</div>
-                                                <div className="text-[10px] font-mono text-[var(--text-muted)]">{view.definition.provider.toUpperCase()}</div>
+                                                <div className="text-[10px] font-mono text-[var(--text-muted)]">
+                                                    Source: {view.definition.provider.toUpperCase()}
+                                                    {view.definition.series ? ` (${view.definition.series})` : ''}
+                                                </div>
                                             </div>
                                             <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold ${pill.cls}`}>
                                                 {pill.label}
@@ -295,6 +299,21 @@ export default function MacroSvafWorkspace() {
                                                     {deltaText}
                                                 </div>
                                             )}
+                                        </div>
+
+                                        <div className="grid grid-cols-3 gap-1 rounded bg-[var(--bg-canvas)] px-2 py-1 text-[9px] font-mono text-[var(--text-secondary)]">
+                                            <div>
+                                                <span className="block text-[8px] text-[var(--text-muted)]">UNITS</span>
+                                                <span className="truncate block">{view.definition.unit || 'index'}</span>
+                                            </div>
+                                            <div>
+                                                <span className="block text-[8px] text-[var(--text-muted)]">OBS TIME (UTC)</span>
+                                                <span className="tabular-nums truncate block">{view.latest?.asOf ?? 'N/A'}</span>
+                                            </div>
+                                            <div>
+                                                <span className="block text-[8px] text-[var(--text-muted)]">REFRESH</span>
+                                                <span className="uppercase truncate block">{view.definition.cadence}</span>
+                                            </div>
                                         </div>
 
                                         <MiniSparkline points={view.trend} positive={positiveTrend} />

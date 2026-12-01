@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchBinanceVolumeProfileBars } from '@/lib/binance/client.server';
-import type { BinanceProfileInterval } from '@/lib/binance/types';
+import { normalizeMarketVenue, type BinanceProfileInterval } from '../../../../lib/binance/types';
 
 const INTERVAL_MS: Record<BinanceProfileInterval, number> = {
     '1s': 1_000,
@@ -25,6 +25,7 @@ export async function GET(request: NextRequest) {
     const interval = request.nextUrl.searchParams.get('interval') as BinanceProfileInterval | null;
     const startTime = integerParam(request, 'startTime');
     const endTime = integerParam(request, 'endTime');
+    const venueParam = request.nextUrl.searchParams.get('venue');
     if (!interval || !(interval in INTERVAL_MS)) {
         return NextResponse.json({ error: 'Unsupported Binance profile interval' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
     }
@@ -36,7 +37,10 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'Volume profile range exceeds the 5000-bar safety limit' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
     }
 
-    const snapshot = await fetchBinanceVolumeProfileBars(interval, startTime, endTime).catch(() => null);
+    const snapshot = await (venueParam !== null
+        ? fetchBinanceVolumeProfileBars(interval, startTime, endTime, new Date(), normalizeMarketVenue(venueParam))
+        : fetchBinanceVolumeProfileBars(interval, startTime, endTime)
+    ).catch(() => null);
     if (snapshot === null) {
         console.error('Binance volume profile request failed');
         return NextResponse.json(
