@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, RotateCcw, Shield, X } from 'lucide-react';
 import {
     activeLossFloorUsd,
@@ -19,6 +19,10 @@ export interface SimulatorOrderTicketProps {
     timeframe: string;
     selectedDrawing: DrawingObject | null;
     ruleVersion?: string;
+    replayActive?: boolean;
+    replayPaused?: boolean;
+    replayCursorMs?: number;
+    replaySessionId?: string;
     onClose?: () => void;
 }
 
@@ -26,7 +30,11 @@ export default function SimulatorOrderTicket({
     marketPrice,
     timeframe,
     selectedDrawing,
-    ruleVersion = '1.0.0-hypothesis',
+    ruleVersion = 'AMT-GEX-SVAF-v1',
+    replayActive = false,
+    replayPaused = false,
+    replayCursorMs,
+    replaySessionId,
     onClose,
 }: SimulatorOrderTicketProps) {
     const activeEval = usePropSimulatorStore((s) => s.activeEvaluation);
@@ -75,6 +83,20 @@ export default function SimulatorOrderTicket({
     );
     const qtyToSubmit = Number(customQty) > 0 ? Number(customQty) : sizing.recommendedQuantityBtc;
 
+    const lastAutoDrawingIdRef = useRef<string | null>(null);
+    useEffect(() => {
+        if (!selectedDrawing || !isPositionType(selectedDrawing.type) || !selectedDrawing.position) return;
+        if (lastAutoDrawingIdRef.current === selectedDrawing.id) return;
+        lastAutoDrawingIdRef.current = selectedDrawing.id;
+        setSide(selectedDrawing.type === 'long-position' ? 'LONG' : 'SHORT');
+        setOrderType('LIMIT');
+        setTriggerPrice(selectedDrawing.position.entry.toFixed(1));
+        setStopPrice(selectedDrawing.position.stop.toFixed(1));
+        setTargetPrice(selectedDrawing.position.target.toFixed(1));
+        setCustomQty('');
+        clearError();
+    }, [clearError, selectedDrawing]);
+
     const handleLoadFromDrawing = () => {
         if (!selectedDrawing || !isPositionType(selectedDrawing.type) || !selectedDrawing.position) return;
         setSide(selectedDrawing.type === 'long-position' ? 'LONG' : 'SHORT');
@@ -99,6 +121,10 @@ export default function SimulatorOrderTicket({
             targetPrice: effectiveTarget,
             plannedRiskUsd: sizing.effectiveRiskUsd,
             timeframe,
+            executionMode: replayActive ? 'REPLAY' : 'LIVE_PAPER',
+            sessionId: replayActive ? (replaySessionId ?? 'replay-default') : 'live-paper',
+            timestampMs: replayActive && replayCursorMs !== undefined ? replayCursorMs : Date.now(),
+            replayPaused: replayActive && replayPaused,
             amtContext: {
                 amtEventType: amtEventTag,
                 levelSource: levelSourceTag,
@@ -136,9 +162,28 @@ export default function SimulatorOrderTicket({
                 )}
             </div>
 
-            <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs tabular-nums">
-                {/* Account Status & Floors */}
+            <div className="flex-1 overflow-y-auto p-3 space-y-3 font-sans text-[13px] tabular-nums">
+                {/* Account Status & Execution Mode */}
                 <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                        <span
+                            data-testid="sim-ticket-mode-badge"
+                            className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                                replayActive
+                                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                    : 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                            }`}
+                        >
+                            {replayActive
+                                ? replayPaused
+                                    ? 'REPLAY · QUEUED UNTIL RESUME'
+                                    : 'REPLAY ACTIVE'
+                                : 'LIVE PAPER'}
+                        </span>
+                        <span className="text-[11px] text-[var(--text-secondary)]">
+                            $10K Eval #{activeEval.evaluationNumber}
+                        </span>
+                    </div>
                     <div className="flex items-center justify-between">
                         <span className="text-[12px] text-[var(--text-secondary)]">Account Equity</span>
                         <span className="text-sm font-bold">${equity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
@@ -266,7 +311,7 @@ export default function SimulatorOrderTicket({
                                 type="number"
                                 min="0.1"
                                 max="3"
-                                step="0.25"
+                                step="any"
                                 value={riskPct}
                                 onChange={(e) => setRiskPct(Number(e.target.value) || 1)}
                                 className="mt-1 h-8 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs"

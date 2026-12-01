@@ -190,4 +190,63 @@ describe('AmtVisitAnalyzer', () => {
         const expired = expireAndMergeLaneMarkers(events, t0 + 500_000, () => 250, 24);
         expect(expired).toHaveLength(0);
     });
+
+    it('emits plain-language readings distinguishing full-profile vs visit delta, provisional vs confirmed, and invalidation across 3 visits to one level', () => {
+        const analyzer = new AmtVisitAnalyzer(AMT_RULE_CONFIG_V1);
+        const level: AmtLevelInput = {
+            id: 'hvn-97200',
+            source: 'HVN',
+            label: 'Jan 15 HVN',
+            price: 97_200,
+            bandLow: 97_190,
+            bandHigh: 97_210,
+            anchorLabel: 'Session VP',
+            profileBuyBtc: 400,
+            profileSellBtc: 400,
+            profileBinSize: 10,
+        };
+        analyzer.updateLevels([level], level.id);
+        const t0 = Date.UTC(2025, 0, 15, 10, 0, 0);
+
+        // Visit 1: rotation inside balanced HVN -> neutral plain-language reading
+        analyzer.ingestTrade(makeTrade(1, t0 + 1_000, 97_200, 0.4, 'BUY'));
+        analyzer.ingestTrade(makeTrade(2, t0 + 2_000, 97_201, 0.4, 'SELL'));
+        const v1 = analyzer.getActiveVisits()[0].currentReading;
+        expect(v1.direction).toBe('NEUTRAL');
+        expect(v1.plainLanguageSummary).toContain('Jan 15 HVN');
+        expect(v1.plainLanguageSummary).toContain('balanced');
+        expect(v1.plainLanguageSummary).toContain('Invalidated');
+
+        // Exit Visit 1 (> 12s away)
+        analyzer.ingestTrade(makeTrade(3, t0 + 20_000, 97_150, 0.2, 'SELL'));
+        analyzer.ingestTrade(makeTrade(4, t0 + 36_000, 97_148, 0.2, 'SELL'));
+
+        // Visit 2: heavy aggressive buying into upper edge then swift return inside -> rejection
+        analyzer.ingestTrade(makeTrade(5, t0 + 40_000, 97_208, 1.5, 'BUY'));
+        analyzer.ingestTrade(makeTrade(6, t0 + 41_000, 97_216, 0.3, 'BUY'));
+        analyzer.ingestTrade(makeTrade(7, t0 + 43_000, 97_202, 0.3, 'SELL'));
+        const v2Events = analyzer.getEvents(t0 + 44_000, true);
+        const rej = v2Events.find((e) => e.type === 'REJECTION');
+        expect(rej).toBeDefined();
+        expect(rej!.status).toBe('PROVISIONAL');
+        expect(rej!.plainLanguageSummary).toContain('Provisional');
+        expect(rej!.plainLanguageSummary).toContain('Jan 15 HVN');
+        expect(rej!.plainLanguageSummary).toContain('Invalidated');
+
+        // Exit Visit 2
+        analyzer.ingestTrade(makeTrade(8, t0 + 80_000, 97_150, 0.2, 'SELL'));
+        analyzer.ingestTrade(makeTrade(9, t0 + 96_000, 97_148, 0.2, 'SELL'));
+
+        // Visit 3: buying holding above upper boundary across 2 consecutive closed bars -> Close-Confirmed Acceptance
+        analyzer.ingestTrade(makeTrade(10, t0 + 100_000, 97_205, 0.6, 'BUY'));
+        const bSec = Math.floor((t0 + 120_000) / 1000);
+        analyzer.ingestClosedBar(make15mBar(bSec, 97_205, 97_240, 97_200, 97_230));
+        analyzer.ingestClosedBar(make15mBar(bSec + 900, 97_230, 97_260, 97_225, 97_255));
+        const acc = analyzer.getEvents(t0 + 1_200_000, true).find((e) => e.type === 'ACCEPTANCE_CONTINUATION');
+        expect(acc).toBeDefined();
+        expect(acc!.status).toBe('CONFIRMED');
+        expect(acc!.plainLanguageSummary).toContain('Close-Confirmed');
+        expect(acc!.plainLanguageSummary).toContain('Jan 15 HVN');
+        expect(acc!.plainLanguageSummary).toContain('Invalidated');
+    });
 });

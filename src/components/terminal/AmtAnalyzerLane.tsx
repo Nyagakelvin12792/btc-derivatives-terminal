@@ -23,6 +23,7 @@ export interface AmtAnalyzerLaneProps {
     onSelectLevel?: (levelId: string, price: number) => void;
     onOpenGuide?: () => void;
     onInspectorOpenChange?: (open: boolean) => void;
+    replayCursorMs?: number;
 }
 
 function markerPalette(direction: AmtDirection, status: AmtReadingStatus, isDark: boolean): {
@@ -92,38 +93,49 @@ export default function AmtAnalyzerLane({
     onSelectLevel,
     onOpenGuide,
     onInspectorOpenChange,
+    replayCursorMs,
 }: AmtAnalyzerLaneProps) {
     const isDark = theme === 'dark';
     const [nowMs, setNowMs] = useState<number | null>(null);
     const [selectedMarkerId, setSelectedMarkerId] = useState<string | null>(null);
+    const [hoveredMarkerId, setHoveredMarkerId] = useState<string | null>(null);
 
     useEffect(() => {
+        if (replayCursorMs !== undefined) return;
         setNowMs(Date.now());
         const id = setInterval(() => setNowMs(Date.now()), 1_000);
         return () => clearInterval(id);
-    }, []);
+    }, [replayCursorMs]);
 
     const effectiveNowMs = useMemo(() => {
+        if (replayCursorMs !== undefined) return replayCursorMs;
         const latestEventMs = events.reduce((max, ev) => Math.max(max, ev.triggeredAtMs, ev.currentVisit.lastEventAtMs), 0);
         if (nowMs === null) return latestEventMs;
         return Math.max(nowMs, latestEventMs);
-    }, [events, nowMs]);
+    }, [events, nowMs, replayCursorMs]);
 
     const mergedMarkers: MergedLaneMarker[] = useMemo(() => {
         if (height <= 40 || events.length === 0) return [];
-        return expireAndMergeLaneMarkers(events, effectiveNowMs, priceToY, 24);
+        // Keep lane slim: prioritize active level under test + nearest recent levels (max 6)
+        return expireAndMergeLaneMarkers(events, effectiveNowMs, priceToY, 26).slice(0, 6);
     }, [effectiveNowMs, events, height, priceToY]);
 
     const selectedMarker = useMemo(
         () => mergedMarkers.find((m) => m.id === selectedMarkerId) ?? null,
         [mergedMarkers, selectedMarkerId],
     );
+    const hoveredMarker = useMemo(
+        () => mergedMarkers.find((m) => m.id === hoveredMarkerId) ?? null,
+        [hoveredMarkerId, mergedMarkers],
+    );
+    const hasSyncedDepthAndTrades =
+        replenishment.state === 'POSSIBLE_REPLENISHMENT' && replenishment.missingInputs.length === 0;
 
     useEffect(() => {
         onInspectorOpenChange?.(Boolean(selectedMarker));
     }, [onInspectorOpenChange, selectedMarker]);
 
-    const laneBg = isDark ? 'rgba(11, 14, 17, 0.65)' : 'rgba(248, 250, 252, 0.78)';
+    const laneBg = isDark ? 'rgba(11, 14, 17, 0.7)' : 'rgba(248, 250, 252, 0.85)';
     const laneBorder = isDark ? '#2B3139' : '#CBD5E1';
 
     return (
@@ -134,11 +146,11 @@ export default function AmtAnalyzerLane({
                     right: Math.max(58, rightGutterPx + 6),
                     top: 10,
                     bottom: 28,
-                    width: 56,
+                    width: 48,
                     background: laneBg,
                     borderColor: laneBorder,
                 }}
-                className="pointer-events-none absolute z-20 flex flex-col items-center rounded border backdrop-blur-[2px]"
+                className="pointer-events-none absolute z-20 flex flex-col items-center rounded border font-sans backdrop-blur-[2px]"
                 aria-label="Live AMT Level-Visit Analyzer Lane"
             >
                 <div
@@ -167,8 +179,8 @@ export default function AmtAnalyzerLane({
                     />
                 </div>
 
-                {/* Possible Replenishment badge when active */}
-                {replenishment.state === 'POSSIBLE_REPLENISHMENT' &&
+                {/* Possible Replenishment badge ONLY when synced depth + trades are both available */}
+                {hasSyncedDepthAndTrades &&
                     replenishment.candidates.slice(0, 2).map((cand) => {
                         const y = priceToY(cand.price);
                         if (y === null || y < 18 || y > height - 34) return null;
@@ -181,7 +193,7 @@ export default function AmtAnalyzerLane({
                                     borderColor: '#F0B90B',
                                     color: isDark ? '#F0B90B' : '#B45309',
                                 }}
-                                className="pointer-events-auto absolute left-0.5 right-0.5 truncate rounded border px-1 text-center text-[10px] font-semibold leading-4 tabular-nums"
+                                className="pointer-events-auto absolute left-0.5 right-0.5 truncate rounded border px-0.5 text-center text-[10px] font-semibold leading-4 tabular-nums"
                                 title={`Possible replenishment (${cand.side}) at $${formatPrice(cand.price)}: ${cand.executedQtyBtc} BTC executed vs ${cand.peakDisplayedQtyBtc} BTC displayed (${cand.repetitions}x)`}
                             >
                                 REPL?
@@ -189,19 +201,25 @@ export default function AmtAnalyzerLane({
                         );
                     })}
 
-                {/* Level-visit AMT markers */}
+                {/* Level-visit AMT markers (hover/focus shows plain-language explanation, click pins) */}
                 {mergedMarkers.map((marker) => {
                     const rawY = priceToY(marker.anchorPrice);
                     if (rawY === null) return null;
                     const clampedY = Math.max(24, Math.min(Math.max(28, height - 42), rawY - 11));
                     const palette = markerPalette(marker.direction, marker.status, isDark);
-                    const isSelected = selectedMarkerId === marker.id;
+                    const isPinned = selectedMarkerId === marker.id;
 
                     return (
                         <button
                             key={marker.id}
                             type="button"
                             data-testid={`amt-marker-${marker.primaryEvent.markerCode}`}
+                            aria-expanded={isPinned}
+                            onMouseEnter={() => setHoveredMarkerId(marker.id)}
+                            onMouseLeave={() => setHoveredMarkerId((prev) => (prev === marker.id ? null : prev))}
+                            onFocus={() => setHoveredMarkerId(marker.id)}
+                            onBlur={() => setHoveredMarkerId((prev) => (prev === marker.id ? null : prev))}
+                            onTouchStart={() => setHoveredMarkerId(marker.id)}
                             onClick={() => {
                                 setSelectedMarkerId((prev) => (prev === marker.id ? null : marker.id));
                                 const firstLevelId = marker.primaryEvent.contributingLevels[0]?.id;
@@ -215,10 +233,10 @@ export default function AmtAnalyzerLane({
                                 borderColor: palette.border,
                                 borderStyle: marker.status === 'CONFIRMED' ? 'solid' : 'dashed',
                                 color: palette.text,
-                                boxShadow: isSelected ? `0 0 0 1px ${isDark ? '#F0B90B' : '#0284C7'}` : undefined,
+                                boxShadow: isPinned ? `0 0 0 1px ${isDark ? '#F0B90B' : '#0284C7'}` : undefined,
                             }}
                             className="pointer-events-auto absolute left-0.5 right-0.5 flex h-[20px] cursor-pointer items-center justify-center gap-0.5 rounded border px-0.5 text-[10px] font-semibold leading-none tracking-tight tabular-nums transition-transform hover:scale-[1.03]"
-                            title={`${marker.primaryEvent.markerTitle} · ${marker.status} — click for Evidence Inspector`}
+                            title={`${marker.primaryEvent.markerTitle} (${marker.status}) — hover for explanation, click to pin`}
                         >
                             <span aria-hidden="true">{directionGlyph(marker.direction, marker.markerCode)}</span>
                             <span className="truncate">{marker.markerCode}</span>
@@ -226,6 +244,51 @@ export default function AmtAnalyzerLane({
                     );
                 })}
             </div>
+
+            {/* Immediate hover/focus/tap plain-language explanation card when not pinned */}
+            {!selectedMarker && hoveredMarker && (() => {
+                const ev = hoveredMarker.primaryEvent;
+                const hist = ev.historicalProfile;
+                const cur = ev.currentVisit;
+                const y = priceToY(hoveredMarker.anchorPrice) ?? 48;
+                const topPx = Math.max(12, Math.min(Math.max(20, height - 180), y - 24));
+                return (
+                    <div
+                        data-testid="amt-hover-explanation"
+                        style={{
+                            right: Math.max(114, rightGutterPx + 60),
+                            top: Math.round(topPx),
+                            background: isDark ? '#181A20' : '#FFFFFF',
+                            borderColor: laneBorder,
+                            color: isDark ? '#EAECEF' : '#0F172A',
+                        }}
+                        className="pointer-events-none fixed lg:absolute z-30 w-[300px] max-w-[calc(100vw-88px)] rounded-md border p-2.5 font-sans text-[12px] shadow-xl"
+                    >
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                            <span className="font-semibold text-[13px] truncate">{ev.markerTitle}</span>
+                            <span
+                                className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium"
+                                style={{
+                                    background: ev.status === 'CONFIRMED' ? 'rgba(14, 203, 129, 0.2)' : 'rgba(240, 185, 11, 0.16)',
+                                    color: ev.status === 'CONFIRMED' ? '#0ECB81' : '#F0B90B',
+                                }}
+                            >
+                                {ev.status === 'CONFIRMED' ? 'Confirmed' : 'Provisional'}
+                            </span>
+                        </div>
+                        <p className="text-[12px] leading-snug" style={{ color: isDark ? '#CBD5E1' : '#334155' }}>
+                            {ev.plainLanguageSummary}
+                        </p>
+                        <div className="mt-1.5 flex items-center justify-between text-[11px] tabular-nums" style={{ color: isDark ? '#848E9C' : '#64748B' }}>
+                            <span>Full profile &Delta;: {hist.deltaBtc >= 0 ? '+' : ''}{hist.deltaBtc.toFixed(1)} BTC</span>
+                            <span>Visit #{cur.visitNumber}: {cur.aggressiveBuyBtc.toFixed(1)}B/{cur.aggressiveSellBtc.toFixed(1)}S</span>
+                        </div>
+                        <div className="mt-1 text-[11px]" style={{ color: isDark ? '#F0B90B' : '#0284C7' }}>
+                            Click pill to pin full evidence
+                        </div>
+                    </div>
+                );
+            })()}
 
             {/* Plain-language Evidence Inspector popover (zero order execution actions) */}
             {selectedMarker && (

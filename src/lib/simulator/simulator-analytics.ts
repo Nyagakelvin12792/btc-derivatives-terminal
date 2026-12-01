@@ -1,4 +1,9 @@
-import type { PropEvaluationState, PropSimulatorRootState, SimulatorJournalEntry } from './prop-firm-engine';
+import type {
+    PropEvaluationState,
+    PropSimulatorRootState,
+    SimulatorExecutionMode,
+    SimulatorJournalEntry,
+} from './prop-firm-engine';
 
 export interface JournalFilterCriteria {
     evaluationId?: string | 'ALL';
@@ -7,6 +12,8 @@ export interface JournalFilterCriteria {
     direction?: 'LONG' | 'SHORT' | 'ALL';
     timeframe?: string | 'ALL';
     ruleVersion?: string | 'ALL';
+    executionMode?: SimulatorExecutionMode | 'ALL';
+    sessionId?: string | 'ALL';
 }
 
 export interface SimulatorPerformanceSummary {
@@ -60,6 +67,16 @@ export function filterJournalEntries(
             return false;
         }
         if (filter.ruleVersion && filter.ruleVersion !== 'ALL' && entry.ruleVersion !== filter.ruleVersion) {
+            return false;
+        }
+        if (
+            filter.executionMode &&
+            filter.executionMode !== 'ALL' &&
+            (entry.executionMode ?? 'LIVE_PAPER') !== filter.executionMode
+        ) {
+            return false;
+        }
+        if (filter.sessionId && filter.sessionId !== 'ALL' && (entry.sessionId ?? 'live-paper') !== filter.sessionId) {
             return false;
         }
         return true;

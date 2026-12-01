@@ -41,14 +41,18 @@ describe('UX15.0 lower study dock and pane helpers', () => {
         });
     });
 
-    it('collapses the content pane when re-clicking the active tab while expanded', () => {
+    it('keeps the active study open when re-clicking an already active study tab', () => {
         expect(resolveStudyTabClick('CVD', 'CVD', true)).toEqual({
             nextStudy: 'CVD',
-            nextOpen: false,
+            nextOpen: true,
+        });
+        expect(resolveStudyTabClick('DELTA', 'DELTA', true)).toEqual({
+            nextStudy: 'DELTA',
+            nextOpen: true,
         });
         expect(resolveStudyTabClick('NET_DRIFT', 'NET_DRIFT', true)).toEqual({
             nextStudy: 'NET_DRIFT',
-            nextOpen: false,
+            nextOpen: true,
         });
     });
 
@@ -127,13 +131,16 @@ describe('UX15.0 liquidity formatting and drawing toolbar constraints', () => {
         });
     });
 
-    it('includes cursor, line, rectangle, long/short position, fibonacci, and text tools in the single left rail definition', () => {
+    it('includes cursor, line, ray, channel, range, rectangle, long/short position, fibonacci, and text tools in the single left rail definition', () => {
         const ids = DRAWING_TOOLS.map((tool) => tool.id);
         expect(ids).toEqual([
             'cursor',
             'trendline',
             'horizontal',
+            'horizontal-ray',
             'vertical',
+            'parallel-channel',
+            'price-time-range',
             'rectangle',
             'fibonacci',
             'long-position',

@@ -34,13 +34,14 @@ function lineDrawing(
 ) {
     const [first, second = first] = view.points;
     const horizontal = view.drawing.type === 'horizontal';
+    const horizontalRay = view.drawing.type === 'horizontal-ray';
     const vertical = view.drawing.type === 'vertical';
     const x1 = horizontal ? 0 : first.x;
-    const x2 = horizontal ? '100%' : vertical ? first.x : second.x;
+    const x2 = horizontal || horizontalRay ? '100%' : vertical ? first.x : second.x;
     const y1 = vertical ? 0 : first.y;
-    const y2 = vertical ? '100%' : horizontal ? first.y : second.y;
-    const color = vertical ? '#a8b6c9' : '#79d5ff';
-    const dash = horizontal ? '6 4' : vertical ? '4 4' : undefined;
+    const y2 = vertical ? '100%' : horizontal || horizontalRay ? first.y : second.y;
+    const color = vertical ? '#a8b6c9' : horizontalRay ? '#38bdf8' : '#79d5ff';
+    const dash = horizontal ? '6 4' : horizontalRay ? '8 4' : vertical ? '4 4' : undefined;
 
     return (
         <g
@@ -69,6 +70,18 @@ function lineDrawing(
                 opacity={view.preview ? 0.7 : 1}
                 {...visibleLine}
             />
+            {horizontalRay && view.drawing.points[0] && (
+                <text
+                    x={first.x + 8}
+                    y={first.y - 6}
+                    fill="#38bdf8"
+                    fontSize="11"
+                    fontWeight="600"
+                    style={{ pointerEvents: 'none', fontVariantNumeric: 'tabular-nums' }}
+                >
+                    Ray ${view.drawing.points[0].price.toLocaleString(undefined, { maximumFractionDigits: 1 })}
+                </text>
+            )}
             {!view.preview && (
                 <line
                     x1={x1}
@@ -76,6 +89,159 @@ function lineDrawing(
                     x2={x2}
                     y2={y2}
                     style={hitLine}
+                    onPointerDown={(event) => {
+                        onSelect(view.drawing.id);
+                        onStartDrag(event, view.drawing.id, { kind: 'body' });
+                    }}
+                />
+            )}
+        </g>
+    );
+}
+
+function parallelChannelDrawing(
+    view: DrawingView,
+    selected: boolean,
+    onSelect: ChartDrawingLayerProps['onSelect'],
+    onStartDrag: ChartDrawingLayerProps['onStartDrag'],
+) {
+    const [p0, p1 = p0, p2] = view.points;
+    const dx = p1.x - p0.x;
+    const dyBase = p2
+        ? Math.abs(dx) < 1e-6
+            ? p2.y - p1.y
+            : p2.y - (p0.y + ((p2.x - p0.x) * (p1.y - p0.y)) / dx)
+        : -42;
+    const polyPoints = `${p0.x},${p0.y} ${p1.x},${p1.y} ${p1.x},${p1.y + dyBase} ${p0.x},${p0.y + dyBase}`;
+
+    return (
+        <g
+            key={view.drawing.id}
+            data-drawing-id={view.drawing.id}
+            data-drawing-type={view.drawing.type}
+            data-start-time={view.drawing.points[0]?.time}
+            data-start-price={view.drawing.points[0]?.price}
+            data-end-time={view.drawing.points[1]?.time}
+            data-end-price={view.drawing.points[1]?.price}
+            data-locked={view.drawing.locked}
+            onClick={(event) => {
+                if (view.preview) return;
+                event.stopPropagation();
+                onSelect(view.drawing.id);
+            }}
+        >
+            <polygon points={polyPoints} fill="#38bdf8" fillOpacity={view.preview ? 0.06 : 0.1} />
+            <line x1={p0.x} y1={p0.y} x2={p1.x} y2={p1.y} stroke="#38bdf8" strokeWidth={selected ? 2 : 1.5} {...visibleLine} />
+            <line x1={p0.x} y1={p0.y + dyBase} x2={p1.x} y2={p1.y + dyBase} stroke="#38bdf8" strokeWidth={selected ? 2 : 1.5} {...visibleLine} />
+            <line
+                x1={p0.x}
+                y1={p0.y + dyBase * 0.5}
+                x2={p1.x}
+                y2={p1.y + dyBase * 0.5}
+                stroke="#38bdf8"
+                strokeOpacity={0.6}
+                strokeWidth={1}
+                strokeDasharray="4 4"
+                {...visibleLine}
+            />
+            {!view.preview && !view.drawing.locked && (
+                <polygon
+                    points={polyPoints}
+                    fill="transparent"
+                    style={{ pointerEvents: 'all', cursor: 'move', touchAction: 'none' }}
+                    onPointerDown={(event) => {
+                        onSelect(view.drawing.id);
+                        onStartDrag(event, view.drawing.id, { kind: 'body' });
+                    }}
+                />
+            )}
+        </g>
+    );
+}
+
+function priceTimeRangeDrawing(
+    view: DrawingView,
+    selected: boolean,
+    onSelect: ChartDrawingLayerProps['onSelect'],
+    onStartDrag: ChartDrawingLayerProps['onStartDrag'],
+) {
+    const [p0, p1 = p0] = view.points;
+    const pt0 = view.drawing.points[0];
+    const pt1 = view.drawing.points[1] ?? pt0;
+    const left = Math.min(p0.x, p1.x);
+    const top = Math.min(p0.y, p1.y);
+    const width = Math.max(2, Math.abs(p1.x - p0.x));
+    const height = Math.max(2, Math.abs(p1.y - p0.y));
+    const priceDiff = pt1 && pt0 ? pt1.price - pt0.price : 0;
+    const pctDiff = pt0 && pt0.price > 0 ? (priceDiff / pt0.price) * 100 : 0;
+    const secs = pt1 && pt0 ? Math.abs(pt1.time - pt0.time) : 0;
+    const durLabel =
+        secs >= 86_400
+            ? `${(secs / 86_400).toFixed(1)}d`
+            : secs >= 3_600
+              ? `${(secs / 3_600).toFixed(1)}h`
+              : `${Math.round(secs / 60)}m`;
+    const isUp = priceDiff >= 0;
+    const accent = isUp ? '#0ECB81' : '#F6465D';
+
+    return (
+        <g
+            key={view.drawing.id}
+            data-drawing-id={view.drawing.id}
+            data-drawing-type={view.drawing.type}
+            data-start-time={pt0?.time}
+            data-start-price={pt0?.price}
+            data-end-time={pt1?.time}
+            data-end-price={pt1?.price}
+            data-locked={view.drawing.locked}
+            onClick={(event) => {
+                if (view.preview) return;
+                event.stopPropagation();
+                onSelect(view.drawing.id);
+            }}
+        >
+            <rect
+                x={left}
+                y={top}
+                width={width}
+                height={height}
+                fill={accent}
+                fillOpacity={view.preview ? 0.08 : 0.14}
+                stroke={accent}
+                strokeWidth={selected ? 2 : 1.2}
+                strokeDasharray="4 3"
+            />
+            <line
+                x1={p0.x}
+                y1={p0.y}
+                x2={p1.x}
+                y2={p1.y}
+                stroke={accent}
+                strokeWidth={1.5}
+                {...visibleLine}
+            />
+            <g transform={`translate(${left + 6}, ${Math.max(12, top + 6)})`} style={{ pointerEvents: 'none' }}>
+                <rect x={0} y={0} width={186} height={24} rx={4} fill="rgba(11, 14, 17, 0.9)" stroke={accent} strokeWidth={1} />
+                <text
+                    data-testid="price-time-range-readout"
+                    x={8}
+                    y={16}
+                    fill="#EAECEF"
+                    fontSize="11"
+                    fontWeight="600"
+                    style={{ fontVariantNumeric: 'tabular-nums' }}
+                >
+                    {isUp ? '+' : ''}${priceDiff.toFixed(1)} ({isUp ? '+' : ''}{pctDiff.toFixed(2)}%) · {durLabel}
+                </text>
+            </g>
+            {!view.preview && !view.drawing.locked && (
+                <rect
+                    x={left}
+                    y={top}
+                    width={width}
+                    height={height}
+                    fill="transparent"
+                    style={{ pointerEvents: 'all', cursor: 'move', touchAction: 'none' }}
                     onPointerDown={(event) => {
                         onSelect(view.drawing.id);
                         onStartDrag(event, view.drawing.id, { kind: 'body' });
@@ -658,10 +824,15 @@ export default function ChartDrawingLayer({
 
                 if (
                     view.drawing.type === 'horizontal' ||
+                    view.drawing.type === 'horizontal-ray' ||
                     view.drawing.type === 'vertical' ||
                     view.drawing.type === 'trendline'
                 ) {
                     shape = lineDrawing(view, selected, onSelect, onStartDrag);
+                } else if (view.drawing.type === 'parallel-channel') {
+                    shape = parallelChannelDrawing(view, selected, onSelect, onStartDrag);
+                } else if (view.drawing.type === 'price-time-range') {
+                    shape = priceTimeRangeDrawing(view, selected, onSelect, onStartDrag);
                 } else if (view.drawing.type === 'rectangle') {
                     shape = rectangleDrawing(view, selected, onSelect, onStartDrag);
                 } else if (view.drawing.type === 'fibonacci') {

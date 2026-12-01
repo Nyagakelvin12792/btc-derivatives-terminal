@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
-import { PROP_FIRM_PRESET_10K } from '../../lib/simulator/prop-firm-engine';
+import { PROP_FIRM_PRESET_10K, type SimulatorExecutionMode } from '../../lib/simulator/prop-firm-engine';
 import {
     collectAllJournalEntries,
     filterJournalEntries,
@@ -22,6 +22,8 @@ export default function SimulatorPerformanceView() {
     const [directionFilter, setDirectionFilter] = useState<'ALL' | 'LONG' | 'SHORT'>('ALL');
     const [timeframeFilter, setTimeframeFilter] = useState<string>('ALL');
     const [ruleVersionFilter, setRuleVersionFilter] = useState<string>('ALL');
+    const [modeFilter, setModeFilter] = useState<'ALL' | SimulatorExecutionMode>('ALL');
+    const [sessionFilter, setSessionFilter] = useState<string>('ALL');
 
     const allEvaluations = useMemo(
         () => [activeEvaluation, ...archivedEvaluations],
@@ -33,6 +35,12 @@ export default function SimulatorPerformanceView() {
         [activeEvaluation, archivedEvaluations, idSeq],
     );
 
+    const sessionOptions = useMemo(() => {
+        const set = new Set<string>();
+        for (const entry of allJournal) set.add(entry.sessionId ?? 'live-paper');
+        return Array.from(set);
+    }, [allJournal]);
+
     const filteredEntries = useMemo(
         () =>
             filterJournalEntries(allJournal, {
@@ -42,8 +50,10 @@ export default function SimulatorPerformanceView() {
                 direction: directionFilter,
                 timeframe: timeframeFilter,
                 ruleVersion: ruleVersionFilter,
+                executionMode: modeFilter,
+                sessionId: sessionFilter,
             }),
-        [allJournal, amtEventFilter, directionFilter, levelFilter, ruleVersionFilter, selectedEvalId, timeframeFilter],
+        [allJournal, amtEventFilter, directionFilter, levelFilter, modeFilter, ruleVersionFilter, selectedEvalId, sessionFilter, timeframeFilter],
     );
 
     const targetEval =
@@ -176,8 +186,20 @@ export default function SimulatorPerformanceView() {
                     </select>
                     <select value={ruleVersionFilter} onChange={(e) => setRuleVersionFilter(e.target.value)} className="h-8 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs">
                         <option value="ALL">All Rule Versions</option>
+                        <option value="AMT-GEX-SVAF-v1">AMT-GEX-SVAF-v1</option>
                         <option value="1.0.0-hypothesis">1.0.0-hypothesis</option>
                         <option value="manual">manual</option>
+                    </select>
+                    <select value={modeFilter} onChange={(e) => setModeFilter(e.target.value as 'ALL' | SimulatorExecutionMode)} className="h-8 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs">
+                        <option value="ALL">All Execution Modes</option>
+                        <option value="LIVE_PAPER">Live Paper</option>
+                        <option value="REPLAY">Historical Replay</option>
+                    </select>
+                    <select value={sessionFilter} onChange={(e) => setSessionFilter(e.target.value)} className="h-8 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs">
+                        <option value="ALL">All Sessions</option>
+                        {sessionOptions.map((sid) => (
+                            <option key={sid} value={sid}>{sid}</option>
+                        ))}
                     </select>
                 </div>
 
@@ -188,9 +210,10 @@ export default function SimulatorPerformanceView() {
                         <thead className="border-b border-[var(--border-subtle)] text-[var(--text-secondary)]">
                             <tr>
                                 <th className="py-1.5">Eval</th>
+                                <th>Mode / Session</th>
                                 <th>Side / TF</th>
                                 <th>AMT Event · Level</th>
-                                <th>Rule Version</th>
+                                <th>Rule / Fill</th>
                                 <th>Entry → Exit</th>
                                 <th>Fees</th>
                                 <th>Net PnL (R)</th>
@@ -200,9 +223,15 @@ export default function SimulatorPerformanceView() {
                             {filteredEntries.map((j) => (
                                 <tr key={j.id} className="border-b border-[var(--border-subtle)]/40">
                                     <td className="py-1.5">{j.evaluationId.split('-').slice(0, 2).join('-')}</td>
+                                    <td>
+                                        <span className={(j.executionMode ?? 'LIVE_PAPER') === 'REPLAY' ? 'text-amber-300 font-semibold' : 'text-sky-300'}>
+                                            {(j.executionMode ?? 'LIVE_PAPER') === 'REPLAY' ? 'REPLAY' : 'LIVE'}
+                                        </span>{' '}
+                                        <span className="text-[11px] text-[var(--text-muted)]">{j.sessionId ?? 'live-paper'}</span>
+                                    </td>
                                     <td>{j.side} · {j.timeframe}</td>
                                     <td>{j.amtEventType} ({j.levelSource})</td>
-                                    <td>{j.ruleVersion}</td>
+                                    <td>{j.ruleVersion}{j.fillAssumption ? ` · ${j.fillAssumption}` : ''}</td>
                                     <td>${j.entryPrice.toFixed(1)} → ${j.exitPrice.toFixed(1)}</td>
                                     <td>${j.totalFeesUsd.toFixed(2)}</td>
                                     <td className={j.netPnlUsd >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}>

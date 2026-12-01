@@ -26,6 +26,7 @@ export interface UseAmtAnalyzerParams {
     sequenceState: LiquiditySequenceState;
     resyncRequired: boolean;
     tradeConnected: boolean;
+    resetKey?: string;
 }
 
 export interface AmtAnalyzerHookResult {
@@ -46,19 +47,21 @@ export function useAmtAnalyzer({
     sequenceState,
     resyncRequired,
     tradeConnected,
+    resetKey,
 }: UseAmtAnalyzerParams): AmtAnalyzerHookResult {
     const config = useMemo(() => createAmtRuleConfig(venue), [venue]);
     const analyzerRef = useRef<AmtVisitAnalyzer | null>(null);
     const detectorRef = useRef<PossibleReplenishmentDetector | null>(null);
     const lastProcessedBarTimeRef = useRef<number>(0);
     const lastProcessedTradeIdRef = useRef<number>(0);
-    const venueRef = useRef<MarketVenue>(venue);
+    const resetSignatureRef = useRef<string>('');
 
     const [events, setEvents] = useState<AmtReadingEvent[]>([]);
 
-    // Reset analyzer cleanly on venue change
-    if (venueRef.current !== venue || !analyzerRef.current || !detectorRef.current) {
-        venueRef.current = venue;
+    const currentSignature = `${venue}:${resetKey ?? 'LIVE'}`;
+    // Reset analyzer cleanly on venue or replay session change
+    if (resetSignatureRef.current !== currentSignature || !analyzerRef.current || !detectorRef.current) {
+        resetSignatureRef.current = currentSignature;
         analyzerRef.current = new AmtVisitAnalyzer(config);
         detectorRef.current = new PossibleReplenishmentDetector(config);
         lastProcessedBarTimeRef.current = 0;

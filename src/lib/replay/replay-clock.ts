@@ -69,6 +69,11 @@ export function computeFnva32Hex(input: string): string {
     return `fnv1a-${(hash >>> 0).toString(16).padStart(8, '0')}`;
 }
 
+export interface ReplayClockOptions {
+    strictCausal?: boolean;
+    intervalSec?: number;
+}
+
 /**
  * Master Replay Clock Engine (UX20.3-CLOCK-01).
  * Enforces strict causality (no future lookahead past cursorTimeMs) across
@@ -76,14 +81,18 @@ export function computeFnva32Hex(input: string): string {
  */
 export class ReplayClockEngine {
     private readonly dataset: ReplayDatasetV1;
+    private readonly strictCausal: boolean;
+    private readonly intervalSec: number;
     private cursorTimeMs: number;
     private isPlaying = false;
     private speed: ReplaySpeedMultiplier = 1;
 
-    constructor(dataset: ReplayDatasetV1, initialCursorTimeMs?: number) {
+    constructor(dataset: ReplayDatasetV1, initialCursorTimeMs?: number, options?: ReplayClockOptions) {
         if (!dataset.datasetId || dataset.datasetId.trim().length === 0) {
             throw new Error('ReplayClockEngine requires a non-empty datasetId.');
         }
+        this.strictCausal = Boolean(options?.strictCausal);
+        this.intervalSec = Math.max(1, Math.floor(options?.intervalSec ?? 60));
         this.dataset = {
             ...dataset,
             candles: [...dataset.candles].sort((a, b) => a.time - b.time),
@@ -151,10 +160,62 @@ export class ReplayClockEngine {
 
     public getSnapshot(): ReplaySnapshotV1 {
         const cursorSec = Math.floor(this.cursorTimeMs / 1000);
-        const visibleCandles = this.dataset.candles.filter((c) => c.time <= cursorSec);
         const visibleTrades = (this.dataset.trades ?? []).filter(
             (t) => t.timestamp <= this.cursorTimeMs
         );
+        const rawVisibleCandles = this.dataset.candles.filter((c) => c.time <= cursorSec);
+        const visibleCandles = this.strictCausal
+            ? rawVisibleCandles.map((candle) => {
+                  const barStartMs = candle.time * 1000;
+                  const barEndMs = (candle.time + this.intervalSec) * 1000;
+                  if (barEndMs <= this.cursorTimeMs) {
+                      return candle;
+                  }
+                  const partialTrades = visibleTrades.filter(
+                      (t) => t.timestamp >= barStartMs && t.timestamp <= this.cursorTimeMs
+                  );
+                  if (partialTrades.length === 0) {
+                      return {
+                          ...candle,
+                          high: candle.open,
+                          low: candle.open,
+                          close: candle.open,
+                          volume: 0,
+                          buyVolume: 0,
+                          sellVolume: 0,
+                          delta: 0,
+                      };
+                  }
+                  let high = candle.open;
+                  let low = candle.open;
+                  let close = candle.open;
+                  let volume = 0;
+                  let buyVolume = 0;
+                  let sellVolume = 0;
+                  for (const t of partialTrades) {
+                      if (t.price > high) high = t.price;
+                      if (t.price < low) low = t.price;
+                      close = t.price;
+                      volume += t.size;
+                      if (t.side === 'BUY' || t.side === 'buy') {
+                          buyVolume += t.size;
+                      } else {
+                          sellVolume += t.size;
+                      }
+                  }
+                  return {
+                      time: candle.time,
+                      open: candle.open,
+                      high,
+                      low,
+                      close,
+                      volume,
+                      buyVolume,
+                      sellVolume,
+                      delta: buyVolume - sellVolume,
+                  };
+              })
+            : rawVisibleCandles;
 
         let latestBookSnapshot: (OrderBookSnapshot & { timestampMs: number }) | null = null;
         for (const snap of this.dataset.bookSnapshots ?? []) {

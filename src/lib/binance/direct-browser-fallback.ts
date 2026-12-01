@@ -1,4 +1,6 @@
 import { buildBinanceMarketSnapshot, normalizeBinanceKlines, normalizeBinanceOrderBook } from './normalization';
+import { normalizeBinanceAggTrades } from './agg-trades';
+import type { ClassifiedTradeV1 } from '../orderflow/contracts';
 import {
     BINANCE_MARKET_SCHEMA_VERSION,
     DEFAULT_MARKET_VENUE,
@@ -32,6 +34,7 @@ export async function fetchDirectBinanceMarketSnapshot(
     interval: BinanceInterval,
     limit: number,
     venue: MarketVenue = DEFAULT_MARKET_VENUE,
+    signal?: AbortSignal,
 ): Promise<BinanceMarketSnapshot> {
     const base = DIRECT_VENUE_REST_BASE[venue];
     const startedAtMs = Date.now();
@@ -40,9 +43,9 @@ export async function fetchDirectBinanceMarketSnapshot(
     const depthQuery = new URLSearchParams({ symbol: 'BTCUSDT', limit: '100' });
 
     const [klinePayload, tickerPayload, bookPayload] = await Promise.all([
-        fetchDirectJson(`${base}/klines?${klineQuery}`),
-        fetchDirectJson(`${base}/ticker/24hr?${tickerQuery}`),
-        fetchDirectJson(`${base}/depth?${depthQuery}`),
+        fetchDirectJson(`${base}/klines?${klineQuery}`, signal),
+        fetchDirectJson(`${base}/ticker/24hr?${tickerQuery}`, signal),
+        fetchDirectJson(`${base}/depth?${depthQuery}`, signal),
     ]);
 
     return buildBinanceMarketSnapshot({
@@ -62,6 +65,7 @@ export async function fetchDirectBinanceHistoryBars(
     endTime: number,
     venue: MarketVenue = DEFAULT_MARKET_VENUE,
     signal?: AbortSignal,
+    startTime?: number,
 ): Promise<BinanceMarketBar[]> {
     const base = DIRECT_VENUE_REST_BASE[venue];
     const query = new URLSearchParams({
@@ -70,8 +74,41 @@ export async function fetchDirectBinanceHistoryBars(
         limit: String(limit),
         endTime: String(endTime),
     });
+    if (startTime !== undefined) query.set('startTime', String(startTime));
     const payload = await fetchDirectJson(`${base}/klines?${query}`, signal);
     return normalizeBinanceKlines(payload);
+}
+
+export async function fetchDirectBinanceHistoricalAggTrades(
+    startTime: number,
+    endTime: number,
+    limit = 1_000,
+    venue: MarketVenue = DEFAULT_MARKET_VENUE,
+    signal?: AbortSignal,
+): Promise<ClassifiedTradeV1[]> {
+    const base = DIRECT_VENUE_REST_BASE[venue];
+    const collected: ClassifiedTradeV1[] = [];
+    let cursor = startTime;
+    for (let i = 0; i < 3 && cursor <= endTime; i++) {
+        const query = new URLSearchParams({
+            symbol: 'BTCUSDT',
+            startTime: String(cursor),
+            endTime: String(endTime),
+            limit: String(Math.max(100, Math.min(1_000, limit))),
+        });
+        const payload = await fetchDirectJson(`${base}/aggTrades?${query}`, signal);
+        const chunk = normalizeBinanceAggTrades(payload, venue);
+        if (!chunk.length) break;
+        for (const t of chunk) {
+            if (!collected.length || t.aggregateTradeId > collected[collected.length - 1].aggregateTradeId) {
+                collected.push(t);
+            }
+        }
+        if (chunk.length < limit) break;
+        const lastTime = chunk[chunk.length - 1].tradeTime;
+        cursor = lastTime > cursor ? lastTime + 1 : cursor + 1;
+    }
+    return collected;
 }
 
 export async function fetchDirectBinanceVolumeProfile(

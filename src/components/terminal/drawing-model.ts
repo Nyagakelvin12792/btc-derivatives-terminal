@@ -146,14 +146,17 @@ export function positionSide(type: PositionDrawingType): 'long' | 'short' {
 }
 
 export function isOneClickTool(tool: DrawingType): boolean {
-    return tool === 'horizontal' || tool === 'vertical' || tool === 'text' || isPositionType(tool);
+    return tool === 'horizontal' || tool === 'horizontal-ray' || tool === 'vertical' || tool === 'text' || isPositionType(tool);
 }
 
 export function drawingLabel(type: DrawingType): string {
     switch (type) {
         case 'trendline': return 'Trend line';
         case 'horizontal': return 'Horizontal line';
+        case 'horizontal-ray': return 'Horizontal ray';
         case 'vertical': return 'Vertical line';
+        case 'parallel-channel': return 'Parallel channel';
+        case 'price-time-range': return 'Price & date range';
         case 'rectangle': return 'Rectangle';
         case 'fibonacci': return 'Fibonacci retracement';
         case 'long-position': return 'Long position';
@@ -300,6 +303,22 @@ export function timeToLogicalIndex(barTimes: readonly number[], time: number, fa
     }
     const span = barTimes[high] - barTimes[low];
     return span > 0 ? low + (time - barTimes[low]) / span : low;
+}
+
+/**
+ * Inverse of `timeToLogicalIndex`: converts a fractional logical bar index from
+ * Lightweight Charts back into an exact UTC timestamp in seconds.
+ */
+export function logicalIndexToTime(barTimes: readonly number[], logicalIndex: number, fallbackIntervalSeconds: number): number | null {
+    if (!barTimes.length || !Number.isFinite(logicalIndex)) return null;
+    const lastIndex = barTimes.length - 1;
+    const interval = medianBarStep(barTimes, fallbackIntervalSeconds);
+    if (logicalIndex <= 0) return Math.round(barTimes[0] + logicalIndex * interval);
+    if (logicalIndex >= lastIndex) return Math.round(barTimes[lastIndex] + (logicalIndex - lastIndex) * interval);
+    const low = Math.floor(logicalIndex);
+    const high = Math.min(lastIndex, low + 1);
+    const frac = logicalIndex - low;
+    return Math.round(barTimes[low] + (barTimes[high] - barTimes[low]) * frac);
 }
 
 export interface ProjectedPoint {
@@ -542,7 +561,17 @@ export function deriveInteractionState(input: {
 /* ----------------------------------------------------------------------- */
 
 const DRAWING_TYPES: readonly DrawingType[] = [
-    'trendline', 'horizontal', 'vertical', 'rectangle', 'fibonacci', 'long-position', 'short-position', 'text',
+    'trendline',
+    'horizontal',
+    'horizontal-ray',
+    'vertical',
+    'parallel-channel',
+    'price-time-range',
+    'rectangle',
+    'fibonacci',
+    'long-position',
+    'short-position',
+    'text',
 ];
 
 function isFinitePoint(value: unknown): value is DrawingPoint {

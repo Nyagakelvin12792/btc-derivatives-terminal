@@ -1,4 +1,6 @@
 import { buildBinanceMarketSnapshot, normalizeBinanceKlines, normalizeBinanceOrderBook } from './normalization';
+import { normalizeBinanceAggTrades } from './agg-trades';
+import type { ClassifiedTradeV1 } from '../orderflow/contracts';
 import {
     BINANCE_MARKET_SCHEMA_VERSION,
     DEFAULT_MARKET_VENUE,
@@ -116,12 +118,14 @@ export async function fetchBinanceHistoryPage(
     endTime?: number,
     now = new Date(),
     venue: MarketVenue = DEFAULT_MARKET_VENUE,
+    startTime?: number,
 ): Promise<BinanceHistorySnapshot> {
     const query = new URLSearchParams({
         symbol: 'BTCUSDT',
         interval,
         limit: String(limit),
     });
+    if (startTime !== undefined) query.set('startTime', String(startTime));
     if (endTime !== undefined) query.set('endTime', String(endTime));
     const candles = normalizeBinanceKlines(await fetchJsonForVenue(venue, `/klines?${query}`));
     const earliest = candles[0];
@@ -136,6 +140,41 @@ export async function fetchBinanceHistoryPage(
         candles,
         nextEndTime: earliest ? earliest.time * 1_000 - 1 : null,
     };
+}
+
+export async function fetchBinanceHistoricalAggTrades(params: {
+    startTime: number;
+    endTime: number;
+    limit?: number;
+    maxChunks?: number;
+    venue?: MarketVenue;
+}): Promise<ClassifiedTradeV1[]> {
+    const venue = params.venue ?? DEFAULT_MARKET_VENUE;
+    const perChunkLimit = Math.max(100, Math.min(1_000, params.limit ?? 1_000));
+    const maxChunks = Math.max(1, Math.min(4, params.maxChunks ?? 3));
+    const collected: ClassifiedTradeV1[] = [];
+    let cursor = params.startTime;
+
+    for (let i = 0; i < maxChunks && cursor <= params.endTime; i++) {
+        const query = new URLSearchParams({
+            symbol: 'BTCUSDT',
+            startTime: String(cursor),
+            endTime: String(params.endTime),
+            limit: String(perChunkLimit),
+        });
+        const chunk = normalizeBinanceAggTrades(await fetchJsonForVenue(venue, `/aggTrades?${query}`, true), venue);
+        if (!chunk.length) break;
+        for (const t of chunk) {
+            if (!collected.length || t.aggregateTradeId > collected[collected.length - 1].aggregateTradeId) {
+                collected.push(t);
+            }
+        }
+        if (chunk.length < perChunkLimit) break;
+        const lastTime = chunk[chunk.length - 1].tradeTime;
+        cursor = lastTime > cursor ? lastTime + 1 : cursor + 1;
+    }
+
+    return collected;
 }
 
 export async function fetchBinanceVolumeProfileBars(

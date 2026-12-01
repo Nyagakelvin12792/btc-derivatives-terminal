@@ -55,6 +55,9 @@ import { Copy, Eye, EyeOff, Lock, Move, Settings, Trash2, Type as TypeIcon, Undo
 import type { TerrainDataContractV2 } from '../../lib/terrain/types';
 import { buildCvdBars, buildDeltaHistogram, selectLiquidityLevels, type CvdAnchor } from '../../lib/binance/analytics';
 import type { BinanceMarketFeed } from '../../lib/binance/use-market-feed';
+import type { BinanceMarketBar } from '../../lib/binance/types';
+import type { ClassifiedTradeV1 } from '../../lib/orderflow/contracts';
+import type { ReplayPrecisionMode } from '../../lib/replay/historical-replay-engine';
 import type { BinanceLiquidityHeatmapFeed } from '../../lib/binance/use-liquidity-heatmap';
 import type { BinanceAggregateTradeFeed } from '../../lib/orderflow/use-aggregate-trade-capture';
 import { useAmtAnalyzer } from '../../lib/amt/use-amt-analyzer';
@@ -132,6 +135,7 @@ import {
     duplicateDrawing,
     EMPTY_HISTORY,
     isPositionType,
+    logicalIndexToTime,
     nudgeDrawing,
     projectDrawing,
     pushHistory,
@@ -170,10 +174,38 @@ import LowerStudyPane, {
     type CvdAnchorOption,
     type CvdSourceMode,
 } from './LowerStudyPane';
+import {
+    loadPersistedStudySettings,
+    savePersistedStudySettings,
+    type LowerStudySettings,
+} from './study-pane-settings';
+import { getVenueDisplayLabel } from '../../lib/binance/types';
 
 type PriceSeries = ISeriesApi<'Candlestick'>;
 type LineSeriesApi = ISeriesApi<'Line'>;
 type HistogramSeriesApi = ISeriesApi<'Histogram'>;
+
+function studyHexToRgba(hex: string, alpha: number): string {
+    const clean = hex.replace('#', '').trim();
+    const clampedAlpha = Math.max(0.1, Math.min(1, alpha));
+    if (clean.length === 3) {
+        const r = Number.parseInt(clean[0] + clean[0], 16);
+        const g = Number.parseInt(clean[1] + clean[1], 16);
+        const b = Number.parseInt(clean[2] + clean[2], 16);
+        if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+            return `rgba(${r}, ${g}, ${b}, ${clampedAlpha.toFixed(2)})`;
+        }
+    }
+    if (clean.length === 6) {
+        const r = Number.parseInt(clean.slice(0, 2), 16);
+        const g = Number.parseInt(clean.slice(2, 4), 16);
+        const b = Number.parseInt(clean.slice(4, 6), 16);
+        if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+            return `rgba(${r}, ${g}, ${b}, ${clampedAlpha.toFixed(2)})`;
+        }
+    }
+    return `rgba(39, 211, 170, ${clampedAlpha.toFixed(2)})`;
+}
 
 interface ProfileRange {
     startTime: number;
@@ -189,6 +221,15 @@ interface MarketStructureChartProps {
     keepDrawing?: boolean;
     timeframe: ChartTimeframe;
     replayActive: boolean;
+    replayBars?: BinanceMarketBar[];
+    replayTrades?: ClassifiedTradeV1[];
+    replayCursorMs?: number;
+    replaySessionId?: string;
+    replayPrecisionMode?: ReplayPrecisionMode;
+    replayPickStartBarMode?: boolean;
+    replayLoading?: boolean;
+    replayCoverageSummary?: string;
+    onPickReplayStartBar?: (timestampMs: number) => void;
     onActiveToolChange: (tool: ChartTool) => void;
     onOpenAmtGuide?: () => void;
     selectedDrawing?: DrawingObject | null;
@@ -335,6 +376,15 @@ export default function MarketStructureChart({
     keepDrawing = false,
     timeframe,
     replayActive,
+    replayBars,
+    replayTrades,
+    replayCursorMs,
+    replaySessionId,
+    replayPrecisionMode = 'BAR_ONLY',
+    replayPickStartBarMode = false,
+    replayLoading = false,
+    replayCoverageSummary,
+    onPickReplayStartBar,
     onActiveToolChange,
     onOpenAmtGuide,
     onSelectedDrawingChange,
@@ -506,11 +556,20 @@ export default function MarketStructureChart({
     const [onChartFlowOpacity, setOnChartFlowOpacity] = useState(85);
     const [syncedHoverPrice, setSyncedHoverPrice] = useState<number | null>(null);
     const [syncedHoverTime, setSyncedHoverTime] = useState<number | null>(null);
+    const [sharedCrosshairTimeSec, setSharedCrosshairTimeSec] = useState<number | null>(null);
+    const [crosshairFromLowerPane, setCrosshairFromLowerPane] = useState<boolean>(false);
+    const [visibleTimeBounds, setVisibleTimeBounds] = useState<{ fromSec: number; toSec: number } | null>(null);
+    const [workspaceHeight, setWorkspaceHeight] = useState<number>(640);
+    const [studyHidden, setStudyHidden] = useState<boolean>(false);
+    const [studyMaximized, setStudyMaximized] = useState<boolean>(false);
+    const [studySettings, setStudySettings] = useState<LowerStudySettings>(() => loadPersistedStudySettings());
     const [visibleLogicalRangeState, setVisibleLogicalRangeState] = useState<{ from: number; to: number } | null>(null);
     const [leftPaneWidthPercent, setLeftPaneWidthPercent] = useState<number>(42);
     const [isResizingLeftPane, setIsResizingLeftPane] = useState<boolean>(false);
-    const [cvdAnchor, setCvdAnchor] = useState<CvdAnchorOption>('AUTO');
-    const [cvdSourceMode, setCvdSourceMode] = useState<CvdSourceMode>('HISTORICAL');
+    const [cvdAnchor, setCvdAnchor] = useState<CvdAnchorOption>(() => loadPersistedStudySettings().cvdAnchor);
+    const [cvdSourceMode, setCvdSourceMode] = useState<CvdSourceMode>(() => loadPersistedStudySettings().cvdSourceMode);
+    const lowerCrosshairRafRef = useRef<number | null>(null);
+    const rangeBoundsRafRef = useRef<number | null>(null);
     const [liquidityDensityMode, setLiquidityDensityMode] = useState<LiquidityDensityMode>('FOCUSED');
     const [cvdResetMarkers, setCvdResetMarkers] = useState<Array<{ time: number; x: number }>>([]);
     const [profileQueryRange, setProfileQueryRange] = useState<{ startTimeSeconds: number; endTimeSeconds: number; displayBarSeconds: number } | null>(null);
@@ -760,23 +819,49 @@ export default function MarketStructureChart({
         })),
     );
 
+    const handleUpdateStudySettings = useCallback((next: LowerStudySettings) => {
+        setStudySettings(next);
+        setCvdAnchor(next.cvdAnchor);
+        setCvdSourceMode(next.cvdSourceMode);
+        savePersistedStudySettings(next);
+    }, []);
+
     const handleResizeStudyPane = useCallback((nextHeight: number) => {
         const containerHeight = workspaceContainerRef.current?.clientHeight;
+        if (studyMaximized) setStudyMaximized(false);
         const clamped = clampStudyPaneHeight(nextHeight, containerHeight);
         setStudyPaneHeight(clamped);
         writePersistedStudyPaneHeight(clamped);
+    }, [studyMaximized]);
+
+    useEffect(() => {
+        const el = workspaceContainerRef.current;
+        if (!el || typeof ResizeObserver === 'undefined') return;
+        const measure = () => {
+            if (el.clientHeight > 0) setWorkspaceHeight(el.clientHeight);
+        };
+        const ro = new ResizeObserver(measure);
+        ro.observe(el);
+        measure();
+        return () => ro.disconnect();
     }, []);
 
     const summary = data.summary as unknown as Record<string, unknown>;
     const keyLevels = (data.keyLevels || {}) as unknown as Record<string, unknown>;
-    const spot = numeric(data.spotPrice, numeric(summary.spotPrice, 68_000)) ?? 68_000;
+    const liveSpotFallback = numeric(data.spotPrice, numeric(summary.spotPrice, 68_000)) ?? 68_000;
+    const spot = replayActive && replayBars && replayBars.length > 0
+        ? replayBars[replayBars.length - 1].close
+        : liveSpotFallback;
     const demoBars = useMemo(
         () => (dataMode === 'DEMO' ? createDemoMarketBars(spot, 1_200, TIMEFRAME_SECONDS[timeframe]) : []),
         [dataMode, spot, timeframe],
     );
     const liveBars = marketFeed.candles as unknown as DemoMarketBar[];
     const allBars = dataMode === 'DEMO' ? demoBars : liveBars;
-    const bars = useMemo(() => replayActive ? allBars.slice(0, Math.max(1, allBars.length - 32)) : allBars, [allBars, replayActive]);
+    const bars = useMemo(
+        () => (replayActive ? ((replayBars ?? []) as unknown as DemoMarketBar[]) : allBars),
+        [allBars, replayActive, replayBars],
+    );
     const barTimes = useMemo(() => {
         const len = bars.length;
         const first = len > 0 ? Number(bars[0].time) : 0;
@@ -795,18 +880,19 @@ export default function MarketStructureChart({
         if (timeframe === '4H') return 'UTC_WEEK';
         return 'UTC_DAY';
     }, [cvdAnchor, timeframe]);
-    const hasTrueCvd = dataMode === 'LIVE'
+    const hasTrueCvd = !replayActive
+        && dataMode === 'LIVE'
         && trueFlowSnapshot !== null
         && trueFlowSnapshot !== undefined
         && trueFlowSnapshot.interval === timeframe.toLowerCase()
         && trueFlowSnapshot.cvdSegments.length > 0;
     const useCapturedCvdInPane = hasTrueCvd && cvdSourceMode === 'CAPTURED';
     const cvdBars = useMemo<FlowCvdPoint[]>(() => {
-        if (dataMode === 'DEMO') return createDemoCvd(bars).map((bar, index) => ({ ...bar, reset: index === 0 }));
+        if (!replayActive && dataMode === 'DEMO') return createDemoCvd(bars).map((bar, index) => ({ ...bar, reset: index === 0 }));
         if (useCapturedCvdInPane && trueFlowSnapshot) {
             return projectCapturedCvdToChartTimes(bars.map((bar) => bar.time), trueFlowSnapshot);
         }
-        const sig = `${dataMode}:${resolvedCvdAnchor}:${useCapturedCvdInPane}`;
+        const sig = `${dataMode}:${replayActive ? 'REPLAY' : 'LIVE'}:${resolvedCvdAnchor}:${useCapturedCvdInPane}`;
         const len = bars.length;
         const first = len > 0 ? Number(bars[0].time) : 0;
         const last = len > 0 ? Number(bars[len - 1].time) : 0;
@@ -837,14 +923,17 @@ export default function MarketStructureChart({
         return built;
     }, [bars, dataMode, resolvedCvdAnchor, trueFlowSnapshot, useCapturedCvdInPane]);
     const deltaBars = useMemo(() => {
-        if (dataMode === 'DEMO') {
+        const alpha = Math.max(0.15, Math.min(1, studySettings.style.opacityPct / 100));
+        const upBarColor = studyHexToRgba(studySettings.style.upColor, alpha);
+        const downBarColor = studyHexToRgba(studySettings.style.downColor, alpha);
+        if (!replayActive && dataMode === 'DEMO') {
             return cvdBars.filter(isCvdBar).map((bar) => ({
                 time: bar.time,
                 value: bar.close - bar.open,
-                color: bar.close >= bar.open ? 'rgba(39, 211, 170, 0.8)' : 'rgba(239, 93, 115, 0.8)',
+                color: bar.close >= bar.open ? upBarColor : downBarColor,
             }));
         }
-        const sig = `${dataMode}`;
+        const sig = `${dataMode}:${replayActive ? 'REPLAY' : 'LIVE'}:${upBarColor}:${downBarColor}`;
         const len = bars.length;
         const first = len > 0 ? Number(bars[0].time) : 0;
         const last = len > 0 ? Number(bars[len - 1].time) : 0;
@@ -855,15 +944,18 @@ export default function MarketStructureChart({
             next[len - 1] = {
                 time: bars[len - 1].time,
                 value: delta,
-                color: delta >= 0 ? 'rgba(39, 211, 170, 0.8)' : 'rgba(239, 93, 115, 0.8)',
+                color: delta >= 0 ? upBarColor : downBarColor,
             };
             cache.data = next;
             return next;
         }
-        const built = buildDeltaHistogram(bars) as Array<{ time: DemoMarketBar['time']; value: number; color: string }>;
+        const built = (buildDeltaHistogram(bars) as Array<{ time: DemoMarketBar['time']; value: number; color: string }>).map((point) => ({
+            ...point,
+            color: point.value >= 0 ? upBarColor : downBarColor,
+        }));
         deltaCacheRef.current = { sig, first, last, len, data: built };
         return built;
-    }, [bars, cvdBars, dataMode]);
+    }, [bars, cvdBars, dataMode, studySettings.style.downColor, studySettings.style.opacityPct, studySettings.style.upColor]);
     const liquidityLevels = useMemo(() => selectLiquidityLevels(marketFeed.book), [marketFeed.book]);
     const rangeStartIndex = range ? nearestBarIndex(bars, range.startTime) : 0;
     const rangeEndIndex = range ? nearestBarIndex(bars, range.endTime) : Math.max(0, bars.length - 1);
@@ -1047,9 +1139,9 @@ export default function MarketStructureChart({
         return () => clearTimeout(timer);
     }, [bars.length, dataMode, dragTarget, selectedEndTime, selectedStartTime, timeframe]);
 
-    const intrabarProfile = useBinanceVolumeProfile(profileQueryRange, dataMode === 'LIVE', marketVenue);
+    const intrabarProfile = useBinanceVolumeProfile(profileQueryRange, dataMode === 'LIVE' && !replayActive, marketVenue);
     const intrabarProfileBars = useMemo<DemoMarketBar[]>(() => intrabarProfile.candles.map((bar) => ({ ...bar, time: bar.time as DemoMarketBar['time'] })), [intrabarProfile.candles]);
-    const profileSourceBars = dataMode === 'LIVE' && intrabarProfileBars.length ? intrabarProfileBars : bars;
+    const profileSourceBars = !replayActive && dataMode === 'LIVE' && intrabarProfileBars.length ? intrabarProfileBars : bars;
     const profileSourceStart = profileSourceBars === bars ? profileStartIndex : 0;
     const profileSourceEnd = profileSourceBars === bars ? profileEndIndex : Math.max(0, profileSourceBars.length - 1);
     const profile = useMemo(
@@ -1167,14 +1259,14 @@ export default function MarketStructureChart({
     const charmHedgeFlowVal = numeric(summary.charmHedgeFlowUsdPerDay, -(numeric(summary.totalCharmExposure, 0) ?? 0)) ?? 0;
     const localPinActive = !positiveGamma && (localSpotGexVal >= 0 || charmHedgeFlowVal > 10_000_000);
 
-    const optionsDegraded = dataMode === 'LIVE' && data.dataMode !== 'LIVE';
+    const optionsDegraded = (dataMode === 'LIVE' && data.dataMode !== 'LIVE') || (replayActive && (data.keyContracts?.length ?? 0) === 0);
     const aoiLevels = useMemo(
         () =>
             buildDeduplicatedAoiLevels({
                 callWall: optionsDegraded ? undefined : callWall,
                 putWall: optionsDegraded ? undefined : putWall,
-                upper1Sigma: ivWallSnapshot.upper1Sigma,
-                lower1Sigma: ivWallSnapshot.lower1Sigma,
+                upper1Sigma: optionsDegraded ? undefined : ivWallSnapshot.upper1Sigma,
+                lower1Sigma: optionsDegraded ? undefined : ivWallSnapshot.lower1Sigma,
                 vah: profileLevels?.vah,
                 val: profileLevels?.val,
                 spot,
@@ -1554,6 +1646,18 @@ export default function MarketStructureChart({
             if (!isDraggingChartRef.current) {
                 scheduleOverlayUpdate();
             }
+            if (rangeValue && rangeBoundsRafRef.current === null) {
+                rangeBoundsRafRef.current = requestAnimationFrame(() => {
+                    rangeBoundsRafRef.current = null;
+                    const curTimes = barsRef.current.map((b) => Number(b.time));
+                    const curTfSec = TIMEFRAME_SECONDS[timeframe];
+                    const fromSec = logicalIndexToTime(curTimes, rangeValue.from, curTfSec);
+                    const toSec = logicalIndexToTime(curTimes, rangeValue.to, curTfSec);
+                    if (fromSec !== null && toSec !== null) {
+                        setVisibleTimeBounds({ fromSec, toSec });
+                    }
+                });
+            }
             const flowChart = cvdChartRef.current ?? deltaChartRef.current;
             if (rangeValue && flowChart && !rangeSyncRef.current) {
                 rangeSyncRef.current = true;
@@ -1579,6 +1683,15 @@ export default function MarketStructureChart({
             }
             if (chartSurfaceRef.current) chartSurfaceRef.current.dataset.crosshairTime = activeTime ? String(activeTime) : '';
             if (orderFlowPaneRef.current) orderFlowPaneRef.current.dataset.crosshairTime = activeTime ? String(activeTime) : '';
+
+            if (!crosshairSyncRef.current && lowerCrosshairRafRef.current === null) {
+                const syncedTime = param.time ? Number(param.time) : null;
+                lowerCrosshairRafRef.current = requestAnimationFrame(() => {
+                    lowerCrosshairRafRef.current = null;
+                    setCrosshairFromLowerPane(false);
+                    setSharedCrosshairTimeSec(syncedTime);
+                });
+            }
 
             if (showLeftExecutionPaneRef.current && pendingHoverRafRef.current === null) {
                 pendingHoverRafRef.current = requestAnimationFrame(() => {
@@ -1698,7 +1811,13 @@ export default function MarketStructureChart({
             wickDownColor: palette.bear,
             priceLineColor: palette.bull,
         });
-    }, [theme, hasEverHydrated, studyPaneOpen, activeOrderFlowStudy]);
+        cvdSeriesRef.current?.applyOptions({
+            upColor: studySettings.style.upColor,
+            downColor: studySettings.style.downColor,
+            wickUpColor: studySettings.style.upColor,
+            wickDownColor: studySettings.style.downColor,
+        });
+    }, [theme, hasEverHydrated, studyPaneOpen, activeOrderFlowStudy, studySettings.style.upColor, studySettings.style.downColor]);
 
     useEffect(() => {
         const chart = priceChartRef.current;
@@ -1854,10 +1973,10 @@ export default function MarketStructureChart({
         const candleHigh = Math.max(...recentBars.map((bar) => bar.high));
         let lowBound: number;
         let highBound: number;
-        if (priceScaleFit === 'INCLUDE_WALLS') {
-            const visibleLevels = [callWall, putWall, gammaFlip, maxPain, ...secondaryLevels.map((level) => level.price)];
-            lowBound = Math.min(candleLow, ...visibleLevels) * 0.998;
-            highBound = Math.max(candleHigh, ...visibleLevels) * 1.002;
+        if (!optionsDegraded && priceScaleFit === 'INCLUDE_WALLS') {
+            const visibleLevels = [callWall, putWall, gammaFlip, maxPain, ...secondaryLevels.map((level) => level.price)].filter((lvl) => Number.isFinite(lvl) && lvl > 0);
+            lowBound = visibleLevels.length ? Math.min(candleLow, ...visibleLevels) * 0.998 : candleLow * 0.999;
+            highBound = visibleLevels.length ? Math.max(candleHigh, ...visibleLevels) * 1.002 : candleHigh * 1.001;
         } else {
             lowBound = candleLow * 0.999;
             highBound = candleHigh * 1.001;
@@ -1884,6 +2003,12 @@ export default function MarketStructureChart({
         if (!candles) return;
         priceLinesRef.current.forEach((line) => candles.removePriceLine(line));
         const lines: IPriceLine[] = [];
+
+        if (optionsDegraded) {
+            priceLinesRef.current = lines;
+            requestAnimationFrame(() => updateOverlayRef.current());
+            return;
+        }
 
         if (ivWallsOnlyMode) {
             // Focus preset: render ONLY crisp IV Call/Put Walls & 1σ Expected Move Envelope
@@ -1963,7 +2088,7 @@ export default function MarketStructureChart({
         const dvolLower = dvolLowerSeriesRef.current;
         const currentBars = barsRef.current;
         if (!callSeries || !putSeries || !dvolUpper || !dvolLower || !currentBars.length) return;
-        const shouldShow = (showHistoricalIvWalls || ivWallsOnlyMode) && ivHistory;
+        const shouldShow = !optionsDegraded && (showHistoricalIvWalls || ivWallsOnlyMode) && ivHistory;
         if (!shouldShow || !ivHistory) {
             callSeries.setData([]);
             putSeries.setData([]);
@@ -2411,14 +2536,19 @@ export default function MarketStructureChart({
             if (!main || !candles || crosshairSyncRef.current) return;
             if (!param.time) {
                 main.clearCrosshairPosition();
+                setCrosshairFromLowerPane(false);
+                setSharedCrosshairTimeSec(null);
                 return;
             }
-            const bar = findByTime(barsRef.current, Number(param.time));
+            const targetSec = Number(param.time);
+            const bar = findByTime(barsRef.current, targetSec);
             if (!bar) return;
             crosshairSyncRef.current = true;
             main.setCrosshairPosition(bar.close, param.time, candles);
             if (chartSurfaceRef.current) chartSurfaceRef.current.dataset.crosshairTime = String(param.time);
             if (orderFlowPaneRef.current) orderFlowPaneRef.current.dataset.crosshairTime = String(param.time);
+            setCrosshairFromLowerPane(true);
+            setSharedCrosshairTimeSec(targetSec);
             queueMicrotask(() => { crosshairSyncRef.current = false; });
         };
 
@@ -2431,8 +2561,13 @@ export default function MarketStructureChart({
                 timeScale: { ...chartOptions.timeScale, borderColor: palette.border, visible: true },
             });
             const series = chart.addSeries(CandlestickSeries, {
-                upColor: '#27d3aa', downColor: '#ef5d73', borderVisible: false,
-                wickUpColor: '#27d3aa', wickDownColor: '#ef5d73', priceLineVisible: false, lastValueVisible: true,
+                upColor: studySettings.style.upColor,
+                downColor: studySettings.style.downColor,
+                borderVisible: false,
+                wickUpColor: studySettings.style.upColor,
+                wickDownColor: studySettings.style.downColor,
+                priceLineVisible: false,
+                lastValueVisible: true,
             });
             series.setData(cvdBarsRef.current);
             previousCvdCountRef.current = cvdBarsRef.current.length;
@@ -2580,7 +2715,7 @@ export default function MarketStructureChart({
     useEffect(() => {
         const chart = priceChartRef.current;
         const preservedRange = lastKnownLogicalRangeRef.current ?? chart?.timeScale().getVisibleLogicalRange() ?? null;
-        const lowerPaneOwnsTimeAxis = studyPaneOpen && (activeOrderFlowStudy === 'CVD' || activeOrderFlowStudy === 'DELTA');
+        const lowerPaneOwnsTimeAxis = studyPaneOpen;
         if (chart) {
             rangeSyncRef.current = true;
             chart.applyOptions({
@@ -2588,6 +2723,13 @@ export default function MarketStructureChart({
             });
             if (preservedRange) {
                 chart.timeScale().setVisibleLogicalRange(preservedRange);
+                const curTimes = barsRef.current.map((b) => Number(b.time));
+                const curTfSec = TIMEFRAME_SECONDS[timeframe];
+                const fromSec = logicalIndexToTime(curTimes, preservedRange.from, curTfSec);
+                const toSec = logicalIndexToTime(curTimes, preservedRange.to, curTfSec);
+                if (fromSec !== null && toSec !== null) {
+                    setVisibleTimeBounds({ fromSec, toSec });
+                }
             }
             queueMicrotask(() => { rangeSyncRef.current = false; });
         }
@@ -3068,16 +3210,24 @@ export default function MarketStructureChart({
         return out;
     }, [avwapSettings.anchorMode, chartLayers.avwap, drawings, multiBandAvwap, profile, profileLevels, selectedAmtLevelId, selectedDrawingId, vpApproachMode]);
 
+    const causalReplayTrades = useMemo(() => {
+        if (!replayActive) return aggregateTradeFeed?.trades ?? [];
+        const raw = replayTrades ?? [];
+        if (replayCursorMs === undefined) return raw;
+        return raw.filter((t) => t.tradeTime <= replayCursorMs);
+    }, [aggregateTradeFeed?.trades, replayActive, replayCursorMs, replayTrades]);
+
     const amtAnalyzer = useAmtAnalyzer({
         venue: marketVenue,
         levels: amtInputLevels,
         selectedLevelId: selectedAmtLevelId,
-        closedBars: marketFeed.candles,
-        trades: aggregateTradeFeed?.trades ?? [],
-        topBook: liquidityFeed.topBook,
-        sequenceState: liquidityFeed.sequence.state,
-        resyncRequired: liquidityFeed.resyncRequired,
-        tradeConnected: Boolean(aggregateTradeFeed?.connected),
+        closedBars: replayActive ? (bars as unknown as BinanceMarketBar[]) : marketFeed.candles,
+        trades: causalReplayTrades,
+        topBook: replayActive ? null : liquidityFeed.topBook,
+        sequenceState: replayActive ? 'OFFLINE' : liquidityFeed.sequence.state,
+        resyncRequired: replayActive ? false : liquidityFeed.resyncRequired,
+        tradeConnected: replayActive ? replayPrecisionMode === 'TRADE' : Boolean(aggregateTradeFeed?.connected),
+        resetKey: replayActive ? `replay:${replaySessionId ?? 'default'}` : 'LIVE',
     });
 
     const handleSelectVpApproach = useCallback((mode: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD') => {
@@ -3200,6 +3350,14 @@ export default function MarketStructureChart({
     }, []);
 
     function handleDrawing(event: React.PointerEvent<HTMLDivElement>) {
+        if (replayPickStartBarMode && onPickReplayStartBar) {
+            const point = drawingPointFromClient(event.clientX, event.clientY);
+            if (point) {
+                onPickReplayStartBar(point.time * 1000);
+                setDrawingStatus(`Replay cursor moved to ${new Date(point.time * 1000).toISOString().slice(0, 19)} UTC`);
+            }
+            return;
+        }
         if (activeTool === 'cursor') return;
         const point = drawingPointFromClient(event.clientX, event.clientY);
         if (!point) return;
@@ -3240,7 +3398,7 @@ export default function MarketStructureChart({
             return;
         }
 
-        if (tool === 'horizontal' || tool === 'vertical' || tool === 'text') {
+        if (tool === 'horizontal' || tool === 'horizontal-ray' || tool === 'vertical' || tool === 'text') {
             const newDrawing = createDrawing(crypto.randomUUID(), tool, [point]);
             setDrawings((current) => {
                 const next = [...current, newDrawing];
@@ -3266,10 +3424,23 @@ export default function MarketStructureChart({
             return;
         }
 
+        if (tool === 'parallel-channel' && drawingDraft.points.length === 2) {
+            setDrawingDraft({
+                ...drawingDraft,
+                points: [drawingDraft.points[0], point, point],
+            });
+            setDrawingStatus('Move cursor and click to set channel width');
+            return;
+        }
+
+        const finalizedPoints =
+            tool === 'parallel-channel' && drawingDraft.points.length === 3
+                ? [drawingDraft.points[0], drawingDraft.points[1], point]
+                : [drawingDraft.points[0], point];
         const newDrawing: DrawingObject = {
             ...drawingDraft,
             id: crypto.randomUUID(),
-            points: [drawingDraft.points[0], point],
+            points: finalizedPoints,
         };
         setDrawings((current) => {
             const next = [...current, newDrawing];
@@ -3277,7 +3448,7 @@ export default function MarketStructureChart({
             return next;
         });
         setDrawingDraft(null);
-        setSelectedDrawingId(tool === 'rectangle' ? newDrawing.id : null);
+        setSelectedDrawingId(tool === 'rectangle' || tool === 'parallel-channel' ? newDrawing.id : null);
         setSelectedObject(null);
         setLastDeletedDrawing(null);
         setDrawingStatus(`${drawingLabel(tool)} added`);
@@ -3289,7 +3460,13 @@ export default function MarketStructureChart({
         if (!drawingDraft) return;
         const point = drawingPointFromClient(event.clientX, event.clientY);
         if (!point) return;
-        setDrawingDraft((current) => current ? { ...current, points: [current.points[0], point] } : null);
+        setDrawingDraft((current) => {
+            if (!current) return null;
+            if (current.points.length >= 3) {
+                return { ...current, points: [current.points[0], current.points[1], point] };
+            }
+            return { ...current, points: [current.points[0], point] };
+        });
     }
 
     function beginDrawingDrag(event: React.PointerEvent<SVGElement>, drawingId: string, target: DrawingDragTarget) {
@@ -3597,12 +3774,76 @@ export default function MarketStructureChart({
         ? constrainToolbarPosition(selectedDrawingAnchor, overlayLayout)
         : { left: 0, top: 0 };
     const showLeftExecutionPane = false;
+    const sharedTimeToX = useCallback((timeSec: number): number | null => {
+        const chart = priceChartRef.current;
+        if (!chart || !barsRef.current.length || !Number.isFinite(timeSec)) return null;
+        const curTimes = barsRef.current.map((b) => Number(b.time));
+        const tfSec = TIMEFRAME_SECONDS[timeframe];
+        const logical = timeToLogicalIndex(curTimes, timeSec, tfSec);
+        if (logical !== null) {
+            const coord = chart.timeScale().logicalToCoordinate(logical as any);
+            if (coord !== null && Number.isFinite(Number(coord))) return Number(coord);
+        }
+        const direct = chart.timeScale().timeToCoordinate(timeSec as DemoMarketBar['time']);
+        return direct === null ? null : Number(direct);
+    }, [timeframe]);
+
+    const sharedXToTimeSec = useCallback((xPx: number): number | null => {
+        const chart = priceChartRef.current;
+        if (!chart || !barsRef.current.length || !Number.isFinite(xPx)) return null;
+        const logical = chart.timeScale().coordinateToLogical(xPx as any);
+        if (logical === null || !Number.isFinite(Number(logical))) return null;
+        const curTimes = barsRef.current.map((b) => Number(b.time));
+        return logicalIndexToTime(curTimes, Number(logical), TIMEFRAME_SECONDS[timeframe]);
+    }, [timeframe]);
+
+    const priceAtTimeSec = useCallback((timeSec: number): number | null => {
+        const bar = findByTime(barsRef.current, Math.floor(timeSec));
+        if (bar) return bar.close;
+        const list = barsRef.current;
+        for (let i = list.length - 1; i >= 0; i--) {
+            if (Number(list[i].time) <= timeSec) return list[i].close;
+        }
+        return list[0]?.close ?? null;
+    }, []);
+
+    const handleHoverTimeFromLowerPane = useCallback((timeSec: number | null) => {
+        const main = priceChartRef.current;
+        const candles = priceSeriesRef.current;
+        if (!main || !candles) return;
+        if (timeSec === null) {
+            crosshairSyncRef.current = true;
+            main.clearCrosshairPosition();
+            setCrosshairFromLowerPane(false);
+            setSharedCrosshairTimeSec(null);
+            if (chartSurfaceRef.current) chartSurfaceRef.current.dataset.crosshairTime = '';
+            if (orderFlowPaneRef.current) orderFlowPaneRef.current.dataset.crosshairTime = '';
+            queueMicrotask(() => { crosshairSyncRef.current = false; });
+            return;
+        }
+        const clampedSec = Math.floor(timeSec);
+        const nearestBar = findByTime(barsRef.current, clampedSec);
+        const nearestPrice = priceAtTimeSec(clampedSec);
+        crosshairSyncRef.current = true;
+        if (nearestBar) {
+            main.setCrosshairPosition(nearestBar.close, nearestBar.time as any, candles);
+        } else if (nearestPrice !== null) {
+            const fallbackBar = barsRef.current.at(-1);
+            if (fallbackBar) main.setCrosshairPosition(nearestPrice, fallbackBar.time as any, candles);
+        }
+        if (chartSurfaceRef.current) chartSurfaceRef.current.dataset.crosshairTime = String(clampedSec);
+        if (orderFlowPaneRef.current) orderFlowPaneRef.current.dataset.crosshairTime = String(clampedSec);
+        setCrosshairFromLowerPane(true);
+        setSharedCrosshairTimeSec(clampedSec);
+        queueMicrotask(() => { crosshairSyncRef.current = false; });
+    }, [priceAtTimeSec]);
+
     showLeftExecutionPaneRef.current = false;
 
     return (
         <div ref={workspaceContainerRef} className="flex h-full min-h-0 flex-col bg-[#080d14]">
             <div
-                className="relative flex min-h-[240px] flex-1 overflow-hidden"
+                className="relative flex min-h-[180px] flex-1 overflow-hidden"
                 onPointerMove={(event) => {
                     if (!isResizingLeftPane || !workspaceContainerRef.current) return;
                     const rect = workspaceRectRef.current;
@@ -3789,6 +4030,7 @@ export default function MarketStructureChart({
                         dataSource={amtAnalyzer.dataSource}
                         onSelectLevel={(levelId) => setSelectedAmtLevelId(levelId)}
                         onOpenGuide={onOpenAmtGuide}
+                        replayCursorMs={replayActive ? replayCursorMs : undefined}
                     />
                 )}
 
@@ -4705,10 +4947,10 @@ export default function MarketStructureChart({
                 </div>}
                 {lastDeletedDrawing && <div className="absolute bottom-3 left-3 z-50 flex items-center gap-2 rounded border border-[#33445a] bg-[#0b121c] px-2 py-1.5 text-[9px] text-zinc-300 shadow-lg" role="status"><span>Drawing removed</span><button type="button" onClick={restoreLastDeletedDrawing} className="flex items-center gap-1 rounded px-1.5 py-1 font-semibold text-cyan-300 hover:bg-white/5"><Undo2 className="size-3" />Undo</button></div>}
                 <div
-                    className={cn('absolute inset-0 z-40', activeTool === 'cursor' ? 'pointer-events-none' : 'cursor-crosshair')}
+                    className={cn('absolute inset-0 z-40', activeTool === 'cursor' && !replayPickStartBarMode ? 'pointer-events-none' : 'cursor-crosshair')}
                     onPointerDown={handleDrawing}
                     onPointerMove={handleDrawingPointerMove}
-                    aria-hidden={activeTool === 'cursor'}
+                    aria-hidden={activeTool === 'cursor' && !replayPickStartBarMode}
                 />
                 <span className="sr-only" aria-live="polite">{drawingStatus}</span>
                 <FootprintCandleInspector bar={inspectedFootprintBar} onClose={() => setInspectedFootprintBar(null)} />
@@ -4730,7 +4972,27 @@ export default function MarketStructureChart({
                     <JumpToLatestIcon className="size-3.5" />
                     {isAwayFromLatest && <span>Latest</span>}
                 </button>
-                {replayActive && <div className="absolute bottom-10 left-3 z-40 rounded border border-amber-400/35 bg-[#181307]/90 px-2 py-1 text-[9px] font-bold text-amber-300">REPLAY PAUSED · HISTORICAL {dataMode}</div>}
+                {crosshairFromLowerPane && sharedCrosshairTimeSec !== null && (() => {
+                    const hx = sharedTimeToX(sharedCrosshairTimeSec);
+                    if (hx === null || hx < 0 || hx > (overlayLayout.width || 1800)) return null;
+                    return (
+                        <div
+                            data-testid="synced-price-crosshair-line"
+                            style={{ left: Math.round(hx) }}
+                            className="pointer-events-none absolute inset-y-0 z-30 w-px border-l border-dashed border-[var(--text-primary)]/55"
+                        />
+                    );
+                })()}
+                {replayActive && (
+                    <div
+                        data-testid="replay-chart-badge"
+                        className="absolute bottom-10 left-3 z-40 rounded border border-amber-400/35 bg-[#181307]/90 px-2 py-1 text-[11px] font-medium text-amber-200"
+                    >
+                        {replayLoading
+                            ? 'LOADING HISTORICAL REPLAY...'
+                            : replayCoverageSummary ?? `REPLAY · ${getVenueDisplayLabel(marketVenue)} · ${replayPrecisionMode}`}
+                    </div>
+                )}
             </div>
             </div>
 
@@ -4741,6 +5003,8 @@ export default function MarketStructureChart({
                     deltaHostRef={deltaHostRef}
                     activeStudy={activeOrderFlowStudy}
                     dataMode={dataMode}
+                    timeframe={timeframe}
+                    workspaceHeight={workspaceHeight}
                     marketFeed={marketFeed}
                     liquidityLevels={liquidityLevels}
                     lastCvd={lastCvd}
@@ -4750,15 +5014,37 @@ export default function MarketStructureChart({
                     cvdResetMarkers={cvdResetMarkers}
                     paneHeight={studyPaneHeight}
                     maxPaneHeight={STUDY_PANE_MAX_HEIGHT}
-                    onCvdAnchorChange={setCvdAnchor}
+                    onCvdAnchorChange={(nextAnchor) => {
+                        setCvdAnchor(nextAnchor);
+                        handleUpdateStudySettings({ ...studySettings, cvdAnchor: nextAnchor });
+                    }}
                     cvdSourceMode={cvdSourceMode}
-                    onCvdSourceModeChange={setCvdSourceMode}
+                    onCvdSourceModeChange={(nextSource) => {
+                        setCvdSourceMode(nextSource);
+                        handleUpdateStudySettings({ ...studySettings, cvdSourceMode: nextSource });
+                    }}
+                    studySettings={studySettings}
+                    onStudySettingsChange={handleUpdateStudySettings}
+                    studyHidden={studyHidden}
+                    onToggleStudyHidden={() => setStudyHidden((v) => !v)}
+                    isMaximized={studyMaximized}
+                    onToggleMaximize={() => setStudyMaximized((v) => !v)}
+                    onCollapsePane={() => setStudyPaneOpen(false)}
                     onResizeHeight={handleResizeStudyPane}
                     onResetChartAndObjects={resetChartViewAndObjects}
                     trueFlowSnapshot={hasTrueCvd ? trueFlowSnapshot : null}
                     netDrift={netDrift}
                     netDriftLoading={netDriftLoading}
                     theme={theme}
+                    timeToX={sharedTimeToX}
+                    xToTimeSec={sharedXToTimeSec}
+                    visibleTimeBounds={visibleTimeBounds}
+                    rightGutterPx={rightGutterPx}
+                    sharedCrosshairTimeSec={sharedCrosshairTimeSec}
+                    onHoverTimeSec={handleHoverTimeFromLowerPane}
+                    venueLabel={getVenueDisplayLabel(marketVenue)}
+                    priceAtTimeSec={priceAtTimeSec}
+                    replayCursorMs={replayActive ? replayCursorMs : undefined}
                 />
             )}
 

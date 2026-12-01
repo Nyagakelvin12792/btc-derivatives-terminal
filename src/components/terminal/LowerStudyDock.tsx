@@ -13,17 +13,15 @@ export interface StudyTabTransition {
     nextOpen: boolean;
 }
 
+/**
+ * Selecting CVD, Delta, or Net Drift always opens or retains that study.
+ * Collapse is exclusively handled by the dedicated collapse control.
+ */
 export function resolveStudyTabClick(
     clickedStudy: OrderFlowStudy,
-    activeStudy: OrderFlowStudy,
-    isOpen: boolean,
+    _activeStudy: OrderFlowStudy,
+    _isOpen: boolean,
 ): StudyTabTransition {
-    if (!isOpen) {
-        return { nextStudy: clickedStudy, nextOpen: true };
-    }
-    if (clickedStudy === activeStudy) {
-        return { nextStudy: clickedStudy, nextOpen: false };
-    }
     return { nextStudy: clickedStudy, nextOpen: true };
 }
 
@@ -53,6 +51,7 @@ export default function LowerStudyDock({
     onToggleOpen,
 }: LowerStudyDockProps) {
     const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+    const activeLabel = formatStudyTabLabel(activeStudy);
 
     function handleTabClick(study: OrderFlowStudy) {
         const transition = resolveStudyTabClick(study, activeStudy, studyPaneOpen);
@@ -81,7 +80,7 @@ export default function LowerStudyDock({
 
     return (
         <div
-            className="flex h-9 shrink-0 items-stretch justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1 pb-[env(safe-area-inset-bottom)]"
+            className="relative z-30 flex h-9 shrink-0 items-stretch justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 font-sans pb-[env(safe-area-inset-bottom)]"
             data-testid="order-flow-dock"
             data-pane-state={studyPaneOpen ? 'expanded' : 'collapsed'}
         >
@@ -108,9 +107,9 @@ export default function LowerStudyDock({
                             onClick={() => handleTabClick(study)}
                             onKeyDown={(event) => handleTabKeyDown(event, index)}
                             className={cn(
-                                'min-w-[68px] shrink-0 border-t-2 border-transparent px-2.5 text-[10px] font-semibold transition-colors hover:text-[var(--text-primary)] sm:min-w-20 sm:px-3 cursor-pointer',
-                                isSelected && 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]',
-                                isLastActiveWhenCollapsed && 'border-[var(--border-strong)] text-[var(--text-primary)]',
+                                'min-w-[72px] shrink-0 border-t-2 border-transparent px-3 text-[13px] font-medium transition-colors hover:text-[var(--text-primary)] sm:min-w-24 cursor-pointer',
+                                isSelected && 'border-[var(--accent)] bg-[var(--accent-soft)] font-semibold text-[var(--accent)]',
+                                isLastActiveWhenCollapsed && 'border-[var(--border-strong)] font-semibold text-[var(--text-primary)]',
                                 !isSelected && !isLastActiveWhenCollapsed && 'text-[var(--text-secondary)]',
                             )}
                         >
@@ -121,37 +120,38 @@ export default function LowerStudyDock({
             </div>
 
             <div className="ml-auto flex shrink-0 items-center gap-2 pl-2 pr-1">
-                <span className="hidden font-mono text-[9px] tabular-nums text-[var(--text-muted)] sm:inline">
+                <span className="hidden text-[12px] tabular-nums text-[var(--text-muted)] sm:inline">
                     {dataMode === 'LIVE'
                         ? `${historyBarCount.toLocaleString()} bars${historyLoading ? ' · loading history' : ''}`
-                        : 'demo series'}
+                        : 'Replay / Demo'}
                 </span>
-                <button
-                    type="button"
-                    aria-label={studyPaneOpen ? 'Collapse lower study pane' : 'Expand lower study pane'}
-                    aria-expanded={studyPaneOpen}
-                    aria-controls="order-flow-study-pane"
-                    data-testid="study-pane-collapse-button"
-                    onClick={() => onToggleOpen(!studyPaneOpen)}
-                    className={cn(
-                        'flex h-6 items-center gap-1 rounded border px-2 text-[9px] font-semibold transition-colors cursor-pointer',
-                        studyPaneOpen
-                            ? 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--accent)]/50'
-                            : 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--accent)]/15',
-                    )}
-                >
-                    {studyPaneOpen ? (
-                        <>
-                            <ChevronDown className="size-3" />
-                            <span>Collapse</span>
-                        </>
-                    ) : (
-                        <>
-                            <ChevronUp className="size-3" />
-                            <span>Expand</span>
-                        </>
-                    )}
-                </button>
+                {studyPaneOpen ? (
+                    <button
+                        type="button"
+                        aria-label="Collapse lower study pane"
+                        aria-expanded={true}
+                        aria-controls="order-flow-study-pane"
+                        data-testid="study-pane-collapse-button"
+                        onClick={() => onToggleOpen(false)}
+                        className="flex h-7 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)]/50 cursor-pointer"
+                    >
+                        <ChevronDown className="size-3.5" />
+                        <span>Collapse</span>
+                    </button>
+                ) : (
+                    <button
+                        type="button"
+                        aria-label={`Restore ${activeLabel} lower study pane`}
+                        aria-expanded={false}
+                        aria-controls="order-flow-study-pane"
+                        data-testid="study-pane-restore-button"
+                        onClick={() => onToggleOpen(true)}
+                        className="flex h-7 items-center gap-1 rounded border border-[var(--accent)]/50 bg-[var(--accent-soft)] px-2.5 text-[12px] font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/20 cursor-pointer"
+                    >
+                        <ChevronUp className="size-3.5" />
+                        <span>Restore {activeLabel}</span>
+                    </button>
+                )}
             </div>
         </div>
     );

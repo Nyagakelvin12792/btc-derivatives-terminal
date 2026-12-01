@@ -13,10 +13,16 @@ import {
     X,
 } from 'lucide-react';
 import { JevReticleIcon } from '../icons/TerminalIcons';
+import type { BinanceMarketBar } from '../../lib/binance/types';
 import type { BinanceMarketFeed } from '../../lib/binance/use-market-feed';
 import type { DeribitDteFilter } from '../../lib/deribit/dte-filter';
 import { useUx21Store } from '../../lib/dashboard/store';
-import { usePaperLedgerStore } from '../../lib/execution/paper-store';
+import {
+    activeLossFloorUsd,
+    computeAvailableRiskAndSize,
+    computeMarkEquityUsd,
+} from '../../lib/simulator/prop-firm-engine';
+import { usePropSimulatorStore } from '../../lib/simulator/use-prop-simulator-store';
 import { estimateBarDelta } from '../../lib/indicators/amt-delta-tape';
 import {
     buildDeduplicatedAoiLevels,
@@ -44,6 +50,12 @@ export interface JevAssistantInspectorProps {
     netDrift?: NetDriftSummaryV1 | null;
     dteFilter?: DeribitDteFilter;
     dataMode: 'LIVE' | 'DEMO' | 'DEGRADED';
+    replayActive?: boolean;
+    replayPaused?: boolean;
+    replayBars?: BinanceMarketBar[];
+    replayCursorMs?: number;
+    replaySessionId?: string;
+    onOpenSimulatorTicket?: () => void;
     onClose: () => void;
 }
 
@@ -54,22 +66,32 @@ export default function JevAssistantInspector({
     netDrift = null,
     dteFilter = 'ALL',
     dataMode,
+    replayActive = false,
+    replayPaused = false,
+    replayBars,
+    replayCursorMs,
+    replaySessionId,
+    onOpenSimulatorTicket,
     onClose,
 }: JevAssistantInspectorProps) {
     const setStrategyMarkers = useUx21Store((s) => s.setStrategyMarkers);
     const setShowStrategyMarkers = useUx21Store((s) => s.setShowStrategyMarkers);
 
-    const paperSnapshot = usePaperLedgerStore((s) => s.snapshot);
-    const lastActionMessage = usePaperLedgerStore((s) => s.lastActionMessage);
-    const openPosition = usePaperLedgerStore((s) => s.openPosition);
-    const closePositionAtMarket = usePaperLedgerStore((s) => s.closePositionAtMarket);
-    const moveStopToBreakeven = usePaperLedgerStore((s) => s.moveStopToBreakeven);
-    const resetAccount = usePaperLedgerStore((s) => s.resetAccount);
+    const activeEvaluation = usePropSimulatorStore((s) => s.activeEvaluation);
+    const simLastError = usePropSimulatorStore((s) => s.lastError);
+    const placeOrder = usePropSimulatorStore((s) => s.placeOrder);
+    const closePosition = usePropSimulatorStore((s) => s.closePosition);
+    const startNewEvaluation = usePropSimulatorStore((s) => s.startNewEvaluation);
 
     const [macroHandoff, setMacroHandoff] = useState<SvafOptionsHandoffV1 | null>(null);
-    const [tab, setTab] = useState<'ASSISTANT' | 'ZONES' | 'PAPER'>('ASSISTANT');
+    const [tab, setTab] = useState<'ASSISTANT' | 'HOW_JEV_DECIDES' | 'ZONES' | 'PAPER'>('ASSISTANT');
+    const [actionMessage, setActionMessage] = useState<string | null>(null);
 
     useEffect(() => {
+        if (replayActive) {
+            setMacroHandoff(null);
+            return;
+        }
         let active = true;
         fetch('/api/macro/svaf')
             .then((r) => (r.ok ? r.json() : null))
@@ -80,18 +102,26 @@ export default function JevAssistantInspector({
         return () => {
             active = false;
         };
-    }, []);
+    }, [replayActive]);
 
-    const latestCandleClose = marketFeed.candles.at(-1)?.close ?? 0;
+    const latestCandleClose = (replayActive ? replayBars?.at(-1)?.close : marketFeed.candles.at(-1)?.close) ?? 0;
     const spot =
-        dataMode === 'LIVE' && marketFeed.ticker && marketFeed.ticker.lastPrice > 0
-            ? marketFeed.ticker.lastPrice
-            : dataMode === 'LIVE' && latestCandleClose > 0
-              ? latestCandleClose
-              : data.spotPrice > 0
-                ? data.spotPrice
-                : 68_000;
+        replayActive && latestCandleClose > 0
+            ? latestCandleClose
+            : dataMode === 'LIVE' && marketFeed.ticker && marketFeed.ticker.lastPrice > 0
+              ? marketFeed.ticker.lastPrice
+              : dataMode === 'LIVE' && latestCandleClose > 0
+                ? latestCandleClose
+                : data.spotPrice > 0
+                  ? data.spotPrice
+                  : 68_000;
     const bars = useMemo<DemoMarketBar[]>(() => {
+        if (replayActive && replayBars && replayBars.length >= 2) {
+            return replayBars.slice(-120).map((b) => ({
+                ...b,
+                time: b.time as DemoMarketBar['time'],
+            }));
+        }
         if (dataMode === 'LIVE' && marketFeed.candles.length >= 24) {
             return marketFeed.candles.slice(-120).map((b) => ({
                 ...b,
@@ -99,7 +129,7 @@ export default function JevAssistantInspector({
             }));
         }
         return createDemoMarketBars(spot, 120, 3_600);
-    }, [dataMode, marketFeed.candles, spot]);
+    }, [dataMode, marketFeed.candles, replayActive, replayBars, spot]);
 
     const evaluation = useMemo(() => {
         const ivSnap = buildIvWallSnapshotFromContract(data, dteFilter);
@@ -264,48 +294,106 @@ export default function JevAssistantInspector({
     };
 
     const handlePlacePaperFromPlan = () => {
-        if (!result.tradePlan) return;
-        openPosition({
-            side: result.tradePlan.direction,
+        if (!result.tradePlan || spot <= 0) return;
+        const sizing = computeAvailableRiskAndSize({
+            evalState: activeEvaluation,
+            markPrice: spot,
             entryPrice: result.tradePlan.entryPrice,
             stopPrice: result.tradePlan.stopLoss,
-            tp1Price: result.tradePlan.tp1,
-            targetPrice: result.tradePlan.tp2,
-            strategyId: 'AMT_GEX_SVAF_UNIFIED_V1',
-            executionSource: 'MANUAL',
-            regimeTag: result.activeMode,
-            riskFraction: (result.tradePlan.suggestedRiskPct || 0.5) / 100,
+            requestedRiskPct: result.tradePlan.suggestedRiskPct || 0.5,
         });
+        if (sizing.recommendedQuantityBtc <= 0) {
+            setActionMessage('Insufficient prop simulator loss buffer for JEV staged risk.');
+            return;
+        }
+        placeOrder({
+            orderType: 'LIMIT',
+            side: result.tradePlan.direction,
+            quantityBtc: sizing.recommendedQuantityBtc,
+            marketPrice: spot,
+            limitOrStopPrice: result.tradePlan.entryPrice,
+            stopPrice: result.tradePlan.stopLoss,
+            targetPrice: result.tradePlan.tp2,
+            plannedRiskUsd: sizing.effectiveRiskUsd,
+            timeframe: '1H',
+            executionMode: replayActive ? 'REPLAY' : 'LIVE_PAPER',
+            sessionId: replayActive ? (replaySessionId ?? 'replay-default') : 'live-paper',
+            timestampMs: replayActive && replayCursorMs !== undefined ? replayCursorMs : Date.now(),
+            replayPaused: replayActive && replayPaused,
+            amtContext: {
+                amtEventType: result.verdict,
+                levelSource: 'JEV_PLAN',
+                levelLabel: result.tradePlan.modeLabel,
+                ruleVersion: 'AMT-GEX-SVAF-v1',
+                timeframe: '1H',
+            },
+        });
+        setActionMessage(`Staged ${result.tradePlan.direction} limit order ($${result.tradePlan.entryPrice.toFixed(1)}) into $10k Prop Simulator.`);
     };
 
     const handleQuickDemoPaper = (side: 'LONG' | 'SHORT') => {
+        if (spot <= 0) return;
         const stopDist = Math.max(250, evaluation.packet.amt.atr14 * 1.25);
-        openPosition({
-            side,
+        const stopPrice = side === 'LONG' ? spot - stopDist : spot + stopDist;
+        const targetPrice = side === 'LONG' ? spot + stopDist * 2.4 : spot - stopDist * 2.4;
+        const sizing = computeAvailableRiskAndSize({
+            evalState: activeEvaluation,
+            markPrice: spot,
             entryPrice: spot,
-            stopPrice: side === 'LONG' ? spot - stopDist : spot + stopDist,
-            tp1Price: side === 'LONG' ? spot + stopDist * 1.3 : spot - stopDist * 1.3,
-            targetPrice: side === 'LONG' ? spot + stopDist * 2.4 : spot - stopDist * 2.4,
-            strategyId: 'MANUAL_SPOT_TICKET',
-            executionSource: 'MANUAL',
-            regimeTag: evaluation.packet.options.gexRegime,
-            riskFraction: 0.005,
+            stopPrice,
+            requestedRiskPct: 0.5,
         });
+        if (sizing.recommendedQuantityBtc <= 0) {
+            setActionMessage('Risk buffer exhausted on current evaluation.');
+            return;
+        }
+        placeOrder({
+            orderType: 'MARKET',
+            side,
+            quantityBtc: sizing.recommendedQuantityBtc,
+            marketPrice: spot,
+            stopPrice,
+            targetPrice,
+            plannedRiskUsd: sizing.effectiveRiskUsd,
+            timeframe: '1H',
+            executionMode: replayActive ? 'REPLAY' : 'LIVE_PAPER',
+            sessionId: replayActive ? (replaySessionId ?? 'replay-default') : 'live-paper',
+            timestampMs: replayActive && replayCursorMs !== undefined ? replayCursorMs : Date.now(),
+            replayPaused: replayActive && replayPaused,
+            amtContext: {
+                amtEventType: 'MANUAL',
+                levelSource: 'JEV_QUICK',
+                levelLabel: `Spot ${side}`,
+                ruleVersion: 'AMT-GEX-SVAF-v1',
+                timeframe: '1H',
+            },
+        });
+        setActionMessage(
+            replayActive && replayPaused
+                ? `Queued ${side} Market order into Replay $10k Simulator (fills on resume).`
+                : `Executed ${side} Market order (${sizing.recommendedQuantityBtc} BTC) in $10k Simulator.`,
+        );
     };
 
+    const simEquity = computeMarkEquityUsd(activeEvaluation, spot);
+    const simFloor = activeLossFloorUsd(activeEvaluation);
+    const simBuffer = Math.max(0, simEquity - simFloor);
+    const optionsUnavailable = replayActive && (data.keyContracts?.length ?? 0) === 0;
+    const macroUnavailable = replayActive || !macroHandoff;
+
     return (
-        <aside className="w-full lg:w-[340px] shrink-0 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] flex flex-col font-sans overflow-hidden">
+        <aside className="w-full lg:w-[348px] shrink-0 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] flex flex-col font-sans overflow-hidden">
             {/* Header */}
             <div className="flex items-center justify-between px-3 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
                 <div className="flex items-center gap-2">
                     <JevReticleIcon className="w-4 h-4 text-[var(--gold)]" />
                     <div>
-                        <div className="text-xs font-bold">Jev Assistant</div>
-                        <div className="text-[10px] font-mono text-[var(--text-muted)]">AMT-GEX-SVAF Unified v1</div>
+                        <div className="text-[13px] font-semibold">Jev Assistant</div>
+                        <div className="text-[11px] text-[var(--text-muted)]">AMT-GEX-SVAF Unified v1</div>
                     </div>
                 </div>
                 <div className="flex items-center gap-1.5">
-                    <span className="px-2 py-0.5 rounded text-[9px] font-mono font-bold bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+                    <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
                         {result.activeMode === 'MODE_A_MEAN_REVERSION' ? 'MODE A' : result.activeMode === 'MODE_B_MOMENTUM_BREAKOUT' ? 'MODE B' : 'HALTED'}
                     </span>
                     <button
@@ -320,17 +408,19 @@ export default function JevAssistantInspector({
             </div>
 
             {/* Sub-Tabs */}
-            <div className="grid grid-cols-3 border-b border-[var(--border-subtle)] text-[11px] font-semibold">
+            <div className="grid grid-cols-4 border-b border-[var(--border-subtle)] text-[12px] font-medium">
                 {([
-                    { id: 'ASSISTANT', label: 'Cognitive' },
+                    { id: 'ASSISTANT', label: 'Overview' },
+                    { id: 'HOW_JEV_DECIDES', label: 'How JEV decides' },
                     { id: 'ZONES', label: `Zones (${result.watchZones.length})` },
-                    { id: 'PAPER', label: 'Paper Risk' },
+                    { id: 'PAPER', label: 'Sim Risk' },
                 ] as const).map((t) => (
                     <button
                         key={t.id}
                         type="button"
+                        data-testid={`jev-tab-${t.id.toLowerCase()}`}
                         onClick={() => setTab(t.id)}
-                        className={`py-2 border-b-2 transition-colors ${
+                        className={`py-2 px-1 truncate border-b-2 transition-colors ${
                             tab === t.id
                                 ? 'border-[var(--accent)] text-[var(--text-primary)] bg-[var(--bg-canvas)]/40'
                                 : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -581,6 +671,97 @@ export default function JevAssistantInspector({
                     </>
                 )}
 
+                {tab === 'HOW_JEV_DECIDES' && (
+                    <div data-testid="how-jev-decides-panel" className="space-y-3 font-sans text-[13px]">
+                        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 space-y-1.5">
+                            <div className="flex items-center justify-between">
+                                <span className="font-semibold">Rule Engine &amp; Active Mode</span>
+                                <span className="tabular-nums text-[11px] font-medium text-[var(--gold)]">
+                                    {result.strategyId}
+                                </span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2 text-[12px] text-[var(--text-secondary)] tabular-nums">
+                                <div>Mode: <strong className="text-[var(--text-primary)]">{result.activeMode}</strong></div>
+                                <div>Size Mult: <strong className="text-[var(--text-primary)]">{result.sizeMultiplier.toFixed(1)}x</strong></div>
+                                <div>Long Score: <strong className="text-[var(--bull)]">{result.longScore}</strong></div>
+                                <div>Short Score: <strong className="text-[var(--bear)]">{result.shortScore}</strong></div>
+                            </div>
+                            <p className="text-[12px] text-[var(--text-secondary)] leading-snug">
+                                Requires &ge; 3 aligned gates, score lead over opposite side, and no active Layer-0 Macro HALT to promote from WATCH to LONG_SETUP / SHORT_SETUP.
+                            </p>
+                        </div>
+
+                        {(optionsUnavailable || macroUnavailable) && (
+                            <div
+                                data-testid="jev-unavailable-inputs-notice"
+                                className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[12px] text-amber-200 space-y-1"
+                            >
+                                <div className="font-semibold">Estimated / Unavailable Inputs</div>
+                                <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                                    {optionsUnavailable && (
+                                        <li>Historical Options / GEX / DVOL chain unavailable for past replay date — Gate 2 Options is neutral/estimated.</li>
+                                    )}
+                                    {macroUnavailable && (
+                                        <li>Macro SVAF handoff is {replayActive ? 'disabled in Historical Replay (live-only 2026 feed)' : 'not yet fetched'} — Gate 1 Macro uses baseline neutral check.</li>
+                                    )}
+                                </ul>
+                            </div>
+                        )}
+
+                        <div className="space-y-2">
+                            <div className="text-[12px] font-semibold text-[var(--text-secondary)]">
+                                4-Gate Pass / Fail Breakdown (evaluated by evaluateAmtGexSvafUnified)
+                            </div>
+                            {gatePillars.map(({ key, res }) => (
+                                <div
+                                    key={res.gate}
+                                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2 space-y-1"
+                                >
+                                    <div className="flex items-center justify-between text-[12px]">
+                                        <span className="font-semibold">{key} ({res.gate})</span>
+                                        <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                                            res.passed ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+                                        }`}>
+                                            {res.passed ? 'PASS' : 'FAIL'} · {res.direction} ({res.score}/{res.maxScore})
+                                        </span>
+                                    </div>
+                                    <p className="text-[12px] text-[var(--text-secondary)] leading-snug">{res.summary}</p>
+                                </div>
+                            ))}
+                        </div>
+
+                        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 space-y-1.5">
+                            <div className="text-[12px] font-semibold text-[var(--text-secondary)]">Inputs vs Thresholds</div>
+                            <div className="space-y-1 text-[11px] tabular-nums">
+                                {result.observableValues.map((row) => (
+                                    <div key={row.key} className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)]/40 pb-1 last:border-b-0 last:pb-0">
+                                        <span className="text-[var(--text-secondary)]">{row.label}</span>
+                                        <span className="text-right font-medium text-[var(--text-primary)]">
+                                            {row.valueText} <span className="text-[var(--text-muted)]">({row.thresholdText})</span>
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5 text-[12px] space-y-1.5">
+                            <div className="font-semibold">Advisory vs Manual Trading Path</div>
+                            <p className="text-[var(--text-secondary)] leading-snug">
+                                JEV never submits live orders. Stage setups directly into your unified $10,000 Prop Simulator account or open the full Sim Trade ticket for manual entry/stop/target sizing.
+                            </p>
+                            {onOpenSimulatorTicket && (
+                                <button
+                                    type="button"
+                                    onClick={onOpenSimulatorTicket}
+                                    className="w-full h-8 rounded bg-[var(--gold)] text-[#0B0E11] text-[12px] font-semibold hover:opacity-90"
+                                >
+                                    Open Manual Sim Trade Ticket ($10k Simulator)
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                )}
+
                 {tab === 'ZONES' && (
                     <div className="space-y-2">
                         <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase text-[var(--text-muted)]">
@@ -617,97 +798,109 @@ export default function JevAssistantInspector({
                 )}
 
                 {tab === 'PAPER' && (
-                    <div className="space-y-3 font-mono text-[11px]">
-                        {/* Graduation Lock Banner */}
-                        <div className="p-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center justify-between">
+                    <div className="space-y-3 font-sans text-[13px] tabular-nums">
+                        {/* Unified $10,000 Simulator Mode & Lock Banner */}
+                        <div className="p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center justify-between">
                             <div className="flex items-center gap-1.5">
                                 <Lock className="w-3.5 h-3.5 text-[var(--gold)]" />
-                                <span>Jev Auto-Paper Execution</span>
+                                <span className="text-[12px] font-medium">
+                                    $10k Simulator ({replayActive ? 'Replay' : 'Live Paper'})
+                                </span>
                             </div>
-                            <span className="px-2 py-0.5 rounded bg-[var(--gold-soft)] text-[var(--gold)] text-[9px] font-bold">
-                                LOCKED OFF
+                            <span className="px-2 py-0.5 rounded bg-[var(--gold-soft)] text-[var(--gold)] text-[11px] font-semibold">
+                                AUTO LOCKED OFF
                             </span>
                         </div>
 
                         {/* Unified Equity Card */}
                         <div className="grid grid-cols-2 gap-2">
                             <div className="p-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
-                                <div className="text-[9px] text-[var(--text-muted)]">Paper Equity</div>
-                                <div className="text-sm font-bold">${paperSnapshot.equityUsdt.toLocaleString(undefined, { maximumFractionDigits: 2 })}</div>
+                                <div className="text-[11px] text-[var(--text-secondary)]">Prop Equity (#E{activeEvaluation.evaluationNumber})</div>
+                                <div className="text-sm font-bold">${simEquity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                             </div>
                             <div className="p-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
-                                <div className="text-[9px] text-[var(--text-muted)]">Weekly Risk Lock (1.5%)</div>
-                                <div className={`text-sm font-bold ${paperSnapshot.weeklyLossLocked ? 'text-[var(--bear)]' : 'text-[var(--bull)]'}`}>
-                                    {paperSnapshot.weeklyLossLocked ? 'LOCKED' : `${paperSnapshot.weeklyLossPct.toFixed(2)}%`}
+                                <div className="text-[11px] text-[var(--text-secondary)]">Buffer Left</div>
+                                <div className={`text-sm font-bold ${activeEvaluation.status !== 'ACTIVE' ? 'text-[var(--bear)]' : 'text-[var(--bull)]'}`}>
+                                    {activeEvaluation.status !== 'ACTIVE' ? activeEvaluation.status : `$${simBuffer.toFixed(2)}`}
                                 </div>
                             </div>
                         </div>
 
-                        {/* Active Open Position */}
-                        {paperSnapshot.openPosition ? (
-                            <div className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--accent)]/40 space-y-2">
-                                <div className="flex items-center justify-between font-bold">
-                                    <span className={paperSnapshot.openPosition.side === 'LONG' ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}>
-                                        {paperSnapshot.openPosition.side} {paperSnapshot.openPosition.quantityBtc} BTC
-                                    </span>
-                                    <span>@ ${paperSnapshot.openPosition.avgEntryPrice.toFixed(1)}</span>
-                                </div>
-                                <div className="text-[10px] text-[var(--text-secondary)]">
-                                    SL ${paperSnapshot.openPosition.stopPrice.toFixed(1)} · TP ${paperSnapshot.openPosition.targetPrice.toFixed(1)}
-                                </div>
-                                <div className="grid grid-cols-2 gap-2">
-                                    <button
-                                        type="button"
-                                        onClick={moveStopToBreakeven}
-                                        className="py-1.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px] font-bold"
-                                    >
-                                        Move SL → BE
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => closePositionAtMarket(spot)}
-                                        className="py-1.5 rounded bg-[var(--bear)] text-white text-[10px] font-bold"
-                                    >
-                                        Close @ Market
-                                    </button>
-                                </div>
+                        {activeEvaluation.openPositions.length > 0 ? (
+                            <div className="space-y-2">
+                                {activeEvaluation.openPositions.map((pos) => (
+                                    <div key={pos.id} className="p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--accent)]/40 space-y-1.5">
+                                        <div className="flex items-center justify-between font-semibold text-[12px]">
+                                            <span className={pos.side === 'LONG' ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}>
+                                                {pos.side} {pos.quantityBtc} BTC ({(pos.executionMode ?? 'LIVE_PAPER') === 'REPLAY' ? 'REPLAY' : 'LIVE'})
+                                            </span>
+                                            <span>@ ${pos.entryPrice.toFixed(1)}</span>
+                                        </div>
+                                        <div className="text-[11px] text-[var(--text-secondary)]">
+                                            SL {pos.stopPrice ? `$${pos.stopPrice.toFixed(1)}` : '—'} · TP {pos.targetPrice ? `$${pos.targetPrice.toFixed(1)}` : '—'}
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                closePosition(
+                                                    pos.id,
+                                                    spot,
+                                                    undefined,
+                                                    replayActive && replayCursorMs !== undefined ? replayCursorMs : undefined,
+                                                )
+                                            }
+                                            className="w-full py-1.5 rounded bg-[var(--bear)] text-white text-[12px] font-semibold"
+                                        >
+                                            Close @ Spot
+                                        </button>
+                                    </div>
+                                ))}
                             </div>
                         ) : (
                             <div className="grid grid-cols-2 gap-2">
                                 <button
                                     type="button"
                                     onClick={() => handleQuickDemoPaper('LONG')}
-                                    className="py-2 rounded-lg bg-[var(--bull)] text-black font-bold text-xs"
+                                    className="py-2 rounded-lg bg-[var(--bull)] text-black font-semibold text-[12px]"
                                 >
-                                    Paper Long @ Spot
+                                    Sim Long @ Spot
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => handleQuickDemoPaper('SHORT')}
-                                    className="py-2 rounded-lg bg-[var(--bear)] text-white font-bold text-xs"
+                                    className="py-2 rounded-lg bg-[var(--bear)] text-white font-semibold text-[12px]"
                                 >
-                                    Paper Short @ Spot
+                                    Sim Short @ Spot
                                 </button>
                             </div>
                         )}
 
-                        {lastActionMessage && (
-                            <div className="p-2 rounded bg-[var(--bg-elevated)] text-[10px] text-[var(--text-secondary)] flex items-center gap-1.5">
+                        {onOpenSimulatorTicket && (
+                            <button
+                                type="button"
+                                onClick={onOpenSimulatorTicket}
+                                className="w-full py-1.5 rounded border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[12px] font-medium hover:bg-[var(--bg-hover)]"
+                            >
+                                Open Full $10k Sim Trade Ticket
+                            </button>
+                        )}
+
+                        {(actionMessage || simLastError) && (
+                            <div className="p-2 rounded bg-[var(--bg-elevated)] text-[11px] text-[var(--text-secondary)] flex items-center gap-1.5">
                                 <CheckCircle2 className="w-3.5 h-3.5 text-[var(--bull)] shrink-0" />
-                                <span>{lastActionMessage}</span>
+                                <span>{simLastError ?? actionMessage}</span>
                             </div>
                         )}
 
-                        {/* Paper Journal Count & Reset */}
-                        <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)] text-[10px] text-[var(--text-muted)]">
-                            <span>Closed Paper Trades: {paperSnapshot.journal.length}</span>
+                        <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
+                            <span>Closed Journal: {activeEvaluation.journal.length}</span>
                             <button
                                 type="button"
-                                onClick={resetAccount}
+                                onClick={startNewEvaluation}
                                 className="flex items-center gap-1 hover:text-[var(--text-primary)]"
                             >
                                 <RotateCcw className="w-3 h-3" />
-                                Reset 10K Paper
+                                New $10K Eval
                             </button>
                         </div>
                     </div>

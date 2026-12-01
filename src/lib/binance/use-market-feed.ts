@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery, type QueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { normalizeBinanceOrderBook } from './normalization';
 import {
     fetchDirectBinanceHistoryBars,
@@ -38,6 +38,8 @@ const GAP_FILL_COOLDOWN_MS = 4_000;
 const VISIBILITY_REFETCH_MS = 15_000;
 const EMPTY_BARS: BinanceMarketBar[] = [];
 const LATENCY_SAMPLE_LIMIT = 60;
+const RECENT_SNAPSHOT_CACHE = new Map<string, BinanceMarketSnapshot>();
+const RECENT_BARS_CACHE = new Map<string, BinanceMarketBar[]>();
 
 function streamBaseUrlForVenue(venue: MarketVenue): string {
     return venue === 'BINANCE_PERP' ? 'wss://fstream.binance.com/stream' : 'wss://stream.binance.com:9443/stream';
@@ -91,19 +93,28 @@ function parseCombinedMessage(raw: string): { stream: string; data: unknown; eve
 export async function fetchMarketSnapshot(
     interval: BinanceInterval,
     venue: MarketVenue = DEFAULT_MARKET_VENUE,
+    signal?: AbortSignal,
 ): Promise<BinanceMarketSnapshot> {
+    const cacheKey = `${venue}:${interval}`;
     try {
-        const response = await fetch(`/api/binance/market?interval=${interval}&limit=${HISTORY_PAGE_SIZE}&venue=${venue}`, { cache: 'no-store' });
+        const response = await fetch(`/api/binance/market?interval=${interval}&limit=${HISTORY_PAGE_SIZE}&venue=${venue}`, {
+            cache: 'no-store',
+            signal,
+        });
         if (response.ok) {
             const payload = await response.json() as BinanceMarketSnapshot;
             if (payload.dataMode === 'LIVE' && isAcceptedLiveSource(payload.source) && Array.isArray(payload.candles)) {
+                RECENT_SNAPSHOT_CACHE.set(cacheKey, payload);
                 return payload;
             }
         }
-    } catch {
+    } catch (error) {
+        if (signal?.aborted) throw error;
         // Fall through to direct browser CORS request when API proxy is unavailable or geo-blocked.
     }
-    return fetchDirectBinanceMarketSnapshot(interval, HISTORY_PAGE_SIZE, venue);
+    const direct = await fetchDirectBinanceMarketSnapshot(interval, HISTORY_PAGE_SIZE, venue, signal);
+    RECENT_SNAPSHOT_CACHE.set(cacheKey, direct);
+    return direct;
 }
 
 export function prefetchBinanceMarketInterval(
@@ -113,8 +124,8 @@ export function prefetchBinanceMarketInterval(
 ): void {
     void queryClient.prefetchQuery({
         queryKey: ['binance-market', venue, interval],
-        queryFn: () => fetchMarketSnapshot(interval, venue),
-        staleTime: 10_000,
+        queryFn: ({ signal }) => fetchMarketSnapshot(interval, venue, signal),
+        staleTime: 20_000,
     });
 }
 
@@ -193,18 +204,32 @@ export function useBinanceMarketFeed(
     enabled: boolean,
     venue: MarketVenue = DEFAULT_MARKET_VENUE,
 ): BinanceMarketFeed {
+    const queryClient = useQueryClient();
     const intervalSec = INTERVAL_SECONDS[interval];
     const subscriptionKey = `${venue}:${interval}`;
 
     const query = useQuery({
         queryKey: ['binance-market', venue, interval],
-        queryFn: () => fetchMarketSnapshot(interval, venue),
+        queryFn: ({ signal }) => fetchMarketSnapshot(interval, venue, signal),
+        initialData: () => RECENT_SNAPSHOT_CACHE.get(subscriptionKey),
         enabled,
         refetchInterval: enabled ? REST_REFRESH_MS : false,
-        staleTime: 2_000,
+        staleTime: 20_000,
         gcTime: 10 * 60_000,
         retry: 2,
     });
+
+    // Warm adjacent timeframes asynchronously ONLY after the primary snapshot has painted
+    useEffect(() => {
+        if (!enabled || !query.data?.candles.length) return;
+        const warmList: BinanceInterval[] = ['15m', '1h', '4h'].filter((tf) => tf !== interval) as BinanceInterval[];
+        const timer = window.setTimeout(() => {
+            for (const tf of warmList) {
+                prefetchBinanceMarketInterval(queryClient, tf, venue);
+            }
+        }, 2_500);
+        return () => window.clearTimeout(timer);
+    }, [enabled, interval, query.data?.candles.length, queryClient, venue]);
 
     const earliestSnapshotSec = useMemo(() => {
         const snapshotCandles = query.data?.candles;
@@ -436,16 +461,25 @@ export function useBinanceMarketFeed(
     }, [enabled, interval, intervalSec, subscriptionKey, venue]);
 
     const baseCandles = useMemo(() => {
+        const snapshotCandles = query.data?.candles ?? [];
+        const cachedFull = RECENT_BARS_CACHE.get(subscriptionKey);
+        if (!historyQuery.data?.length && snapshotCandles.length === 0 && cachedFull && cachedFull.length > 0) {
+            return cachedFull;
+        }
         return sanitizeAndSortCandles(
-            [...(historyQuery.data ?? []), ...(query.data?.candles ?? [])],
+            [...(historyQuery.data ?? []), ...snapshotCandles],
             intervalSec,
             HISTORY_BAR_TARGET,
         );
-    }, [historyQuery.data, intervalSec, query.data?.candles]);
+    }, [historyQuery.data, intervalSec, query.data?.candles, subscriptionKey]);
 
     const { candles, needsGapFill, gapCount } = useMemo(() => {
         const activeStreamBars = streamBars.key === subscriptionKey ? streamBars.bars : EMPTY_BARS;
-        return mergeCandlesContiguously(baseCandles, activeStreamBars, intervalSec, HISTORY_BAR_TARGET);
+        const merged = mergeCandlesContiguously(baseCandles, activeStreamBars, intervalSec, HISTORY_BAR_TARGET);
+        if (merged.candles.length >= 2) {
+            RECENT_BARS_CACHE.set(subscriptionKey, merged.candles);
+        }
+        return merged;
     }, [baseCandles, intervalSec, streamBars, subscriptionKey]);
 
     const diagnostics = useMemo(

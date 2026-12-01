@@ -12,25 +12,28 @@ import { Command } from 'cmdk';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import {
     Activity,
+    Anchor,
     BarChart3,
     Boxes,
+    ChevronDown,
     CircleHelp,
+    Columns,
     Command as CommandIcon,
     Eye,
     EyeOff,
-    Layers3,
     LayoutDashboard,
     Moon,
     Mountain,
+    MoveRight,
     PanelRightOpen,
     Pause,
     Pin,
     Play,
     RotateCcw,
+    Ruler,
     Search,
     Settings,
     ShieldCheck,
-    SlidersHorizontal,
     Sparkles,
     Sun,
     Waves,
@@ -64,12 +67,14 @@ import SimulatorPerformanceView from './SimulatorPerformanceView';
 import TipsEducationDrawer, { type TipsEducationSection } from './TipsEducationDrawer';
 import TradingBottomDrawer, { type TradingBottomTab } from './TradingBottomDrawer';
 import { usePropSimulatorStore } from '../../lib/simulator/use-prop-simulator-store';
+import { useReplayStore } from '../../lib/replay/use-replay-store';
+import { buildCausalCandlesAtCursor } from '../../lib/replay/historical-replay-engine';
+import ReplayControlBar from './ReplayControlBar';
 import { SlidersHorizontal as DiagnosticsIcon, HelpCircle as TipsIcon, ShieldCheck as SimulatorTabIcon } from 'lucide-react';
 import StrategyTesterDock from './StrategyTesterDock';
 import JevAssistantInspector from './JevAssistantInspector';
 import OptionsStrikeExpiryMatrix from './OptionsStrikeExpiryMatrix';
 import ExpiryCountdownControl from './ExpiryCountdownControl';
-import TerminalChartLoader from './TerminalChartLoader';
 
 const IntegratedDealerTerrain = dynamic(
     () => import('../three/IntegratedDealerTerrain'),
@@ -98,10 +103,7 @@ import RiskTerminal, {
 } from './RiskTerminal';
 import type { DrawingObject, PositionPrices } from './drawing-model';
 import DecisionDock from './DecisionDock';
-import ToolsDrawer from './ToolsDrawer';
-import type { ChartSplitLayoutMode, FootprintPresetId, OverlayDensityMode, PriceScaleFitMode, WorkspacePresetId } from '../../lib/ui/design-tokens';
-import { BUILTIN_WORKSPACE_PRESETS } from '../../lib/workspace/presets';
-import DataIntegrityStrip from './DataIntegrityStrip';
+import type { OverlayDensityMode, PriceScaleFitMode } from '../../lib/ui/design-tokens';
 import { getAggregateTradeIntegrityStatus } from './trade-integrity-status';
 import { ORDERFLOW_SCHEMA_VERSION, type DataIntegritySourceV1 } from '../../lib/orderflow/contracts';
 import { createCaptureCoverageV1 } from '../../lib/orderflow/provenance';
@@ -148,7 +150,10 @@ export const DRAWING_TOOLS: Array<{ id: ChartTool; label: string; icon: React.El
     { id: 'cursor', label: 'Cursor', icon: TvCrosshairIcon },
     { id: 'trendline', label: 'Trend line', icon: TvTrendlineIcon },
     { id: 'horizontal', label: 'Horizontal line', icon: TvHorizLineIcon },
+    { id: 'horizontal-ray', label: 'Horizontal ray', icon: MoveRight },
     { id: 'vertical', label: 'Vertical line', icon: TvVertLineIcon },
+    { id: 'parallel-channel', label: 'Parallel channel', icon: Columns },
+    { id: 'price-time-range', label: 'Price & date range', icon: Ruler },
     { id: 'rectangle', label: 'Rectangle', icon: TvRectIcon },
     { id: 'fibonacci', label: 'Fibonacci retracement', icon: TvFibIcon },
     { id: 'long-position', label: 'Long position', icon: TvLongPosIcon, tone: 'long' },
@@ -265,20 +270,30 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
     const [orderTicketOpen, setOrderTicketOpen] = useState(false);
     const [tradingBottomOpen, setTradingBottomOpen] = useState(false);
     const [tradingBottomTab, setTradingBottomTab] = useState<TradingBottomTab>('POSITIONS');
-    const [replayActive, setReplayActive] = useState(false);
-    const [toolsDrawerOpen, setToolsDrawerOpen] = useState(false);
+    const replayActive = useReplayStore((s) => s.replayActive);
+    const replayIsPlaying = useReplayStore((s) => s.isPlaying);
+    const replayCursorMs = useReplayStore((s) => s.cursorTimeMs);
+    const replaySessionId = useReplayStore((s) => s.sessionId);
+    const replayPrecisionMode = useReplayStore((s) => s.precisionMode);
+    const replayPickStartBarMode = useReplayStore((s) => s.pickStartBarMode);
+    const replayLoading = useReplayStore((s) => s.loading);
+    const replayVenue = useReplayStore((s) => s.venue);
+    const replayBase1mBars = useReplayStore((s) => s.base1mBars);
+    const replayTfContextBars = useReplayStore((s) => s.tfContextBars);
+    const replayTrades = useReplayStore((s) => s.trades);
+    const replayCoverage = useReplayStore((s) => s.coverage);
+    const enterReplay = useReplayStore((s) => s.enterReplay);
+    const exitReplay = useReplayStore((s) => s.exitReplay);
+    const seekReplayTo = useReplayStore((s) => s.seekTo);
+    const tickReplayAdvance = useReplayStore((s) => s.tickAdvance);
+    const ensureReplayTimeframeContext = useReplayStore((s) => s.ensureTimeframeContext);
+    const hydrateReplayDataset = useReplayStore((s) => s.hydrateDatasetForCursor);
+    const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
     const [showStudyChipsStrip, setShowStudyChipsStrip] = useState(false);
-    const [activeWorkspacePreset, setActiveWorkspacePreset] = useState<WorkspacePresetId>('TRADE_EXECUTION');
-    const [overlayDensity, setOverlayDensity] = useState<OverlayDensityMode>('STANDARD');
-    const [splitLayoutMode, setSplitLayoutMode] = useState<ChartSplitLayoutMode>('MODE_A_CANDLE_ONLY');
+    const [overlayDensity] = useState<OverlayDensityMode>('STANDARD');
     const [priceScaleFit, setPriceScaleFit] = useState<PriceScaleFitMode>('CANDLE_FIT');
-    const [footprintPreset, setFootprintPreset] = useState<FootprintPresetId>('DELTA_IMBALANCE');
     const [showSessionHighLowLines, setShowSessionHighLowLines] = useState(false);
     const [showSessionOpeningRange, setShowSessionOpeningRange] = useState(false);
-    const [hasWorkspaceBooted, setHasWorkspaceBooted] = useState(false);
-    const [bootLoaderMounted, setBootLoaderMounted] = useState(true);
-    const [bootLoaderExiting, setBootLoaderExiting] = useState(false);
-    const [mainframeRevealing, setMainframeRevealing] = useState(false);
     const riskSettings = useSyncExternalStore(
         subscribePersistedRiskSettings,
         readPersistedRiskSettings,
@@ -423,33 +438,127 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         },
         { bypassServerGate: true },
     );
+    const activeEvaluation = usePropSimulatorStore((s) => s.activeEvaluation);
     const processSimulatorTick = usePropSimulatorStore((s) => s.processPriceTick);
+    const prevReplayCursorMsRef = useRef<number>(replayCursorMs);
+    const hasTradesInCurrentReplaySession = useMemo(
+        () =>
+            activeEvaluation.journal.some((j) => j.sessionId === replaySessionId) ||
+            activeEvaluation.openPositions.some((p) => (p.executionMode ?? 'LIVE_PAPER') === 'REPLAY' && p.sessionId === replaySessionId) ||
+            activeEvaluation.fills.some((f) => f.sessionId === replaySessionId),
+        [activeEvaluation.fills, activeEvaluation.journal, activeEvaluation.openPositions, replaySessionId],
+    );
+
+    const replayBars = useMemo(() => {
+        if (!replayActive || replayBase1mBars.length === 0) return [];
+        return buildCausalCandlesAtCursor({
+            base1mBars: replayBase1mBars,
+            baseTimeframeBars: replayTfContextBars[timeframe] ?? [],
+            trades: replayTrades,
+            timeframe,
+            cursorTimeMs: replayCursorMs,
+            precisionMode: replayPrecisionMode,
+        });
+    }, [replayActive, replayBase1mBars, replayCursorMs, replayPrecisionMode, replayTfContextBars, replayTrades, timeframe]);
+
+    // Hydrate persisted replay session on reload or venue change while keeping cursorTimeMs exact
     useEffect(() => {
+        if (!replayActive) return;
+        if ((replayBase1mBars.length === 0 || replayVenue !== marketVenue) && !replayLoading) {
+            void hydrateReplayDataset(replayCursorMs, marketVenue, timeframe);
+            return;
+        }
+        void ensureReplayTimeframeContext(timeframe, marketVenue);
+    }, [
+        ensureReplayTimeframeContext,
+        hydrateReplayDataset,
+        marketVenue,
+        replayActive,
+        replayBase1mBars.length,
+        replayCursorMs,
+        replayLoading,
+        replayVenue,
+        timeframe,
+    ]);
+
+    // Causal Replay timer loop (500ms tick cadence scaled by replay speed)
+    useEffect(() => {
+        if (!replayActive || !replayIsPlaying) return;
+        const id = window.setInterval(() => {
+            tickReplayAdvance(timeframe);
+        }, 500);
+        return () => window.clearInterval(id);
+    }, [replayActive, replayIsPlaying, tickReplayAdvance, timeframe]);
+
+    // Strict isolation: live ticks evaluate ONLY LIVE_PAPER when Replay is inactive
+    useEffect(() => {
+        if (replayActive) return;
         const latest = marketFeed.candles.at(-1);
         if (!latest || !Number.isFinite(latest.close)) return;
-        processSimulatorTick(latest.close, latest.low, latest.high, latest.time * 1000);
-    }, [marketFeed.candles, processSimulatorTick]);
+        processSimulatorTick(latest.close, latest.low, latest.high, latest.time * 1000, {
+            executionMode: 'LIVE_PAPER',
+        });
+    }, [marketFeed.candles, processSimulatorTick, replayActive]);
+
+    // Replay ticks evaluate ONLY REPLAY orders/positions strictly on causal advances after pause/seek
+    useEffect(() => {
+        if (!replayActive) {
+            prevReplayCursorMsRef.current = replayCursorMs;
+            return;
+        }
+        const prevMs = prevReplayCursorMsRef.current;
+        if (replayCursorMs <= prevMs) {
+            prevReplayCursorMsRef.current = replayCursorMs;
+            return;
+        }
+        prevReplayCursorMsRef.current = replayCursorMs;
+        if (replayBars.length === 0) return;
+
+        const causalStepTrades =
+            replayPrecisionMode === 'TRADE'
+                ? replayTrades.filter((t) => t.tradeTime > prevMs && t.tradeTime <= replayCursorMs)
+                : [];
+        const latestCausalBar = replayBars[replayBars.length - 1];
+        const stepped1mBars = replayBase1mBars.filter(
+            (b) => b.closeTime > prevMs && b.closeTime <= replayCursorMs,
+        );
+        const lowAcrossStep = stepped1mBars.length
+            ? Math.min(latestCausalBar.low, ...stepped1mBars.map((b) => b.low))
+            : latestCausalBar.low;
+        const highAcrossStep = stepped1mBars.length
+            ? Math.max(latestCausalBar.high, ...stepped1mBars.map((b) => b.high))
+            : latestCausalBar.high;
+
+        processSimulatorTick(
+            latestCausalBar.close,
+            lowAcrossStep,
+            highAcrossStep,
+            replayCursorMs,
+            {
+                executionMode: 'REPLAY',
+                sessionId: replaySessionId,
+                eventKey: `rstep-${replaySessionId}-${prevMs}-${replayCursorMs}`,
+                tradeSequence: causalStepTrades.length
+                    ? causalStepTrades.map((t) => ({ price: t.price, timestampMs: t.tradeTime }))
+                    : undefined,
+            },
+        );
+    }, [
+        processSimulatorTick,
+        replayActive,
+        replayBars,
+        replayBase1mBars,
+        replayCursorMs,
+        replayPrecisionMode,
+        replaySessionId,
+        replayTrades,
+    ]);
 
     const netDrift = useNetDrift(dteFilter, dataMode === 'LIVE');
     const activeTrueFlow = trueFlowSnapshot
         ?? (dataMode === 'LIVE' && aggregateTradeFeed.capability === 'ENABLED'
             ? aggregateTradeFeed.trueFlow
             : null);
-
-    // Unified single boot sequence: keep full-viewport loader until initial candles hydrate (or 2.4s offline fallback),
-    // then fade curtain while zooming the entire workspace mainframe in simultaneously.
-    const initialFeedReady = dataMode === 'DEMO' || marketFeed.candles.length >= 2;
-    useEffect(() => {
-        if (hasWorkspaceBooted) return;
-        if (initialFeedReady) {
-            setHasWorkspaceBooted(true);
-            return;
-        }
-        const safetyTimer = window.setTimeout(() => {
-            setHasWorkspaceBooted(true);
-        }, 2_400);
-        return () => window.clearTimeout(safetyTimer);
-    }, [hasWorkspaceBooted, initialFeedReady]);
 
     useEffect(() => {
         if (typeof window === 'undefined' || window.innerWidth >= 768) return;
@@ -462,18 +571,6 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             setJevDrawerOpen(false);
         }
     }, [riskDrawerOpen, setJevDrawerOpen, setStrategyDrawerOpen]);
-
-    useEffect(() => {
-        if (!hasWorkspaceBooted) return;
-        setBootLoaderExiting(true);
-        setMainframeRevealing(true);
-        const unmountTimer = window.setTimeout(() => setBootLoaderMounted(false), 320);
-        const revealDoneTimer = window.setTimeout(() => setMainframeRevealing(false), 500);
-        return () => {
-            window.clearTimeout(unmountTimer);
-            window.clearTimeout(revealDoneTimer);
-        };
-    }, [hasWorkspaceBooted]);
 
     useEffect(() => {
         const handler = (event: KeyboardEvent) => {
@@ -499,7 +596,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         return () => window.removeEventListener('keydown', handler);
     }, [toggleRiskDrawer]);
 
-    const isLiveOptionsUnavailable = dataMode === 'LIVE' && (isError || data.dataMode !== 'LIVE');
+    const isLiveOptionsUnavailable = (dataMode === 'LIVE' && (isError || data.dataMode !== 'LIVE')) || replayActive;
 
     const effectiveOptionsData = useMemo<TerrainDataContractV2>(() => {
         if (isLiveOptionsUnavailable) {
@@ -562,7 +659,11 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         return { spot, callWall, putWall, gammaFlip, maxPain, netGex, totalCallGex: numeric(summary.totalCallGex), totalPutGex: numeric(summary.totalPutGex), contractsCount: numeric(summary.contractsCount), putCallRatio: callOi > 0 ? putOi / callOi : undefined, atmIv: nearest?.iv, callOi, putOi, longGamma: netGex >= 0 };
     }, [effectiveOptionsData, isLiveOptionsUnavailable]);
 
-    const liveSpot = dataMode === 'LIVE' ? marketFeed.ticker?.lastPrice ?? marketFeed.candles.at(-1)?.close : undefined;
+    const liveSpot = replayActive
+        ? replayBars.at(-1)?.close
+        : dataMode === 'LIVE'
+          ? marketFeed.ticker?.lastPrice ?? marketFeed.candles.at(-1)?.close
+          : undefined;
     const displayedSpot = liveSpot ?? metrics.spot;
     const changePct = dataMode === 'LIVE' ? marketFeed.ticker?.priceChangePercent : numeric((data.summary as unknown as Record<string, unknown>).spot24hChangePct);
     const rawExpiry = selectedExpiryFilter ?? data.expirations?.[0];
@@ -575,15 +676,6 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                 : rawExpiry
             : 'EXPIRY';
 
-    const handleApplyWorkspacePreset = useCallback((presetId: WorkspacePresetId) => {
-        setActiveWorkspacePreset(presetId);
-        const preset = BUILTIN_WORKSPACE_PRESETS[presetId];
-        setOverlayDensity(preset.overlayDensity);
-        setSplitLayoutMode(preset.splitLayoutMode);
-        setPriceScaleFit(preset.priceScaleFit);
-        setFootprintPreset(preset.footprintPreset);
-        setStudyPaneOpen(preset.indicators.showLowerStudy);
-    }, [setStudyPaneOpen]);
     const deribitState = dataMode === 'LIVE' ? (isError || data.dataMode !== 'LIVE' ? 'OFFLINE' : 'LIVE') : 'DEMO';
     const binanceState = dataMode === 'DEMO' ? 'DEMO' : marketFeed.state;
 
@@ -785,48 +877,33 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         ];
     }, [activeTrueFlow, aggregateTradeFeed.capability, aggregateTradeFeed.coverage, aggregateTradeFeed.error, aggregateTradeFeed.stats.acceptedCount, data.dataMode, data.timestamp, dataMode, isError, liquidityFeed.coverage.endedAt, liquidityFeed.coverage.startedAt, liquidityFeed.sequence.gapCount, liquidityFeed.sequence.lastEventTime, liquidityFeed.sequence.state, marketFeed.gapCount, marketFeed.lastEventAt, marketFeed.latencyMs, marketFeed.state, marketVenue, timeframe]);
 
+    const activeWorkspaceLabel =
+        topWorkspace === 'OPTIONS_3D'
+            ? 'Options & 3D'
+            : topWorkspace === 'MACRO'
+              ? 'Macro SVAF'
+              : topWorkspace === 'SIMULATOR'
+                ? 'Simulator'
+                : 'Chart';
+
     return (
         <Tooltip.Provider delayDuration={300}>
-            <div className="ux21-theme-shell relative h-dvh min-h-[620px] overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-                {bootLoaderMounted && (
-                    <div
-                        data-testid="workspace-boot-curtain"
-                        className={cn('fixed inset-0 z-[100]', bootLoaderExiting ? 'pointer-events-none' : 'pointer-events-auto')}
-                    >
-                        <TerminalChartLoader
-                            feedState={marketFeed.state}
-                            isOffline={marketFeed.state === 'OFFLINE'}
-                            onOpenDemo={() => {
-                                setDataMode('DEMO');
-                                setHasWorkspaceBooted(true);
-                            }}
-                            exiting={bootLoaderExiting}
-                            historyLoadedCount={marketFeed.candles.length}
-                        />
-                    </div>
-                )}
+            <div className="ux21-theme-shell relative h-dvh min-h-[620px] overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans">
                 <div
                     data-testid="terminal-mainframe"
-                    data-booted={hasWorkspaceBooted ? 'true' : 'false'}
-                    className={cn(
-                        'flex h-full w-full flex-col overflow-hidden transition-opacity duration-200',
-                        !hasWorkspaceBooted
-                            ? 'pointer-events-none opacity-0 scale-[0.984]'
-                            : mainframeRevealing
-                              ? 'ux22-mainframe-reveal'
-                              : 'opacity-100 scale-100',
-                    )}
+                    data-booted="true"
+                    className="flex h-full w-full flex-col overflow-hidden font-sans"
                 >
-                {/* Apple × Binance Pro Top Header */}
-                <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3">
-                    {/* Left: Brand + Ticker + GEX Regime Pill */}
-                    <div className="flex items-center gap-2.5 min-w-0">
+                {/* Clean Header Bar */}
+                <header className="flex h-12 shrink-0 items-center justify-between gap-1.5 sm:gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 sm:px-3">
+                    {/* Left: Brand + Venue + Live/Replay Price */}
+                    <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
                         <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--gold)]/15 text-[var(--gold)] border border-[var(--gold)]/35">
                             <BrandBtcMark className="size-4" />
                         </div>
-                        <span className="hidden whitespace-nowrap text-xs font-bold tracking-tight sm:inline">BTCUSDT</span>
+                        <span className="hidden whitespace-nowrap text-[13px] font-bold tracking-tight sm:inline">BTCUSDT</span>
                         <div
-                            className="inline-flex shrink-0 items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[10px]"
+                            className="inline-flex shrink-0 items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px] sm:text-[12px]"
                             role="group"
                             aria-label="Market Venue"
                         >
@@ -837,7 +914,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                     data-testid={venue === 'BINANCE_PERP' ? 'venue-switch-perp' : 'venue-switch-spot'}
                                     onClick={() => setMarketVenue(venue)}
                                     className={cn(
-                                        'whitespace-nowrap rounded px-1.5 py-0.5 font-semibold transition-colors',
+                                        'whitespace-nowrap rounded px-1.5 sm:px-2 py-0.5 font-medium transition-colors',
                                         marketVenue === venue
                                             ? 'bg-[var(--bg-elevated)] text-[var(--gold)]'
                                             : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
@@ -847,172 +924,161 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                 </button>
                             ))}
                         </div>
-                        <span
-                            data-testid="price-source-pill"
-                            title="Last-Traded Standard OHLC Candles"
-                            className="hidden xl:inline-flex shrink-0 whitespace-nowrap items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]"
-                        >
-                            Last · Standard
-                        </span>
-                        <span className="whitespace-nowrap font-mono text-sm font-semibold tabular-nums md:text-base">
+                        <span className="truncate whitespace-nowrap font-mono text-[13px] font-semibold tabular-nums sm:text-base">
                             {displayedSpot.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
                         </span>
-                        <span className={cn('hidden whitespace-nowrap font-mono text-xs font-semibold tabular-nums sm:inline', changePct === undefined ? 'text-[var(--text-secondary)]' : changePct >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]')}>
+                        <span className={cn('hidden whitespace-nowrap font-mono text-[12px] font-semibold tabular-nums sm:inline', changePct === undefined ? 'text-[var(--text-secondary)]' : changePct >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]')}>
                             {changePct === undefined ? '—' : `${changePct >= 0 ? '+' : ''}${changePct.toFixed(2)}%`}
                         </span>
-                        <span
-                            className={cn(
-                                'hidden 2xl:inline-flex shrink-0 whitespace-nowrap items-center px-2 py-0.5 rounded font-mono text-[10px] font-bold',
-                                metrics.longGamma ? 'bg-[var(--bull-soft)] text-[var(--bull)]' : 'bg-[var(--bear-soft)] text-[var(--bear)]',
-                            )}
-                        >
-                            {metrics.longGamma ? '+Γ MEAN-REV' : '-Γ EXPAND'}
-                        </span>
-                        {dataMode === 'LIVE' && (
-                            <button
-                                type="button"
-                                data-testid="top-net-drift-badge"
-                                title={
-                                    netDrift.data
-                                        ? `Call Drift: ${Math.round(netDrift.data.callDriftUsd).toLocaleString()} USD | Put Drift: ${Math.round(netDrift.data.putDriftUsd).toLocaleString()} USD — Click to open Net Drift study`
-                                        : 'Live Deribit Options Net Drift — Click to inspect'
-                                }
-                                onClick={() => {
-                                    if (topWorkspace !== 'CHART') setTopWorkspace('CHART');
-                                    setActiveOrderFlowStudy('NET_DRIFT');
-                                    setStudyPaneOpen(true);
-                                }}
-                                className={cn(
-                                    'hidden 2xl:inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[10px] font-bold transition-colors cursor-pointer',
-                                    !netDrift.data
-                                        ? 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)]'
-                                        : netDrift.data.netDriftUsd >= 0
-                                          ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-400 hover:bg-emerald-500/20'
-                                          : 'border-rose-500/35 bg-rose-500/12 text-rose-400 hover:bg-rose-500/20',
-                                )}
-                            >
-                                <span>
-                                    DRIFT{' '}
-                                    {netDrift.data
-                                        ? `${netDrift.data.netDriftUsd >= 0 ? '+' : '-'}$${
-                                              Math.abs(netDrift.data.netDriftUsd) >= 1_000_000
-                                                  ? `${(Math.abs(netDrift.data.netDriftUsd) / 1_000_000).toFixed(1)}M`
-                                                  : Math.abs(netDrift.data.netDriftUsd) >= 1_000
-                                                    ? `${(Math.abs(netDrift.data.netDriftUsd) / 1_000).toFixed(0)}K`
-                                                    : Math.abs(netDrift.data.netDriftUsd).toFixed(0)
-                                          }`
-                                        : '…'}
-                                </span>
-                            </button>
-                        )}
                     </div>
 
-                    {/* Center: Primary 4 Segmented Workspaces */}
-                    <nav
-                        className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 gap-0.5"
-                        role="tablist"
-                        aria-label="Primary Terminal Workspaces"
-                        data-testid="primary-workspace-tabs"
-                    >
-                        {([
-                            { id: 'CHART', label: 'Chart', icon: CandlesTabIcon },
-                            { id: 'OPTIONS_3D', label: 'Options & 3D', icon: SurfaceMeshTabIcon },
-                            { id: 'MACRO', label: 'Macro', icon: MacroYieldTabIcon },
-                            { id: 'SIMULATOR', label: 'Simulator', icon: SimulatorTabIcon },
-                        ] as const).map(({ id, label, icon: Icon }) => {
-                            const active = topWorkspace === id;
-                            return (
+                    {/* Right: Grouped Workspace Switcher, Sim Trade, Theme & Command Search */}
+                    <div className="flex shrink-0 items-center gap-2">
+                        <Popover.Root open={workspaceMenuOpen} onOpenChange={setWorkspaceMenuOpen}>
+                            <Popover.Trigger asChild>
                                 <button
-                                    key={id}
                                     type="button"
-                                    role="tab"
-                                    aria-selected={active}
-                                    data-testid={`top-tab-${id.toLowerCase()}`}
-                                    onClick={() => setTopWorkspace(id)}
-                                    className={cn(
-                                        'flex shrink-0 whitespace-nowrap items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-semibold transition-all',
-                                        active
-                                            ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-sm'
-                                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
-                                    )}
+                                    data-testid="workspace-switcher-trigger"
+                                    aria-expanded={workspaceMenuOpen}
+                                    className="flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                                 >
-                                    <Icon className={cn('size-3.5 shrink-0', active && 'text-[var(--accent)]')} />
-                                    <span className="hidden md:inline whitespace-nowrap">{label}</span>
+                                    <span>{activeWorkspaceLabel}</span>
+                                    <ChevronDown className="size-3.5 text-[var(--text-secondary)]" />
                                 </button>
-                            );
-                        })}
-                    </nav>
+                            </Popover.Trigger>
+                            <Popover.Portal>
+                                <Popover.Content
+                                    align="end"
+                                    sideOffset={6}
+                                    data-testid="workspace-switcher-menu"
+                                    className="z-[80] w-64 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2 font-sans text-[13px] shadow-2xl"
+                                >
+                                    <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                        Workspaces
+                                    </div>
+                                    <div className="space-y-0.5 pb-2 border-b border-[var(--border-subtle)]">
+                                        {([
+                                            { id: 'CHART', label: 'Chart Terminal', icon: CandlesTabIcon },
+                                            { id: 'OPTIONS_3D', label: 'Options & 3D Surface', icon: SurfaceMeshTabIcon },
+                                            { id: 'MACRO', label: 'Macro SVAF', icon: MacroYieldTabIcon },
+                                            { id: 'SIMULATOR', label: 'Prop Simulator Journal', icon: SimulatorTabIcon },
+                                        ] as const).map(({ id, label, icon: Icon }) => {
+                                            const active = topWorkspace === id;
+                                            return (
+                                                <button
+                                                    key={id}
+                                                    type="button"
+                                                    data-testid={`top-tab-${id.toLowerCase()}`}
+                                                    onClick={() => {
+                                                        setTopWorkspace(id);
+                                                        setWorkspaceMenuOpen(false);
+                                                    }}
+                                                    className={cn(
+                                                        'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[13px] transition-colors',
+                                                        active
+                                                            ? 'bg-[var(--bg-elevated)] font-semibold text-[var(--gold)]'
+                                                            : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]',
+                                                    )}
+                                                >
+                                                    <Icon className="size-3.5 shrink-0" />
+                                                    <span>{label}</span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
 
-                    {/* Right: Minimal High-Signal Action Pills */}
-                    <div className="flex shrink-0 items-center gap-1.5">
-                        {topWorkspace === 'CHART' && (
-                            <button
-                                type="button"
-                                onClick={toggleIvWallsOnlyMode}
-                                data-testid="iv-walls-only-toggle"
-                                className={cn(
-                                    'hidden sm:flex shrink-0 whitespace-nowrap h-7 items-center gap-1 px-2 rounded-md border text-[11px] font-semibold transition-colors',
-                                    ivWallsOnlyMode
-                                        ? 'border-[var(--gold)] bg-[var(--gold-soft)] text-[var(--gold)]'
-                                        : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
-                                )}
-                            >
-                                <span>IV Walls</span>
-                            </button>
-                        )}
-
-                        <button
-                            type="button"
-                            onClick={() => {
-                                if (topWorkspace !== 'CHART') setTopWorkspace('CHART');
-                                const next = !strategyDrawerOpen;
-                                if (next && typeof window !== 'undefined' && window.innerWidth < 768) {
-                                    setOrderTicketOpen(false);
-                                    setTradingBottomOpen(false);
-                                    setDiagnosticsOpen(false);
-                                    setTipsOpen(false);
-                                    setRiskDrawerOpen(false);
-                                    setJevDrawerOpen(false);
-                                }
-                                setStrategyDrawerOpen(next);
-                            }}
-                            data-testid="toggle-strategy-tester"
-                            className={cn(
-                                'flex shrink-0 whitespace-nowrap h-7 items-center gap-1 px-2 rounded-md border text-[11px] font-semibold transition-colors',
-                                strategyDrawerOpen
-                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                                    : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
-                            )}
-                        >
-                            <StrategyCurveIcon className="size-3.5" />
-                            <span className="hidden lg:inline">Strategy</span>
-                        </button>
-
-                        <button
-                            type="button"
-                            onClick={() => {
-                                if (!riskDrawerOpen && typeof window !== 'undefined' && window.innerWidth < 768) {
-                                    setOrderTicketOpen(false);
-                                    setTradingBottomOpen(false);
-                                    setDiagnosticsOpen(false);
-                                    setTipsOpen(false);
-                                    setStrategyDrawerOpen(false);
-                                    setJevDrawerOpen(false);
-                                }
-                                toggleRiskDrawer();
-                            }}
-                            data-testid="toggle-risk-drawer"
-                            title="Toggle Risk & Position Sizing Drawer (R)"
-                            className={cn(
-                                'flex shrink-0 whitespace-nowrap h-7 items-center gap-1 px-2 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer',
-                                riskDrawerOpen
-                                    ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-400'
-                                    : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
-                            )}
-                        >
-                            <ShieldCheck className="size-3.5" />
-                            <span className="hidden lg:inline">Risk</span>
-                        </button>
+                                    <div className="px-2 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                        Panels &amp; Tools
+                                    </div>
+                                    <div className="space-y-0.5">
+                                        <button
+                                            type="button"
+                                            data-testid="toggle-jev-assistant"
+                                            onClick={() => {
+                                                setJevDrawerOpen(!jevDrawerOpen);
+                                                setWorkspaceMenuOpen(false);
+                                            }}
+                                            className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[13px] hover:bg-[var(--bg-hover)]"
+                                        >
+                                            <span className="flex items-center gap-2"><JevReticleIcon className="size-3.5 text-[var(--gold)]" />JEV Assistant</span>
+                                            <span className="text-[11px] text-[var(--text-secondary)]">{jevDrawerOpen ? 'On' : 'Off'}</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            data-testid="toggle-risk-drawer"
+                                            onClick={() => {
+                                                toggleRiskDrawer();
+                                                setWorkspaceMenuOpen(false);
+                                            }}
+                                            className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[13px] hover:bg-[var(--bg-hover)]"
+                                        >
+                                            <span className="flex items-center gap-2"><ShieldCheck className="size-3.5 text-emerald-400" />Risk Calculator</span>
+                                            <span className="text-[11px] text-[var(--text-secondary)]">{riskDrawerOpen ? 'On' : 'Off'}</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            data-testid="toggle-strategy-tester"
+                                            onClick={() => {
+                                                if (topWorkspace !== 'CHART') setTopWorkspace('CHART');
+                                                setStrategyDrawerOpen(!strategyDrawerOpen);
+                                                setWorkspaceMenuOpen(false);
+                                            }}
+                                            className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[13px] hover:bg-[var(--bg-hover)]"
+                                        >
+                                            <span className="flex items-center gap-2"><StrategyCurveIcon className="size-3.5" />Strategy Tester</span>
+                                            <span className="text-[11px] text-[var(--text-secondary)]">{strategyDrawerOpen ? 'On' : 'Off'}</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            data-testid="toggle-candle-diagnostics"
+                                            onClick={() => {
+                                                setDiagnosticsOpen(!diagnosticsOpen);
+                                                setWorkspaceMenuOpen(false);
+                                            }}
+                                            className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[13px] hover:bg-[var(--bg-hover)]"
+                                        >
+                                            <span className="flex items-center gap-2"><DiagnosticsIcon className="size-3.5" />Candle &amp; Feed Diagnostics</span>
+                                            <span className="text-[11px] text-[var(--text-secondary)]">{diagnosticsOpen ? 'Open' : ''}</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            data-testid="toggle-tips-drawer"
+                                            onClick={() => {
+                                                setTipsSection('IV_WALLS');
+                                                setTipsOpen(true);
+                                                setWorkspaceMenuOpen(false);
+                                            }}
+                                            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[13px] hover:bg-[var(--bg-hover)]"
+                                        >
+                                            <TipsIcon className="size-3.5 text-[var(--gold)]" />Market Mechanics &amp; Playbook Tips
+                                        </button>
+                                        <button
+                                            type="button"
+                                            data-testid="iv-walls-only-toggle"
+                                            onClick={() => {
+                                                toggleIvWallsOnlyMode();
+                                                setWorkspaceMenuOpen(false);
+                                            }}
+                                            className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[13px] hover:bg-[var(--bg-hover)]"
+                                        >
+                                            <span>IV Walls Focus Mode</span>
+                                            <span className="text-[11px] text-[var(--text-secondary)]">{ivWallsOnlyMode ? 'On' : 'Off'}</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setDataMode(dataMode === 'LIVE' ? 'DEMO' : 'LIVE');
+                                                setWorkspaceMenuOpen(false);
+                                            }}
+                                            className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[13px] hover:bg-[var(--bg-hover)]"
+                                        >
+                                            <span>Feed Mode</span>
+                                            <span className="text-[11px] font-semibold text-[var(--bull)]">{dataMode}</span>
+                                        </button>
+                                    </div>
+                                </Popover.Content>
+                            </Popover.Portal>
+                        </Popover.Root>
 
                         <button
                             type="button"
@@ -1030,103 +1096,15 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                 setOrderTicketOpen(next);
                             }}
                             data-testid="toggle-order-ticket"
-                            title="Toggle $10k Prop-Firm Order Ticket"
+                            title="Toggle $10k Prop-Firm Sim Trade Ticket"
                             className={cn(
-                                'flex shrink-0 whitespace-nowrap h-7 items-center gap-1 px-2 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer',
+                                'flex shrink-0 whitespace-nowrap h-8 items-center gap-1 px-2.5 rounded-md border text-[13px] font-semibold transition-colors cursor-pointer',
                                 orderTicketOpen
                                     ? 'border-[var(--gold)] bg-[var(--gold-soft)] text-[var(--gold)]'
-                                    : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                                    : 'border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--gold)]/60',
                             )}
                         >
-                            <span className="font-semibold">Trade</span>
-                        </button>
-
-                        <button
-                            type="button"
-                            onClick={() => {
-                                const next = !jevDrawerOpen;
-                                if (next && typeof window !== 'undefined' && window.innerWidth < 768) {
-                                    setRiskDrawerOpen(false);
-                                    setOrderTicketOpen(false);
-                                    setTradingBottomOpen(false);
-                                    setDiagnosticsOpen(false);
-                                    setTipsOpen(false);
-                                    setStrategyDrawerOpen(false);
-                                }
-                                setJevDrawerOpen(next);
-                            }}
-                            data-testid="toggle-jev-assistant"
-                            className={cn(
-                                'flex shrink-0 whitespace-nowrap h-7 items-center gap-1 px-2 rounded-md border text-[11px] font-semibold transition-colors',
-                                jevDrawerOpen
-                                    ? 'border-[var(--gold)] bg-[var(--gold-soft)] text-[var(--gold)]'
-                                    : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
-                            )}
-                        >
-                            <JevReticleIcon className="size-3.5" />
-                            <span className="hidden lg:inline">Jev</span>
-                        </button>
-
-                        <button
-                            type="button"
-                            onClick={() => {
-                                const next = !diagnosticsOpen;
-                                if (next && typeof window !== 'undefined' && window.innerWidth < 768) {
-                                    setRiskDrawerOpen(false);
-                                    setOrderTicketOpen(false);
-                                    setTradingBottomOpen(false);
-                                    setTipsOpen(false);
-                                    setStrategyDrawerOpen(false);
-                                    setJevDrawerOpen(false);
-                                }
-                                setDiagnosticsOpen(next);
-                            }}
-                            data-testid="toggle-candle-diagnostics"
-                            title="Candle Continuity & Reference Parity Diagnostics"
-                            className={cn(
-                                'hidden sm:flex shrink-0 whitespace-nowrap h-7 items-center gap-1 px-2 rounded-md border text-[11px] font-medium transition-colors',
-                                diagnosticsOpen
-                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                                    : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
-                            )}
-                        >
-                            <DiagnosticsIcon className="size-3.5" />
-                            <span className="hidden xl:inline">Diagnostics</span>
-                        </button>
-
-                        <button
-                            type="button"
-                            onClick={() => {
-                                if (typeof window !== 'undefined' && window.innerWidth < 768) {
-                                    setRiskDrawerOpen(false);
-                                    setOrderTicketOpen(false);
-                                    setTradingBottomOpen(false);
-                                    setDiagnosticsOpen(false);
-                                    setStrategyDrawerOpen(false);
-                                    setJevDrawerOpen(false);
-                                }
-                                setTipsSection('IV_WALLS');
-                                setTipsOpen(true);
-                            }}
-                            data-testid="toggle-tips-drawer"
-                            title="Market Mechanics & Playbook Tips"
-                            className="flex shrink-0 whitespace-nowrap h-7 items-center gap-1 px-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                        >
-                            <TipsIcon className="size-3.5 text-[var(--gold)]" />
-                            <span className="hidden xl:inline">Tips</span>
-                        </button>
-
-                        <button
-                            type="button"
-                            onClick={() => setDataMode(dataMode === 'LIVE' ? 'DEMO' : 'LIVE')}
-                            className={cn(
-                                'hidden sm:flex h-7 items-center px-2 rounded-md border font-mono text-[10px] font-bold',
-                                dataMode === 'LIVE'
-                                    ? 'border-[var(--bull)]/40 bg-[var(--bull-soft)] text-[var(--bull)]'
-                                    : 'border-[var(--gold)]/40 bg-[var(--gold-soft)] text-[var(--gold)]',
-                            )}
-                        >
-                            {dataMode}
+                            <span>Sim Trade</span>
                         </button>
 
                         <button
@@ -1134,7 +1112,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                             onClick={toggleTheme}
                             data-testid="theme-toggle-button"
                             aria-label="Toggle Light and Dark theme"
-                            className="flex size-7 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            className="flex size-8 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                         >
                             {theme === 'light' ? <Moon className="size-3.5" /> : <Sun className="size-3.5 text-[var(--gold)]" />}
                         </button>
@@ -1143,9 +1121,9 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                             type="button"
                             onClick={() => setPaletteOpen(true)}
                             aria-label="Open command palette CTRL K"
-                            className="hidden md:flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 font-mono text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            className="hidden md:flex h-8 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                         >
-                            <Search className="size-3" />
+                            <Search className="size-3.5" />
                         </button>
                     </div>
                 </header>
@@ -1259,47 +1237,30 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
 
                                 <LayerToggle label="Fixed Range VP" checked={chartLayers.volumeProfile} onCheckedChange={() => toggleChartLayer('volumeProfile')} />
                                 <LayerToggle label="Anchored VWAP" checked={chartLayers.avwap} onCheckedChange={() => toggleChartLayer('avwap')} />
+                                <LayerToggle
+                                    label="Fit Scale to Candles Only"
+                                    checked={priceScaleFit === 'CANDLE_FIT'}
+                                    onCheckedChange={() => setPriceScaleFit((prev) => (prev === 'CANDLE_FIT' ? 'INCLUDE_WALLS' : 'CANDLE_FIT'))}
+                                />
                             </Popover.Content>
                         </Popover.Portal>
                     </Popover.Root>
 
                     <button
                         type="button"
+                        data-testid="toggle-replay-button"
                         aria-pressed={replayActive}
-                        onClick={() => setReplayActive((active) => !active)}
-                        className={cn('flex h-7 shrink-0 items-center gap-1 rounded px-2 text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]', replayActive && 'bg-[var(--gold-soft)] text-[var(--gold)]')}
+                        onClick={() => {
+                            if (replayActive) {
+                                exitReplay();
+                            } else {
+                                if (topWorkspace !== 'CHART') setTopWorkspace('CHART');
+                                void enterReplay({ venue: marketVenue, timeframe });
+                            }
+                        }}
+                        className={cn('flex h-7 shrink-0 items-center gap-1 rounded px-2 text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]', replayActive && 'bg-[var(--gold-soft)] text-[var(--gold)]')}
                     >
                         {replayActive ? <Pause className="size-3" /> : <Play className="size-3" />}Replay
-                    </button>
-
-                    <button
-                        type="button"
-                        data-testid="open-tools-drawer-button"
-                        aria-expanded={toolsDrawerOpen}
-                        onClick={() => setToolsDrawerOpen((prev) => !prev)}
-                        className={cn(
-                            'flex h-7 shrink-0 items-center gap-1 rounded border px-2 text-[10px] font-bold transition-colors',
-                            toolsDrawerOpen
-                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                                : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-primary)]',
-                        )}
-                    >
-                        <SlidersHorizontal className="size-3 text-[var(--accent)]" />
-                        <span>Tools</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        data-testid="price-scale-fit-toggle"
-                        onClick={() => setPriceScaleFit((prev) => prev === 'CANDLE_FIT' ? 'INCLUDE_WALLS' : 'CANDLE_FIT')}
-                        className={cn(
-                            'hidden h-7 shrink-0 items-center gap-1 rounded border px-2 text-[9px] font-bold lg:flex',
-                            priceScaleFit === 'CANDLE_FIT'
-                                ? 'border-[var(--bull)]/40 bg-[var(--bull-soft)] text-[var(--bull)]'
-                                : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]',
-                        )}
-                    >
-                        <span>SCALE: {priceScaleFit === 'CANDLE_FIT' ? 'CANDLE FIT' : 'ALL WALLS'}</span>
                     </button>
 
                     <ExpiryCountdownControl
@@ -1344,6 +1305,16 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                         </div>
                     ) : (
                         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                            <ReplayControlBar
+                                theme={theme}
+                                venue={marketVenue}
+                                timeframe={timeframe}
+                                hasTradesInCurrentSession={hasTradesInCurrentReplaySession}
+                                onSeekCompleted={(targetMs) => {
+                                    prevReplayCursorMsRef.current = targetMs;
+                                }}
+                                onExitReplay={exitReplay}
+                            />
                             <div className="flex-1 min-h-0 flex overflow-hidden">
                                 {/* Left Drawing Tools Rail + Main Chart Canvas */}
                                 <div className="flex-1 min-w-0 flex overflow-hidden">
@@ -1395,10 +1366,32 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                         </button>
                                         <button
                                             type="button"
+                                            aria-label="Anchored VWAP Shortcut"
+                                            aria-pressed={chartLayers.avwap}
+                                            title="Toggle / Configure Anchored VWAP (Approved Study)"
+                                            onClick={() => {
+                                                if (!chartLayers.avwap) toggleChartLayer('avwap');
+                                                setActiveSettingsModal('AVWAP');
+                                            }}
+                                            className={cn(
+                                                'flex size-8 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
+                                                chartLayers.avwap && 'text-[var(--gold)]',
+                                            )}
+                                        >
+                                            <Anchor className="size-3.5" />
+                                        </button>
+                                        <button
+                                            type="button"
                                             aria-label="Chart Object Settings"
                                             title="Fixed Range Volume Profile Settings (TradingView Style)"
-                                            onClick={() => setActiveSettingsModal('VP')}
-                                            className="flex size-8 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                                            onClick={() => {
+                                                if (!chartLayers.volumeProfile) toggleChartLayer('volumeProfile');
+                                                setActiveSettingsModal('VP');
+                                            }}
+                                            className={cn(
+                                                'flex size-8 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
+                                                chartLayers.volumeProfile && 'text-[var(--accent)]',
+                                            )}
                                         >
                                             <TvVolumeProfileIcon className="size-3.5" />
                                         </button>
@@ -1406,71 +1399,6 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
 
                                     {/* Chart Surface */}
                                     <div className="relative min-w-0 flex-1">
-                                        <ToolsDrawer
-                                            open={toolsDrawerOpen}
-                                            onClose={() => setToolsDrawerOpen(false)}
-                                            activeWorkspacePreset={activeWorkspacePreset}
-                                            onApplyWorkspacePreset={handleApplyWorkspacePreset}
-                                            overlayDensity={overlayDensity}
-                                            onChangeOverlayDensity={setOverlayDensity}
-                                            splitLayoutMode={splitLayoutMode}
-                                            onChangeSplitLayoutMode={(mode) => {
-                                                setSplitLayoutMode(mode);
-                                                if (mode === 'MODE_A_CANDLE_ONLY' && chartLayers.leftExecutionPane !== false) {
-                                                    toggleChartLayer('leftExecutionPane');
-                                                } else if (mode !== 'MODE_A_CANDLE_ONLY' && chartLayers.leftExecutionPane === false) {
-                                                    toggleChartLayer('leftExecutionPane');
-                                                }
-                                            }}
-                                            priceScaleFit={priceScaleFit}
-                                            onChangePriceScaleFit={setPriceScaleFit}
-                                            showVolumeProfile={chartLayers.volumeProfile}
-                                            onToggleVolumeProfile={() => toggleChartLayer('volumeProfile')}
-                                            vpPreset={vpApproachMode === 'FREE_HOLD' ? 'FREE' : vpApproachMode}
-                                            onSelectVpPreset={(preset) => setVpApproachMode(preset === 'FREE' ? 'FREE_HOLD' : preset)}
-                                            vpSide={vpSettings.placement}
-                                            onToggleVpSide={() =>
-                                                setVpSettings({
-                                                    ...vpSettings,
-                                                    placement: vpSettings.placement === 'RIGHT' ? 'LEFT' : 'RIGHT',
-                                                })
-                                            }
-                                            vpOpacityPct={vpSettings.valueAreaUpOpacity}
-                                            onChangeVpOpacityPct={(pct) =>
-                                                setVpSettings({
-                                                    ...vpSettings,
-                                                    valueAreaUpOpacity: pct,
-                                                    valueAreaDownOpacity: pct,
-                                                })
-                                            }
-                                            onStartTwoClickFreeVp={() => setVpApproachMode('FREE_HOLD')}
-                                            isSelectingFreeVpRange={false}
-                                            footprintPreset={footprintPreset}
-                                            onSelectFootprintPreset={setFootprintPreset}
-                                            showLowerStudy={studyPaneOpen}
-                                            onToggleLowerStudy={() => setStudyPaneOpen(!studyPaneOpen)}
-                                            showGammaRegime={chartLayers.gammaRegime}
-                                            onToggleGammaRegime={() => toggleChartLayer('gammaRegime')}
-                                            showOptionWalls={chartLayers.walls}
-                                            onToggleOptionWalls={() => toggleChartLayer('walls')}
-                                            showLiquidityHeatmap={chartLayers.liquidityHeatmap !== false}
-                                            onToggleLiquidityHeatmap={() => toggleChartLayer('liquidityHeatmap')}
-                                            liquidityDensityMode="FOCUSED"
-                                            onToggleLiquidityDensityMode={() => undefined}
-                                            liquidityOpacityPct={50}
-                                            onChangeLiquidityOpacityPct={() => undefined}
-                                            showAvwap={chartLayers.avwap}
-                                            onToggleAvwap={() => toggleChartLayer('avwap')}
-                                            showTradingSessions={chartLayers.sessions !== false}
-                                            onToggleTradingSessions={() => toggleChartLayer('sessions')}
-                                            showSessionHighLowLines={showSessionHighLowLines}
-                                            onToggleSessionHighLowLines={() => setShowSessionHighLowLines((v) => !v)}
-                                            showSessionOpeningRange={showSessionOpeningRange}
-                                            onToggleSessionOpeningRange={() => setShowSessionOpeningRange((v) => !v)}
-                                            onSelectDrawingTool={(tool) => setActiveTool(tool as ChartTool)}
-                                            onClearDrawings={() => setActiveTool('cursor')}
-                                            onResetAllDefaults={resetWorkspaceUi}
-                                        />
                                         <MarketStructureChart
                                             data={effectiveOptionsData}
                                             marketFeed={marketFeed}
@@ -1479,6 +1407,22 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                             keepDrawing={keepDrawing}
                                             timeframe={timeframe}
                                             replayActive={replayActive}
+                                            replayBars={replayBars}
+                                            replayTrades={replayTrades}
+                                            replayCursorMs={replayCursorMs}
+                                            replaySessionId={replaySessionId}
+                                            replayPrecisionMode={replayPrecisionMode}
+                                            replayPickStartBarMode={replayPickStartBarMode}
+                                            replayLoading={replayLoading}
+                                            replayCoverageSummary={replayCoverage.disclosureSummary}
+                                            onPickReplayStartBar={(targetMs) => {
+                                                prevReplayCursorMsRef.current = targetMs;
+                                                void seekReplayTo(targetMs, {
+                                                    hasTradesInCurrentSession: hasTradesInCurrentReplaySession,
+                                                    venue: marketVenue,
+                                                    timeframe,
+                                                });
+                                            }}
                                             onActiveToolChange={setActiveTool}
                                             selectedDrawing={selectedDrawing}
                                             onSelectedDrawingChange={setSelectedDrawing}
@@ -1560,6 +1504,10 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                             marketPrice={displayedSpot}
                                             timeframe={timeframe}
                                             selectedDrawing={selectedDrawing}
+                                            replayActive={replayActive}
+                                            replayPaused={replayActive && !replayIsPlaying}
+                                            replayCursorMs={replayCursorMs}
+                                            replaySessionId={replaySessionId}
                                             onClose={() => setOrderTicketOpen(false)}
                                         />
                                     </aside>
@@ -1574,6 +1522,12 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                         netDrift={netDrift.data}
                                         dteFilter={dteFilter}
                                         dataMode={dataMode}
+                                        replayActive={replayActive}
+                                        replayPaused={replayActive && !replayIsPlaying}
+                                        replayBars={replayBars}
+                                        replayCursorMs={replayCursorMs}
+                                        replaySessionId={replaySessionId}
+                                        onOpenSimulatorTicket={() => setOrderTicketOpen(true)}
                                         onClose={() => setJevDrawerOpen(false)}
                                     />
                                 )}
@@ -1583,6 +1537,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                             <TradingBottomDrawer
                                 marketPrice={displayedSpot}
                                 open={tradingBottomOpen}
+                                replayActive={replayActive}
+                                replayCursorMs={replayCursorMs}
                                 onToggleOpen={(nextOpen) => {
                                     if (nextOpen && typeof window !== 'undefined' && window.innerWidth < 768) {
                                         setRiskDrawerOpen(false);
@@ -1604,11 +1560,31 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                     )}
                 </main>
 
-                {/* Data Integrity Strip */}
-                <DataIntegrityStrip domains={integrityDomains} />
+                {/* Quiet inline feed-issue notice ONLY when degraded or historical gap applies */}
+                {((dataMode === 'LIVE' && (marketFeed.state === 'OFFLINE' || isError || data.dataMode !== 'LIVE')) || replayActive) && (
+                    <div
+                        data-testid="degraded-feed-notice"
+                        className="flex h-6 shrink-0 items-center justify-between border-t border-amber-500/25 bg-amber-500/10 px-3 font-sans text-[12px] text-amber-200"
+                    >
+                        <span>
+                            {replayActive
+                                ? replayCoverage.disclosureSummary
+                                : marketFeed.state === 'OFFLINE'
+                                  ? 'Candles offline — reconnecting to Binance feed.'
+                                  : 'Deribit options feed degraded — check diagnostics for details.'}
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => setDiagnosticsOpen(true)}
+                            className="font-medium underline underline-offset-2 hover:text-white"
+                        >
+                            Diagnostics
+                        </button>
+                    </div>
+                )}
 
                 {/* Footer Status Bar */}
-                <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-[9px] font-mono text-[var(--text-secondary)]">
+                <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-sans text-[var(--text-secondary)]">
                     <div className="flex min-w-0 items-center gap-4">
                         <span className="font-bold text-[#E06379]">NO LIVE EXECUTION</span>
                         <span className="hidden items-center gap-1 sm:flex">
@@ -1726,6 +1702,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                     onClose={() => setDiagnosticsOpen(false)}
                     marketFeed={marketFeed}
                     timeframe={timeframe}
+                    integrityDomains={integrityDomains}
                 />
                 {tipsOpen && (
                     <TipsEducationDrawer

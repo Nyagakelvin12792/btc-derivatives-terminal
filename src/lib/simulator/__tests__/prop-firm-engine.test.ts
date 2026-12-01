@@ -267,4 +267,105 @@ describe('$10,000 Prop-Firm Simulator Engine (6 Boundary Cases)', () => {
         expect(stats.netPnlUsd).toBeGreaterThan(250);
         expect(stats.definitions.expectancy).toContain('Average Net PnL');
     });
+
+    it('7) queues paused REPLAY market orders until next historical trade/bar, resolves dual-touch stop-first in bar-only mode vs trade-sequence, and isolates live vs replay ticks', () => {
+        const jan15 = Date.UTC(2025, 0, 15, 10, 7, 0);
+        let root = createInitialPropSimulatorRoot(jan15);
+
+        // Place paused REPLAY market order -> must queue instead of filling while paused
+        root = placeSimulatorOrder(root, {
+            orderType: 'MARKET',
+            side: 'LONG',
+            quantityBtc: 0.25,
+            marketPrice: 97_200,
+            stopPrice: 96_900,
+            targetPrice: 97_600,
+            plannedRiskUsd: 75,
+            timeframe: '5m',
+            timestampMs: jan15,
+            executionMode: 'REPLAY',
+            sessionId: 'replay-2025-01-15-a1',
+            replayPaused: true,
+        }).state;
+
+        expect(root.activeEvaluation.workingOrders).toHaveLength(1);
+        expect(root.activeEvaluation.workingOrders[0].queuedUntilNextTick).toBe(true);
+        expect(root.activeEvaluation.openPositions).toHaveLength(0);
+
+        // Live WebSocket tick at $88,000 MUST NOT fill or touch REPLAY orders/positions
+        root = evaluateMarketPriceTick(root, {
+            price: 88_000,
+            lowPrice: 87_500,
+            highPrice: 88_500,
+            timestampMs: jan15 + 60_000,
+            executionMode: 'LIVE_PAPER',
+        });
+        expect(root.activeEvaluation.workingOrders).toHaveLength(1);
+        expect(root.activeEvaluation.openPositions).toHaveLength(0);
+
+        // Replay tick at exact pause timestamp must still hold queued order until cursor advances strictly past createdAtMs
+        root = evaluateMarketPriceTick(root, {
+            price: 97_220,
+            lowPrice: 97_200,
+            highPrice: 97_250,
+            timestampMs: jan15,
+            executionMode: 'REPLAY',
+            sessionId: 'replay-2025-01-15-a1',
+        });
+        expect(root.activeEvaluation.openPositions).toHaveLength(0);
+
+        // Advance with trade sequence: first fills at 97210 (+10s), then hits TP 97650 BEFORE any dip
+        root = evaluateMarketPriceTick(root, {
+            price: 97_650,
+            timestampMs: jan15 + 45_000,
+            executionMode: 'REPLAY',
+            sessionId: 'replay-2025-01-15-a1',
+            eventKey: 'replay-step-1',
+            tradeSequence: [
+                { price: 97_210, timestampMs: jan15 + 10_000 },
+                { price: 97_650, timestampMs: jan15 + 30_000 },
+                { price: 96_800, timestampMs: jan15 + 45_000 },
+            ],
+        });
+        expect(root.activeEvaluation.openPositions).toHaveLength(0);
+        expect(root.activeEvaluation.journal).toHaveLength(1);
+        expect(root.activeEvaluation.journal[0].exitReason).toBe('TARGET');
+        expect(root.activeEvaluation.journal[0].executionMode).toBe('REPLAY');
+        expect(root.activeEvaluation.journal[0].sessionId).toBe('replay-2025-01-15-a1');
+        expect(root.activeEvaluation.journal[0].fillAssumption).toBe('TRADE_SEQUENCE');
+
+        // Separate Bar-Only conservative test: if a single bar touches both SL and TP, Stop wins conservatively
+        let barOnlyRoot = createInitialPropSimulatorRoot(jan15);
+        barOnlyRoot = placeSimulatorOrder(barOnlyRoot, {
+            orderType: 'MARKET',
+            side: 'LONG',
+            quantityBtc: 0.1,
+            marketPrice: 97_200,
+            stopPrice: 96_900,
+            targetPrice: 97_600,
+            timestampMs: jan15,
+            executionMode: 'REPLAY',
+            sessionId: 'replay-bar-only',
+        }).state;
+        barOnlyRoot = evaluateMarketPriceTick(barOnlyRoot, {
+            price: 97_600,
+            lowPrice: 96_800,
+            highPrice: 97_700,
+            timestampMs: jan15 + 60_000,
+            executionMode: 'REPLAY',
+            sessionId: 'replay-bar-only',
+        });
+        expect(barOnlyRoot.activeEvaluation.journal[0].exitReason).toBe('STOP');
+        expect(barOnlyRoot.activeEvaluation.journal[0].fillAssumption).toBe('STOP_FIRST_CONSERVATIVE');
+
+        // Filter isolation works between REPLAY sessions
+        const filteredReplay = filterJournalEntries(collectAllJournalEntries(root), {
+            executionMode: 'REPLAY',
+            sessionId: 'replay-2025-01-15-a1',
+        });
+        expect(filteredReplay).toHaveLength(1);
+        expect(
+            filterJournalEntries(collectAllJournalEntries(root), { executionMode: 'LIVE_PAPER' }),
+        ).toHaveLength(0);
+    });
 });

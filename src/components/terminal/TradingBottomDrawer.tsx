@@ -2,7 +2,10 @@
 
 import React, { useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
-import { computeUnrealizedPnlUsd } from '../../lib/simulator/prop-firm-engine';
+import {
+    computeUnrealizedPnlUsd,
+    type SimulatorExecutionMode,
+} from '../../lib/simulator/prop-firm-engine';
 import { collectAllJournalEntries, filterJournalEntries } from '../../lib/simulator/simulator-analytics';
 import { usePropSimulatorStore } from '../../lib/simulator/use-prop-simulator-store';
 
@@ -14,6 +17,8 @@ export interface TradingBottomDrawerProps {
     onToggleOpen: (open: boolean) => void;
     activeTab: TradingBottomTab;
     onSelectTab: (tab: TradingBottomTab) => void;
+    replayActive?: boolean;
+    replayCursorMs?: number;
 }
 
 export default function TradingBottomDrawer({
@@ -22,6 +27,8 @@ export default function TradingBottomDrawer({
     onToggleOpen,
     activeTab,
     onSelectTab,
+    replayActive = false,
+    replayCursorMs,
 }: TradingBottomDrawerProps) {
     const activeEvaluation = usePropSimulatorStore((s) => s.activeEvaluation);
     const archivedEvaluations = usePropSimulatorStore((s) => s.archivedEvaluations);
@@ -34,11 +41,21 @@ export default function TradingBottomDrawer({
     const [levelFilter, setLevelFilter] = useState<string>('ALL');
     const [dirFilter, setDirFilter] = useState<'ALL' | 'LONG' | 'SHORT'>('ALL');
     const [tfFilter, setTfFilter] = useState<string>('ALL');
+    const [modeFilter, setModeFilter] = useState<'ALL' | SimulatorExecutionMode>('ALL');
+    const [sessionFilter, setSessionFilter] = useState<string>('ALL');
 
     const allJournal = useMemo(
         () => collectAllJournalEntries({ activeEvaluation, archivedEvaluations, idSeq }),
         [activeEvaluation, archivedEvaluations, idSeq],
     );
+
+    const sessionOptions = useMemo(() => {
+        const set = new Set<string>();
+        for (const j of allJournal) {
+            set.add(j.sessionId ?? 'live-paper');
+        }
+        return Array.from(set);
+    }, [allJournal]);
 
     const filteredJournal = useMemo(
         () =>
@@ -47,8 +64,10 @@ export default function TradingBottomDrawer({
                 levelSource: levelFilter,
                 direction: dirFilter,
                 timeframe: tfFilter,
+                executionMode: modeFilter,
+                sessionId: sessionFilter,
             }),
-        [allJournal, amtFilter, dirFilter, levelFilter, tfFilter],
+        [allJournal, amtFilter, dirFilter, levelFilter, modeFilter, sessionFilter, tfFilter],
     );
 
     const tabs: Array<{ id: TradingBottomTab; label: string; count: number }> = [
@@ -64,8 +83,8 @@ export default function TradingBottomDrawer({
             data-testid="trading-bottom-drawer"
             className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
         >
-            <div className="flex h-9 items-center justify-between px-2">
-                <div className="flex items-center gap-1 overflow-x-auto">
+            <div className="flex h-9 items-center justify-between gap-2 px-2">
+                <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
                     {tabs.map((tab) => {
                         const selected = open && activeTab === tab.id;
                         return (
@@ -97,15 +116,15 @@ export default function TradingBottomDrawer({
                 <button
                     type="button"
                     onClick={() => onToggleOpen(!open)}
-                    className="flex h-7 items-center gap-1 rounded border border-[var(--border-subtle)] px-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    className="flex h-7 shrink-0 whitespace-nowrap items-center gap-1 rounded border border-[var(--border-subtle)] px-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 >
-                    <span>Prop Balance: ${activeEvaluation.closedBalanceUsd.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    <span>Prop: ${activeEvaluation.closedBalanceUsd.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                     {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
                 </button>
             </div>
 
             {open && (
-                <div className="max-h-56 overflow-auto border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-xs tabular-nums">
+                <div className="max-h-[26vh] min-h-[120px] overflow-auto border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-[13px] tabular-nums">
                     {activeTab === 'POSITIONS' && (
                         activeEvaluation.openPositions.length === 0 ? (
                             <div className="py-4 text-center text-[12px] text-[var(--text-secondary)]">No open simulated positions.</div>
@@ -126,7 +145,12 @@ export default function TradingBottomDrawer({
                                         const uPnl = computeUnrealizedPnlUsd(pos, marketPrice);
                                         return (
                                             <tr key={pos.id} className="border-b border-[var(--border-subtle)]/50">
-                                                <td className={`py-1.5 font-semibold ${pos.side === 'LONG' ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}`}>{pos.side}</td>
+                                                <td className={`py-1.5 font-semibold ${pos.side === 'LONG' ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}`}>
+                                                    {pos.side}
+                                                    <span className="ml-1.5 rounded bg-[var(--bg-elevated)] px-1 py-0.5 text-[10px] font-normal text-[var(--text-secondary)]">
+                                                        {(pos.executionMode ?? 'LIVE_PAPER') === 'REPLAY' ? 'REPLAY' : 'LIVE'}
+                                                    </span>
+                                                </td>
                                                 <td>{pos.quantityBtc} BTC</td>
                                                 <td>${pos.entryPrice.toFixed(1)}</td>
                                                 <td>{pos.stopPrice?.toFixed(1) ?? '—'} / {pos.targetPrice?.toFixed(1) ?? '—'}</td>
@@ -136,14 +160,28 @@ export default function TradingBottomDrawer({
                                                 <td className="space-x-1 py-1 text-right">
                                                     <button
                                                         type="button"
-                                                        onClick={() => closePosition(pos.id, marketPrice, pos.quantityBtc * 0.5)}
+                                                        onClick={() =>
+                                                            closePosition(
+                                                                pos.id,
+                                                                marketPrice,
+                                                                pos.quantityBtc * 0.5,
+                                                                replayActive ? replayCursorMs : undefined,
+                                                            )
+                                                        }
                                                         className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-[11px] hover:bg-[var(--bg-hover)]"
                                                     >
                                                         Close 50%
                                                     </button>
                                                     <button
                                                         type="button"
-                                                        onClick={() => closePosition(pos.id, marketPrice)}
+                                                        onClick={() =>
+                                                            closePosition(
+                                                                pos.id,
+                                                                marketPrice,
+                                                                undefined,
+                                                                replayActive ? replayCursorMs : undefined,
+                                                            )
+                                                        }
                                                         className="rounded border border-[var(--bear)]/50 px-1.5 py-0.5 text-[11px] text-[var(--bear)] hover:bg-[var(--bear-soft)]"
                                                     >
                                                         Close
@@ -174,7 +212,14 @@ export default function TradingBottomDrawer({
                                 <tbody>
                                     {activeEvaluation.workingOrders.map((o) => (
                                         <tr key={o.id} className="border-b border-[var(--border-subtle)]/50">
-                                            <td className="py-1.5">{o.orderType}</td>
+                                            <td className="py-1.5">
+                                                {o.orderType}
+                                                {o.queuedUntilNextTick && (
+                                                    <span className="ml-1.5 rounded bg-amber-500/20 px-1 py-0.5 text-[10px] text-amber-300">
+                                                        Queued (Replay)
+                                                    </span>
+                                                )}
+                                            </td>
                                             <td className={o.side === 'LONG' ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}>{o.side}</td>
                                             <td>${o.limitOrStopPrice.toFixed(1)}</td>
                                             <td>{o.quantityBtc} BTC</td>
@@ -277,6 +322,29 @@ export default function TradingBottomDrawer({
                                     <option value="4H">4H</option>
                                     <option value="1D">1D</option>
                                 </select>
+                                <select
+                                    aria-label="Filter journal by execution mode"
+                                    value={modeFilter}
+                                    onChange={(e) => setModeFilter(e.target.value as 'ALL' | SimulatorExecutionMode)}
+                                    className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[11px]"
+                                >
+                                    <option value="ALL">All Modes</option>
+                                    <option value="LIVE_PAPER">Live Paper</option>
+                                    <option value="REPLAY">Historical Replay</option>
+                                </select>
+                                <select
+                                    aria-label="Filter journal by session ID"
+                                    value={sessionFilter}
+                                    onChange={(e) => setSessionFilter(e.target.value)}
+                                    className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[11px]"
+                                >
+                                    <option value="ALL">All Sessions</option>
+                                    {sessionOptions.map((sid) => (
+                                        <option key={sid} value={sid}>
+                                            {sid}
+                                        </option>
+                                    ))}
+                                </select>
                             </div>
                             {filteredJournal.length === 0 ? (
                                 <div className="py-3 text-center text-[12px] text-[var(--text-secondary)]">No matching trade journal entries.</div>
@@ -285,6 +353,7 @@ export default function TradingBottomDrawer({
                                     <thead className="border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)]">
                                         <tr>
                                             <th className="py-1">Dir / TF</th>
+                                            <th>Mode / Session</th>
                                             <th>AMT Event · Level</th>
                                             <th>Entry → Exit</th>
                                             <th>Net PnL (R)</th>
@@ -296,6 +365,12 @@ export default function TradingBottomDrawer({
                                         {filteredJournal.map((j) => (
                                             <tr key={j.id} className="border-b border-[var(--border-subtle)]/50">
                                                 <td className="py-1.5">{j.side} · {j.timeframe}</td>
+                                                <td className="text-[11px]">
+                                                    <span className={(j.executionMode ?? 'LIVE_PAPER') === 'REPLAY' ? 'text-amber-300 font-medium' : 'text-sky-300'}>
+                                                        {(j.executionMode ?? 'LIVE_PAPER') === 'REPLAY' ? 'REPLAY' : 'LIVE'}
+                                                    </span>
+                                                    <span className="ml-1 text-[var(--text-muted)]">{j.sessionId ?? 'live-paper'}</span>
+                                                </td>
                                                 <td>{j.amtEventType} ({j.levelSource})</td>
                                                 <td>${j.entryPrice.toFixed(1)} → ${j.exitPrice.toFixed(1)}</td>
                                                 <td className={j.netPnlUsd >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}>

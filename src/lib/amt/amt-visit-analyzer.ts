@@ -377,6 +377,13 @@ export class AmtVisitAnalyzer {
                 Math.max(0, (visit.frozenLow - bar.low) / this.config.tickSize),
             );
             visit.lastEventAtMs = barTimeMs;
+            if (visit.activeReading && visit.activeReading.triggeredAtMs <= barTimeMs) {
+                visit.activeReading = {
+                    ...visit.activeReading,
+                    triggeredAtMs: barTimeMs,
+                    expiresAtMs: barTimeMs + this.config.markerTtlMs,
+                };
+            }
             if (visit.tradeCount === 0) {
                 visit.aggressiveBuyBtc += bar.takerBuyVolume;
                 visit.aggressiveSellBtc += bar.takerSellVolume;
@@ -481,16 +488,19 @@ export class AmtVisitAnalyzer {
             activeReading: null as unknown as AmtReadingEvent,
         };
 
+        const histSignedDelta = frozenHistoricalProfile.deltaBtc >= 0
+            ? `+${frozenHistoricalProfile.deltaBtc.toFixed(1)}`
+            : frozenHistoricalProfile.deltaBtc.toFixed(1);
         initialVisit.activeReading = this.createEvent(initialVisit, {
             type: 'TWO_SIDED_TRADE',
             status: 'PROVISIONAL',
             direction: 'NEUTRAL',
             markerCode: '2-WAY',
-            markerTitle: 'Two-Sided Trade (Neutral)',
+            markerTitle: `Rotation at ${zone.label} (Neutral)`,
             plainLanguageSummary:
                 frozenHistoricalProfile.isBalanced
-                    ? `Historical profile is roughly balanced (${frozenHistoricalProfile.buySharePct}% buy). Watching live visit #${nextNum} flow at ${zone.label} before forming a directional bias.`
-                    : `Price entered ${zone.label}. Accumulating live effort and response flow for visit #${nextNum}.`,
+                    ? `Provisional · At ${zone.label} ($${frozenLow.toFixed(1)}–$${frozenHigh.toFixed(1)}): full profile is balanced (${frozenHistoricalProfile.buySharePct}% buy, Δ ${histSignedDelta} BTC). Visit #${nextNum} is neutral until flow stalls or breaks out. Invalidated on ${this.config.acceptanceRequiredCloses} closes outside zone.`
+                    : `Provisional · Entered ${zone.label} ($${frozenLow.toFixed(1)}–$${frozenHigh.toFixed(1)}, full profile Δ ${histSignedDelta} BTC). Tracking live visit #${nextNum} effort vs response. Invalidated on ${this.config.acceptanceRequiredCloses} closes outside zone.`,
             triggeredAtMs: enteredAtMs,
         });
 
@@ -580,14 +590,15 @@ export class AmtVisitAnalyzer {
             (step.timestampMs - (visit.beyondEnteredAtMs ?? step.timestampMs)) <= this.config.rejectionReturnWindowMs
         ) {
             visit.liveRejectionUpperFired = true;
+            const visitDelta = visit.aggressiveBuyBtc - visit.aggressiveSellBtc;
             const rejEvent = this.createEvent(visit, {
                 type: 'REJECTION',
                 subType: 'LIVE_RETURN',
                 status: 'PROVISIONAL',
                 direction: 'BEARISH',
                 markerCode: 'REJ',
-                markerTitle: 'Upper Rejection (Live Return)',
-                plainLanguageSummary: `Price penetrated ${Math.round(visit.maxPenetrationAboveTicks)} ticks above ${visit.zone.label} ($${visit.frozenHigh.toFixed(0)}) and returned below the boundary inside ${(this.config.rejectionReturnWindowMs / 1000).toFixed(0)}s.`,
+                markerTitle: `Rejection Below ${visit.zone.label}`,
+                plainLanguageSummary: `Provisional · Swept ${Math.round(visit.maxPenetrationAboveTicks)}t above ${visit.zone.label} ($${visit.frozenHigh.toFixed(1)}) and snapped back inside (this visit Δ ${visitDelta >= 0 ? '+' : ''}${visitDelta.toFixed(2)} BTC vs profile ${visit.frozenHistoricalProfile.deltaBtc.toFixed(1)} BTC). Invalidated if price accepts above $${(visit.frozenHigh + visit.maxPenetrationAboveTicks * tick).toFixed(1)}.`,
                 triggeredAtMs: step.timestampMs,
                 retestResponse: 'Failed above boundary; awaiting bar close confirmation.',
             });
@@ -604,14 +615,15 @@ export class AmtVisitAnalyzer {
             (step.timestampMs - (visit.beyondEnteredAtMs ?? step.timestampMs)) <= this.config.rejectionReturnWindowMs
         ) {
             visit.liveRejectionLowerFired = true;
+            const visitDelta = visit.aggressiveBuyBtc - visit.aggressiveSellBtc;
             const rejEvent = this.createEvent(visit, {
                 type: 'REJECTION',
                 subType: 'LIVE_RETURN',
                 status: 'PROVISIONAL',
                 direction: 'BULLISH',
                 markerCode: 'REJ',
-                markerTitle: 'Lower Rejection (Live Return)',
-                plainLanguageSummary: `Price swept ${Math.round(visit.maxPenetrationBelowTicks)} ticks below ${visit.zone.label} ($${visit.frozenLow.toFixed(0)}) and reclaimed back inside the boundary.`,
+                markerTitle: `Rejection Reclaim at ${visit.zone.label}`,
+                plainLanguageSummary: `Provisional · Swept ${Math.round(visit.maxPenetrationBelowTicks)}t below ${visit.zone.label} ($${visit.frozenLow.toFixed(1)}) and reclaimed inside (this visit Δ ${visitDelta >= 0 ? '+' : ''}${visitDelta.toFixed(2)} BTC). Invalidated below $${(visit.frozenLow - visit.maxPenetrationBelowTicks * tick).toFixed(1)}.`,
                 triggeredAtMs: step.timestampMs,
                 retestResponse: 'Reclaimed support boundary; awaiting bar close confirmation.',
             });
@@ -623,13 +635,14 @@ export class AmtVisitAnalyzer {
         if (!enoughData) {
             // Keep neutral TWO_SIDED_TRADE updated with live numbers until criteria are met
             if (visit.activeReading.type === 'TWO_SIDED_TRADE') {
+                const visitDelta = visit.aggressiveBuyBtc - visit.aggressiveSellBtc;
                 visit.activeReading = this.createEvent(visit, {
                     type: 'TWO_SIDED_TRADE',
                     status: 'PROVISIONAL',
                     direction: 'NEUTRAL',
                     markerCode: '2-WAY',
-                    markerTitle: 'Two-Sided Trade (Neutral)',
-                    plainLanguageSummary: `Visit #${visit.visitNumber} developing (${totalVol.toFixed(2)} BTC across ${visit.tradeCount} trades). Below absorption/acceptance criteria.`,
+                    markerTitle: `Rotation at ${visit.zone.label} (Neutral)`,
+                    plainLanguageSummary: `Provisional · Visit #${visit.visitNumber} at ${visit.zone.label}: ${visit.frozenHistoricalProfile.isBalanced ? 'balanced full profile; ' : ''}rotating (${totalVol.toFixed(2)} BTC, visit Δ ${visitDelta >= 0 ? '+' : ''}${visitDelta.toFixed(2)} vs profile Δ ${visit.frozenHistoricalProfile.deltaBtc.toFixed(1)} BTC). Neutral until effort stalls or closes outside. Invalidated on ${this.config.acceptanceRequiredCloses} closes beyond zone.`,
                     triggeredAtMs: Math.max(prevTs, step.timestampMs),
                 });
             }
@@ -655,8 +668,8 @@ export class AmtVisitAnalyzer {
                 status: 'PROVISIONAL',
                 direction: 'BEARISH',
                 markerCode: 'S-ABS',
-                markerTitle: 'Candidate Sell-Side Absorption',
-                plainLanguageSummary: `Aggressive buyers lifted ${visit.aggressiveBuyBtc.toFixed(2)} BTC (${(buyShare * 100).toFixed(0)}% buy share) at ${visit.zone.label} upper edge, yet price progressed only ${Math.round(upwardProgressTicks)} ticks across ${visit.resistanceEdgePrices.length} repeated hits.`,
+                markerTitle: `Sell Absorption at ${visit.zone.label}`,
+                plainLanguageSummary: `Provisional · Buyers lifted ${visit.aggressiveBuyBtc.toFixed(2)} BTC (${(buyShare * 100).toFixed(0)}% buy) at ${visit.zone.label} ($${visit.frozenHigh.toFixed(1)}) with only ${Math.round(upwardProgressTicks)}t lift (profile Δ ${visit.frozenHistoricalProfile.deltaBtc.toFixed(1)} BTC). Invalidated on ${this.config.acceptanceRequiredCloses} closes above $${visit.frozenHigh.toFixed(1)}.`,
                 triggeredAtMs: step.timestampMs,
                 retestResponse: 'Passive ask liquidity appears to absorb aggressive buys; not yet a retreat rejection.',
             });
@@ -679,8 +692,8 @@ export class AmtVisitAnalyzer {
                 status: 'PROVISIONAL',
                 direction: 'BULLISH',
                 markerCode: 'B-ABS',
-                markerTitle: 'Candidate Buy-Side Absorption',
-                plainLanguageSummary: `Aggressive sellers hit ${visit.aggressiveSellBtc.toFixed(2)} BTC (${(sellShare * 100).toFixed(0)}% sell share) into ${visit.zone.label} lower edge, yet price dropped only ${Math.round(downwardProgressTicks)} ticks across ${visit.supportEdgePrices.length} hits.`,
+                markerTitle: `Buy Absorption at ${visit.zone.label}`,
+                plainLanguageSummary: `Provisional · Sellers hit ${visit.aggressiveSellBtc.toFixed(2)} BTC (${(sellShare * 100).toFixed(0)}% sell) into ${visit.zone.label} ($${visit.frozenLow.toFixed(1)}) with only ${Math.round(downwardProgressTicks)}t drop (profile Δ ${visit.frozenHistoricalProfile.deltaBtc.toFixed(1)} BTC). Invalidated on ${this.config.acceptanceRequiredCloses} closes below $${visit.frozenLow.toFixed(1)}.`,
                 triggeredAtMs: step.timestampMs,
                 retestResponse: 'Passive bid liquidity appears to absorb aggressive sells; monitor for recovery vs breakdown acceptance.',
             });
@@ -690,13 +703,14 @@ export class AmtVisitAnalyzer {
         }
 
         if (visit.activeReading.type === 'TWO_SIDED_TRADE') {
+            const visitDelta = visit.aggressiveBuyBtc - visit.aggressiveSellBtc;
             visit.activeReading = this.createEvent(visit, {
                 type: 'TWO_SIDED_TRADE',
                 status: 'PROVISIONAL',
                 direction: 'NEUTRAL',
                 markerCode: '2-WAY',
-                markerTitle: 'Two-Sided Trade (Balanced Flow)',
-                plainLanguageSummary: `Current visit (${((step.timestampMs - visit.enteredAtMs) / 1000).toFixed(0)}s): ${visit.aggressiveBuyBtc.toFixed(2)} buy vs ${visit.aggressiveSellBtc.toFixed(2)} sell BTC — rotated without absorption stall or boundary breakout.`,
+                markerTitle: `Rotation at ${visit.zone.label} (Neutral)`,
+                plainLanguageSummary: `Provisional · Visit #${visit.visitNumber} at ${visit.zone.label} (${((step.timestampMs - visit.enteredAtMs) / 1000).toFixed(0)}s): ${visit.aggressiveBuyBtc.toFixed(2)}B / ${visit.aggressiveSellBtc.toFixed(2)}S (visit Δ ${visitDelta >= 0 ? '+' : ''}${visitDelta.toFixed(2)} vs ${visit.frozenHistoricalProfile.isBalanced ? 'balanced ' : ''}profile Δ ${visit.frozenHistoricalProfile.deltaBtc.toFixed(1)}). Balanced rotation — neutral bias. Invalidated on ${this.config.acceptanceRequiredCloses} closes beyond [$${visit.frozenLow.toFixed(1)}–$${visit.frozenHigh.toFixed(1)}].`,
                 triggeredAtMs: step.timestampMs,
             });
         }
@@ -721,8 +735,8 @@ export class AmtVisitAnalyzer {
                 status: 'CONFIRMED',
                 direction: 'BEARISH',
                 markerCode: 'REJ',
-                markerTitle: 'Upper Rejection (Close-Confirmed)',
-                plainLanguageSummary: `Bar swept to $${bar.high.toFixed(1)} (${Math.round((bar.high - visit.frozenHigh) / tick)} ticks above resistance) and closed back at $${bar.close.toFixed(1)} below $${visit.frozenHigh.toFixed(1)}.`,
+                markerTitle: `Rejection Below ${visit.zone.label}`,
+                plainLanguageSummary: `Close-Confirmed · ${visit.zone.label} swept $${bar.high.toFixed(1)} (${Math.round((bar.high - visit.frozenHigh) / tick)}t above) and closed back at $${bar.close.toFixed(1)}. Invalidated on close above $${bar.high.toFixed(1)}.`,
                 triggeredAtMs: barTimeMs,
                 retestResponse: 'Close-confirmed rejection below frozen upper edge.',
             });
@@ -740,8 +754,8 @@ export class AmtVisitAnalyzer {
                 status: 'CONFIRMED',
                 direction: 'BULLISH',
                 markerCode: 'REJ',
-                markerTitle: 'Lower Rejection (Close-Confirmed)',
-                plainLanguageSummary: `Bar swept down to $${bar.low.toFixed(1)} (${Math.round((visit.frozenLow - bar.low) / tick)} ticks below support) and closed back at $${bar.close.toFixed(1)} above $${visit.frozenLow.toFixed(1)}.`,
+                markerTitle: `Rejection Reclaim at ${visit.zone.label}`,
+                plainLanguageSummary: `Close-Confirmed · ${visit.zone.label} swept $${bar.low.toFixed(1)} (${Math.round((visit.frozenLow - bar.low) / tick)}t below) and closed back at $${bar.close.toFixed(1)}. Invalidated on close below $${bar.low.toFixed(1)}.`,
                 triggeredAtMs: barTimeMs,
                 retestResponse: 'Close-confirmed reclaim above frozen lower edge.',
             });
@@ -763,8 +777,8 @@ export class AmtVisitAnalyzer {
                 status: 'CONFIRMED',
                 direction,
                 markerCode: 'FAIL',
-                markerTitle: 'Failed Hold (Re-entered Zone)',
-                plainLanguageSummary: `After accepting beyond ${visit.zone.label}, price failed to hold and closed back inside/through [$${visit.frozenLow.toFixed(1)}, $${visit.frozenHigh.toFixed(1)}] at $${bar.close.toFixed(1)}.`,
+                markerTitle: `Failed Hold at ${visit.zone.label}`,
+                plainLanguageSummary: `Close-Confirmed · Acceptance beyond ${visit.zone.label} failed — closed back inside [$${visit.frozenLow.toFixed(1)}–$${visit.frozenHigh.toFixed(1)}] at $${bar.close.toFixed(1)}. Invalidated if price re-accepts outside.`,
                 triggeredAtMs: barTimeMs,
                 retestResponse: 'Acceptance hold failed; rotation back through value likely.',
             });
@@ -790,8 +804,8 @@ export class AmtVisitAnalyzer {
                     status: 'CONFIRMED',
                     direction: 'BULLISH',
                     markerCode: 'ACC',
-                    markerTitle: `Acceptance Above (${this.config.acceptancePresetLabel})`,
-                    plainLanguageSummary: `${visit.consecutiveClosesAbove} consecutive closes above $${visit.frozenHigh.toFixed(1)} (+${margin.toFixed(1)} margin). Price has begun accepting above ${visit.zone.label}.`,
+                    markerTitle: `Acceptance Above ${visit.zone.label}`,
+                    plainLanguageSummary: `Close-Confirmed · ${visit.consecutiveClosesAbove} consecutive closes above ${visit.zone.label} ($${visit.frozenHigh.toFixed(1)}, +${margin.toFixed(1)} margin). Buyers establishing value above zone. Invalidated on close back inside $${visit.frozenHigh.toFixed(1)}.`,
                     triggeredAtMs: barTimeMs,
                     retestResponse: 'Hold confirmed by consecutive closes beyond resistance.',
                 });
@@ -993,7 +1007,7 @@ export function expireAndMergeLaneMarkers(
     priceToY: (price: number) => number | null,
     minSeparationPx = 24,
 ): MergedLaneMarker[] {
-    const active = events.filter((ev) => nowMs <= ev.expiresAtMs);
+    const active = events.filter((ev) => ev.triggeredAtMs <= nowMs && nowMs <= ev.expiresAtMs);
     if (active.length === 0) return [];
 
     // Prioritize CONFIRMED over PROVISIONAL, then newest timestamp

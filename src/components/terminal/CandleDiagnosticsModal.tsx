@@ -9,6 +9,8 @@ import {
 } from '../../lib/binance/candle-diagnostics';
 import type { BinanceMarketFeed } from '../../lib/binance/use-market-feed';
 import { getVenueDisplayLabel, getVenueTickSize, type BinanceHistorySnapshot } from '../../lib/binance/types';
+import type { DataIntegritySourceV1 } from '../../lib/orderflow/contracts';
+import DataIntegrityStrip from './DataIntegrityStrip';
 import type { ChartTimeframe } from './types';
 
 export interface CandleDiagnosticsModalProps {
@@ -16,6 +18,7 @@ export interface CandleDiagnosticsModalProps {
     onClose: () => void;
     marketFeed: BinanceMarketFeed;
     timeframe: ChartTimeframe;
+    integrityDomains?: DataIntegritySourceV1[];
 }
 
 export default function CandleDiagnosticsModal({
@@ -23,6 +26,7 @@ export default function CandleDiagnosticsModal({
     onClose,
     marketFeed,
     timeframe,
+    integrityDomains = [],
 }: CandleDiagnosticsModalProps) {
     const [selectedBarTime, setSelectedBarTime] = useState<number | null>(null);
     const [comparing, setComparing] = useState(false);
@@ -184,6 +188,12 @@ export default function CandleDiagnosticsModal({
                         <div className="mt-2 text-[12px] text-[var(--bear)]">{compareError}</div>
                     )}
                 </div>
+
+                {integrityDomains.length > 0 && (
+                    <div className="mt-3 overflow-hidden rounded border border-[var(--border-subtle)]">
+                        <DataIntegrityStrip domains={integrityDomains} />
+                    </div>
+                )}
 
                 {diag.gapWindows.length > 0 ? (
                     <div className="mt-3 max-h-28 overflow-y-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2 text-[11px] tabular-nums">

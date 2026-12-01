@@ -178,4 +178,39 @@ describe('Drawing geometry, reload invariance, and TradingView interactions', ()
         const fibDefaults = createDefaultFibonacciSettings();
         expect(fibDefaults.levels.filter((l) => l.enabled).map((l) => l.value)).toEqual([0, 0.236, 0.382, 0.5, 0.618, 0.786, 1]);
     });
+
+    it('supports horizontal-ray, parallel-channel, and price-time-range persistence, projection, and rendering', () => {
+        const ray = createDrawing('ray-1', 'horizontal-ray', [{ time: 1_000, price: 97_200 }]);
+        const channel = createDrawing('ch-1', 'parallel-channel', [
+            { time: 1_000, price: 96_800 },
+            { time: 2_000, price: 97_400 },
+            { time: 2_000, price: 97_900 },
+        ]);
+        const range = createDrawing('rng-1', 'price-time-range', [
+            { time: 1_000, price: 96_000 },
+            { time: 4_600, price: 97_920 },
+        ]);
+
+        const persisted = sanitizePersistedDrawings([ray, channel, range]);
+        expect(persisted).toHaveLength(3);
+        expect(persisted.map((d) => d.type)).toEqual(['horizontal-ray', 'parallel-channel', 'price-time-range']);
+
+        const projector: ChartProjector = {
+            timeToX: (t) => (t - 900) * 0.2,
+            priceToY: (p) => 100_000 - p,
+            width: 1_200,
+            height: 600,
+        };
+        const html = renderToStaticMarkup(
+            React.createElement(ChartDrawingLayer, {
+                views: persisted.map((d) => projectDrawing(d, projector)!),
+                selectedId: 'ch-1',
+                onSelect: () => undefined,
+                onStartDrag: () => undefined,
+            }),
+        );
+        expect(html).toContain('Ray $97,200');
+        expect(html).toContain('+$1920.0 (+2.00%) · 1.0h');
+        expect(html).toContain('data-drawing-type="parallel-channel"');
+    });
 });

@@ -10,6 +10,7 @@ import {
     placeSimulatorOrder,
     startNewEvaluation,
     type PropSimulatorRootState,
+    type SimulatorExecutionMode,
     type SimulatorOrderType,
     type SimulatorSide,
     type TradeAmtContext,
@@ -28,11 +29,26 @@ export interface PropSimulatorStoreState extends PropSimulatorRootState {
         plannedRiskUsd?: number;
         timeframe?: string;
         amtContext?: TradeAmtContext;
+        timestampMs?: number;
         eventKey?: string;
+        executionMode?: SimulatorExecutionMode;
+        sessionId?: string;
+        replayPaused?: boolean;
     }) => void;
     cancelOrder: (orderId: string) => void;
-    closePosition: (positionId: string, marketPrice: number, quantityBtc?: number) => void;
-    processPriceTick: (price: number, lowPrice?: number, highPrice?: number, timestampMs?: number) => void;
+    closePosition: (positionId: string, marketPrice: number, quantityBtc?: number, timestampMs?: number) => void;
+    processPriceTick: (
+        price: number,
+        lowPrice?: number,
+        highPrice?: number,
+        timestampMs?: number,
+        options?: {
+            executionMode?: SimulatorExecutionMode;
+            sessionId?: string;
+            eventKey?: string;
+            tradeSequence?: ReadonlyArray<{ price: number; timestampMs: number }>;
+        },
+    ) => void;
     updateJournalNote: (entryId: string, note: string) => void;
     startNewEvaluation: () => void;
     clearError: () => void;
@@ -51,7 +67,7 @@ export const usePropSimulatorStore = create<PropSimulatorStoreState>()(
                             archivedEvaluations: state.archivedEvaluations,
                             idSeq: state.idSeq,
                         },
-                        { ...params, timestampMs: Date.now() },
+                        { ...params, timestampMs: params.timestampMs ?? Date.now() },
                     );
                     return {
                         ...result.state,
@@ -70,7 +86,7 @@ export const usePropSimulatorStore = create<PropSimulatorStoreState>()(
                     ),
                     lastError: null,
                 })),
-            closePosition: (positionId, marketPrice, quantityBtc) =>
+            closePosition: (positionId, marketPrice, quantityBtc, timestampMs) =>
                 set((state) => ({
                     ...closeOpenPosition(
                         {
@@ -78,11 +94,11 @@ export const usePropSimulatorStore = create<PropSimulatorStoreState>()(
                             archivedEvaluations: state.archivedEvaluations,
                             idSeq: state.idSeq,
                         },
-                        { positionId, marketPrice, quantityBtc, timestampMs: Date.now() },
+                        { positionId, marketPrice, quantityBtc, timestampMs: timestampMs ?? Date.now() },
                     ),
                     lastError: null,
                 })),
-            processPriceTick: (price, lowPrice, highPrice, timestampMs) =>
+            processPriceTick: (price, lowPrice, highPrice, timestampMs, options) =>
                 set((state) => {
                     if (
                         state.activeEvaluation.status !== 'ACTIVE' ||
@@ -102,6 +118,10 @@ export const usePropSimulatorStore = create<PropSimulatorStoreState>()(
                             lowPrice,
                             highPrice,
                             timestampMs: timestampMs ?? Date.now(),
+                            executionMode: options?.executionMode,
+                            sessionId: options?.sessionId,
+                            eventKey: options?.eventKey,
+                            tradeSequence: options?.tradeSequence,
                         },
                     );
                     return next.activeEvaluation === state.activeEvaluation ? state : { ...next };
