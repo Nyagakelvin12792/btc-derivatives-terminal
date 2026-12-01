@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { fetchBinanceHistoryPage } from '@/lib/binance/client.server';
 import { normalizeMarketVenue, type BinanceInterval } from '../../../../lib/binance/types';
 
+export const preferredRegion = 'arn1';
+
 const ALLOWED_INTERVALS = new Set<BinanceInterval>(['1m', '5m', '15m', '1h', '4h', '1d']);
 const HISTORICAL_CACHE_CONTROL = 'public, max-age=10, s-maxage=60, stale-while-revalidate=300';
 const LIVE_HEAD_CACHE_CONTROL = 'public, max-age=1, s-maxage=2, stale-while-revalidate=4';

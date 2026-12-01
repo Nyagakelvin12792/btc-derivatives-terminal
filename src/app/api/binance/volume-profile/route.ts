@@ -12,6 +12,8 @@ const INTERVAL_MS: Record<BinanceProfileInterval, number> = {
     '4h': 14_400_000,
     '1d': 86_400_000,
 };
+export const preferredRegion = 'arn1';
+
 const CACHE_CONTROL = 'public, max-age=2, s-maxage=5, stale-while-revalidate=10';
 
 function integerParam(request: NextRequest, name: string): number | null {

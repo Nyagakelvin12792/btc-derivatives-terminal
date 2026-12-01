@@ -4,7 +4,8 @@ import {
     type LiquidityWorkerCommand,
     type LiquidityWorkerEvent,
 } from './liquidity-worker-protocol';
-import type { BinanceDepthSnapshot } from './types';
+import { normalizeMarketVenue, type BinanceDepthSnapshot } from './types';
+import { fetchDirectBinanceDepthSnapshot } from './direct-browser-fallback';
 
 interface WorkerMessageEvent {
     data: unknown;
@@ -34,18 +35,27 @@ function createSocket(url: string): LiquidityRuntimeSocket {
 }
 
 async function fetchSnapshot(url: string): Promise<BinanceDepthSnapshot> {
-    const response = await fetch(url, { cache: 'no-store' });
-    if (!response.ok) throw new Error('Depth snapshot request failed');
-    const payload = await response.json() as Partial<BinanceDepthSnapshot>;
-    if (
-        payload.dataMode !== 'LIVE' ||
-        (payload.source !== 'BINANCE_PERP' && payload.source !== 'BINANCE_SPOT') ||
-        payload.symbol !== 'BTCUSDT' ||
-        !payload.book
-    ) {
-        throw new TypeError('Depth snapshot contract was invalid');
+    try {
+        const response = await fetch(url, { cache: 'no-store' });
+        if (response.ok) {
+            const payload = await response.json() as Partial<BinanceDepthSnapshot>;
+            if (
+                payload.dataMode === 'LIVE' &&
+                (payload.source === 'BINANCE_PERP' || payload.source === 'BINANCE_SPOT') &&
+                payload.symbol === 'BTCUSDT' &&
+                payload.book
+            ) {
+                return payload as BinanceDepthSnapshot;
+            }
+        }
+    } catch {
+        // Fall through to direct Binance CORS fallback when the API proxy returns 503.
     }
-    return payload as BinanceDepthSnapshot;
+    const parsed = new URL(url, 'https://localhost');
+    const venue = normalizeMarketVenue(parsed.searchParams.get('venue'));
+    const rawLimit = Number(parsed.searchParams.get('limit') ?? '1000');
+    const limit = Number.isInteger(rawLimit) && rawLimit >= 100 && rawLimit <= 1000 ? rawLimit : 1000;
+    return fetchDirectBinanceDepthSnapshot(limit, venue);
 }
 
 const runtime = new BinanceLiquidityRuntime({

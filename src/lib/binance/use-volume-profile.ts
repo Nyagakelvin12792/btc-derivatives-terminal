@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { DEFAULT_MARKET_VENUE, type BinanceMarketBar, type BinanceVolumeProfileSnapshot, type MarketVenue } from './types';
+import { fetchDirectBinanceVolumeProfile } from './direct-browser-fallback';
 import { selectVolumeProfileInterval } from './volume-profile';
 
 interface VolumeProfileRange {
@@ -13,23 +14,30 @@ interface VolumeProfileRange {
 async function fetchVolumeProfile(range: VolumeProfileRange, venue: MarketVenue): Promise<BinanceVolumeProfileSnapshot> {
     const spanSeconds = Math.max(range.displayBarSeconds, range.endTimeSeconds - range.startTimeSeconds + range.displayBarSeconds);
     const interval = selectVolumeProfileInterval(spanSeconds);
+    const startTimeMs = Math.round(range.startTimeSeconds * 1_000);
+    const endTimeMs = Math.round((range.endTimeSeconds + range.displayBarSeconds) * 1_000 - 1);
     const query = new URLSearchParams({
         interval,
-        startTime: String(Math.round(range.startTimeSeconds * 1_000)),
-        endTime: String(Math.round((range.endTimeSeconds + range.displayBarSeconds) * 1_000 - 1)),
+        startTime: String(startTimeMs),
+        endTime: String(endTimeMs),
         venue,
     });
-    const response = await fetch(`/api/binance/volume-profile?${query}`, { cache: 'no-store' });
-    if (!response.ok) throw new Error(`Binance volume profile feed failed with ${response.status}`);
-    const payload = await response.json() as BinanceVolumeProfileSnapshot;
-    if (
-        payload.dataMode !== 'LIVE' ||
-        (payload.source !== 'BINANCE_PERP' && payload.source !== 'BINANCE_SPOT') ||
-        !Array.isArray(payload.candles)
-    ) {
-        throw new Error('Binance volume profile feed returned an invalid contract');
+    try {
+        const response = await fetch(`/api/binance/volume-profile?${query}`, { cache: 'no-store' });
+        if (response.ok) {
+            const payload = await response.json() as BinanceVolumeProfileSnapshot;
+            if (
+                payload.dataMode === 'LIVE' &&
+                (payload.source === 'BINANCE_PERP' || payload.source === 'BINANCE_SPOT') &&
+                Array.isArray(payload.candles)
+            ) {
+                return payload;
+            }
+        }
+    } catch {
+        // Fall through to direct browser CORS request.
     }
-    return payload;
+    return fetchDirectBinanceVolumeProfile(interval, startTimeMs, endTimeMs, venue);
 }
 
 export interface BinanceVolumeProfileFeed {

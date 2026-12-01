@@ -3,6 +3,8 @@ import { fetchBinanceDepthSnapshot } from '@/lib/binance/client.server';
 import { normalizeMarketVenue } from '../../../../lib/binance/types';
 
 const DEFAULT_DEPTH_LIMIT = 500;
+export const preferredRegion = 'arn1';
+
 const MIN_DEPTH_LIMIT = 100;
 const MAX_DEPTH_LIMIT = 1_000;
 const NO_STORE = 'no-store';

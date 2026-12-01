@@ -4,6 +4,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 import { normalizeBinanceOrderBook } from './normalization';
 import {
+    fetchDirectBinanceHistoryBars,
+    fetchDirectBinanceMarketSnapshot,
+} from './direct-browser-fallback';
+import {
     computeHistoryPageEndTimes,
     INTERVAL_SECONDS,
     isAlignedBar,
@@ -88,13 +92,18 @@ export async function fetchMarketSnapshot(
     interval: BinanceInterval,
     venue: MarketVenue = DEFAULT_MARKET_VENUE,
 ): Promise<BinanceMarketSnapshot> {
-    const response = await fetch(`/api/binance/market?interval=${interval}&limit=${HISTORY_PAGE_SIZE}&venue=${venue}`, { cache: 'no-store' });
-    if (!response.ok) throw new Error(`Binance market feed failed with ${response.status}`);
-    const payload = await response.json() as BinanceMarketSnapshot;
-    if (payload.dataMode !== 'LIVE' || !isAcceptedLiveSource(payload.source) || !Array.isArray(payload.candles)) {
-        throw new Error('Binance market feed returned an invalid contract');
+    try {
+        const response = await fetch(`/api/binance/market?interval=${interval}&limit=${HISTORY_PAGE_SIZE}&venue=${venue}`, { cache: 'no-store' });
+        if (response.ok) {
+            const payload = await response.json() as BinanceMarketSnapshot;
+            if (payload.dataMode === 'LIVE' && isAcceptedLiveSource(payload.source) && Array.isArray(payload.candles)) {
+                return payload;
+            }
+        }
+    } catch {
+        // Fall through to direct browser CORS request when API proxy is unavailable or geo-blocked.
     }
-    return payload;
+    return fetchDirectBinanceMarketSnapshot(interval, HISTORY_PAGE_SIZE, venue);
 }
 
 export function prefetchBinanceMarketInterval(
@@ -127,13 +136,18 @@ async function fetchHistoricalCandles(
                 endTime: String(endTime),
                 venue,
             });
-            const response = await fetch(`/api/binance/history?${query}`, { cache: 'no-store', signal });
-            if (!response.ok) throw new Error(`Binance history feed failed with ${response.status}`);
-            const payload = await response.json() as BinanceHistorySnapshot;
-            if (payload.dataMode !== 'LIVE' || !isAcceptedLiveSource(payload.source) || !Array.isArray(payload.candles)) {
-                throw new Error('Binance history feed returned an invalid contract');
+            try {
+                const response = await fetch(`/api/binance/history?${query}`, { cache: 'no-store', signal });
+                if (response.ok) {
+                    const payload = await response.json() as BinanceHistorySnapshot;
+                    if (payload.dataMode === 'LIVE' && isAcceptedLiveSource(payload.source) && Array.isArray(payload.candles)) {
+                        return payload.candles;
+                    }
+                }
+            } catch (error) {
+                if (signal?.aborted) throw error;
             }
-            return payload.candles;
+            return fetchDirectBinanceHistoryBars(interval, HISTORY_PAGE_SIZE, endTime, venue, signal);
         }),
     );
 
