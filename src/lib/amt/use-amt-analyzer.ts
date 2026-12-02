@@ -5,16 +5,15 @@ import type { BinanceMarketBar, LiquiditySequenceState, MarketVenue } from '../b
 import type { RawDepthTopBookSnapshot } from '../binance/liquidity-worker-protocol';
 import type { ClassifiedTradeV1 } from '../orderflow/contracts';
 import { createAmtRuleConfig } from './amt-rule-config';
-import {
-    AmtVisitAnalyzer,
-    type AmtDataSource,
-    type AmtLevelInput,
-    type AmtReadingEvent,
-} from './amt-visit-analyzer';
-import {
-    PossibleReplenishmentDetector,
-    type ReplenishmentEvaluationResult,
-} from './replenishment-detector';
+import { buildAmtTimeline } from './causal-inputs';
+import { AmtVisitAnalyzer, type AmtDataSource, type AmtLevelInput, type AmtReadingEvent } from './amt-visit-analyzer';
+import { PossibleReplenishmentDetector, type ReplenishmentEvaluationResult } from './replenishment-detector';
+
+const EMPTY_EVENTS: AmtReadingEvent[] = [];
+const INITIAL_REPLENISHMENT: ReplenishmentEvaluationResult = {
+    state: 'UNAVAILABLE', missingInputs: ['TRADE_STREAM', 'L2_DEPTH'], hasOrderLevelIds: false,
+    sequenceState: 'OFFLINE', resyncRequired: false, reason: 'Initializing replenishment monitor.', candidates: [],
+};
 
 export interface UseAmtAnalyzerParams {
     venue: MarketVenue;
@@ -27,6 +26,8 @@ export interface UseAmtAnalyzerParams {
     resyncRequired: boolean;
     tradeConnected: boolean;
     resetKey?: string;
+    asOfMs: number;
+    tradeGapCount?: number;
 }
 
 export interface AmtAnalyzerHookResult {
@@ -37,114 +38,49 @@ export interface AmtAnalyzerHookResult {
     calibrationStatus: string;
 }
 
-export function useAmtAnalyzer({
-    venue,
-    levels,
-    selectedLevelId,
-    closedBars,
-    trades,
-    topBook,
-    sequenceState,
-    resyncRequired,
-    tradeConnected,
-    resetKey,
+export function useAmtAnalyzer({ venue, levels, selectedLevelId, closedBars, trades, topBook,
+    sequenceState, resyncRequired, tradeConnected, resetKey, asOfMs, tradeGapCount = 0,
 }: UseAmtAnalyzerParams): AmtAnalyzerHookResult {
     const config = useMemo(() => createAmtRuleConfig(venue), [venue]);
-    const analyzerRef = useRef<AmtVisitAnalyzer | null>(null);
-    const detectorRef = useRef<PossibleReplenishmentDetector | null>(null);
-    const lastProcessedBarTimeRef = useRef<number>(0);
-    const lastProcessedTradeIdRef = useRef<number>(0);
-    const resetSignatureRef = useRef<string>('');
-
-    const [events, setEvents] = useState<AmtReadingEvent[]>([]);
-
-    const currentSignature = `${venue}:${resetKey ?? 'LIVE'}`;
-    // Reset analyzer cleanly on venue or replay session change
-    if (resetSignatureRef.current !== currentSignature || !analyzerRef.current || !detectorRef.current) {
-        resetSignatureRef.current = currentSignature;
-        analyzerRef.current = new AmtVisitAnalyzer(config);
-        detectorRef.current = new PossibleReplenishmentDetector(config);
-        lastProcessedBarTimeRef.current = 0;
-        lastProcessedTradeIdRef.current = 0;
-    }
+    const engine = useRef<{ signature: string; analyzer: AmtVisitAnalyzer; detector: PossibleReplenishmentDetector;
+        lastBarMs: number; lastTradeId: number } | null>(null);
+    const [output, setOutput] = useState<{ signature: string; events: AmtReadingEvent[];
+        replenishment: ReplenishmentEvaluationResult }>({ signature: '', events: [], replenishment: INITIAL_REPLENISHMENT });
+    const signature = `${venue}:${resetKey ?? 'LIVE'}:${tradeGapCount}:${tradeConnected}`;
 
     useEffect(() => {
-        analyzerRef.current?.updateLevels(levels, selectedLevelId);
-    }, [levels, selectedLevelId]);
-
-    useEffect(() => {
-        const analyzer = analyzerRef.current;
-        if (!analyzer) return;
-
-        let dirty = false;
-        // Feed recent closed bars incrementally in causal chronological order
-        const trailingBars = closedBars.slice(-40);
-        for (let i = 0; i < trailingBars.length - 1; i++) {
-            const bar = trailingBars[i];
-            const barMs = bar.closeTime > 1e11 ? bar.closeTime : bar.time * 1_000;
-            if (barMs > lastProcessedBarTimeRef.current) {
-                lastProcessedBarTimeRef.current = barMs;
-                analyzer.ingestClosedBar(bar);
-                dirty = true;
-            }
+        if (!engine.current || engine.current.signature !== signature) {
+            // Start observing now. Current levels must never be applied retrospectively.
+            engine.current = { signature, analyzer: new AmtVisitAnalyzer(config),
+                detector: new PossibleReplenishmentDetector(config), lastBarMs: asOfMs,
+                lastTradeId: trades.at(-1)?.aggregateTradeId ?? 0 };
         }
-
-        // Feed unseen live classified trades strictly in ascending tradeTime/ID order
-        const recentTrades = trades.slice(-400);
-        for (const trade of recentTrades) {
-            if (trade.aggregateTradeId > lastProcessedTradeIdRef.current) {
-                lastProcessedTradeIdRef.current = trade.aggregateTradeId;
-                analyzer.ingestTrade(trade);
-                dirty = true;
-            }
+        const current = engine.current;
+        current.analyzer.updateLevels(levels, selectedLevelId);
+        const timeline = buildAmtTimeline(closedBars, tradeConnected ? trades : [], asOfMs,
+            current.lastBarMs, current.lastTradeId);
+        // Stream trades arrived before this candle delivery. A delayed close is stamped
+        // when observed, after applying same-batch trades, so none are discarded.
+        for (const step of timeline) {
+            if (step.kind !== 'TRADE') continue;
+            current.analyzer.ingestTrade(step.trade);
+            current.lastTradeId = step.trade.aggregateTradeId;
         }
-
-        // If trade stream is unavailable, use latest developing bar strictly as labelled BAR_APPROXIMATION
-        const latestBar = closedBars[closedBars.length - 1];
-        if (!tradeConnected && latestBar) {
-            const latestMs = latestBar.closeTime > 1e11 ? latestBar.closeTime : latestBar.time * 1_000;
-            if (latestMs > lastProcessedBarTimeRef.current) {
-                analyzer.ingestClosedBar(latestBar);
-                dirty = true;
-            }
+        for (const step of timeline) {
+            if (step.kind !== 'BAR') continue;
+            current.analyzer.ingestClosedBar(step.bar, asOfMs);
+            current.lastBarMs = step.bar.closeTime;
         }
-
-        if (dirty) {
-            const latestTs = recentTrades[recentTrades.length - 1]?.tradeTime ?? lastProcessedBarTimeRef.current;
-            setEvents(analyzer.getEvents(latestTs || undefined));
-        }
-    }, [closedBars, tradeConnected, trades]);
-
-    const replenishment = useMemo(() => {
-        const detector = detectorRef.current;
-        if (!detector) {
-            return {
-                state: 'UNAVAILABLE' as const,
-                missingInputs: ['TRADE_STREAM' as const, 'L2_DEPTH' as const],
-                hasOrderLevelIds: false,
-                sequenceState,
-                resyncRequired,
-                reason: 'Initializing replenishment monitor.',
-                candidates: [],
-            };
-        }
-        return detector.evaluate({
-            trades: trades.slice(-250),
-            topBook,
-            sequenceState,
-            resyncRequired,
-            tradeConnected,
-            hasOrderLevelIds: false,
-        });
-    }, [resyncRequired, sequenceState, topBook, tradeConnected, trades]);
-
-    const dataSource: AmtDataSource = tradeConnected || trades.length > 0 ? 'AGG_TRADE_LIVE' : 'BAR_APPROXIMATION';
+        const replenishment = current.detector.evaluate({ trades: trades.slice(-250), topBook, sequenceState,
+            resyncRequired, tradeConnected, hasOrderLevelIds: false, nowMs: asOfMs });
+        // The mutable market engine is an external system; publish its latest snapshot.
+        setOutput({ signature, events: current.analyzer.getEvents(asOfMs), replenishment });
+    }, [asOfMs, closedBars, config, levels, resyncRequired, selectedLevelId, sequenceState, signature, topBook, tradeConnected, trades]);
 
     return {
-        events,
-        replenishment,
-        dataSource,
-        ruleVersion: config.version,
-        calibrationStatus: config.calibrationStatus,
+        events: output.signature === signature ? output.events : EMPTY_EVENTS,
+        replenishment: output.signature === signature ? output.replenishment : INITIAL_REPLENISHMENT,
+        dataSource: tradeConnected ? 'AGG_TRADE_LIVE' : 'BAR_APPROXIMATION',
+        ruleVersion: config.version, calibrationStatus: config.calibrationStatus,
     };
 }
