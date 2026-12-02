@@ -29,3 +29,13 @@ Only confirmed trade-backed rejections or pullback retests with sufficient execu
 - Existing historical IV-wall and legacy AOI marker reconstruction is outside this change. Those markers do not drive the new card.
 - This branch requires visual review at 1H, 15m, 5m and 4H, a live feed continuity check, and paper observation before merging. In particular, inspect canonical one-hour line plotting on other display resolutions.
 - Thresholds remain `SIMULATOR_HYPOTHESIS_UNCALIBRATED`. Production and the main state ledger are unchanged.
+
+## Options and Net Drift extension
+
+Call and put concentrations plus the upper/lower 1x and 2x IV expected-move boundaries are now selectable watch levels. Call/put sources use actual key-level fields, never `callIvWall`/`putIvWall` fallback aliases. The bands require positive observed IV inputs and a current matching live snapshot; missing surface data cannot silently activate the 55% fallback. The existing mixed-maturity IV estimator remains explicitly labelled.
+
+Each options level carries its snapshot timestamp and expiry bucket into the frozen visit contributors. An expiry selector change resets observation. Wall movement updates current context and future visits without rewriting active frozen boundaries. A selected options level disappears from eligibility when the source becomes stale or unavailable.
+
+The card describes nearby current options levels, delayed OI provenance, and the rolling Net Drift sample's actual timestamps. Premium-flow sign can support or oppose a candidate but never qualifies or vetoes an entry. Empty, stale, future-dated, malformed or wrong-bucket samples are unavailable. The UI explicitly states that trade expiry filtering in the existing drift endpoint is not verified and that premium flow does not establish delta exposure or positioning intent. Coincident options calculations are not counted as independent evidence.
+
+Additional regression tests cover all six watch levels, default-IV exclusion, stale/synthetic/future inputs, frozen wall metadata after a shift, supporting/opposing flow explanations, stale actual trades despite a fresh fetch, and unchanged entry-state rules. The prior browser-validation limitation still applies.

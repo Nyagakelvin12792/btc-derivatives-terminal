@@ -7,6 +7,7 @@ import type { BinanceMarketFeed } from '../../lib/binance/use-market-feed';
 import type { DeribitDteFilter } from '../../lib/deribit/dte-filter';
 import { useTerminalStore } from '../../lib/dashboard/store';
 import { useJevLevelStore } from '../../lib/amt/jev-level-store';
+import { describeJevOptionsContext } from '../../lib/amt/jev-options-context';
 import { evaluateJevLevelCard } from '../../lib/amt/jev-level-watch';
 import type { NetDriftSummaryV1 } from '../../lib/options/net-drift';
 import type { TrueFlowSnapshotV1 } from '../../lib/orderflow/true-flow-contracts';
@@ -32,7 +33,7 @@ const price = (n: number | null | undefined) => n != null && Number.isFinite(n)
     ? `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : 'Unavailable';
 const time = (sec: number | null | undefined) => sec ? new Date(sec * 1000).toISOString() : 'Unavailable';
 
-export default function JevAssistantInspector({ data, netDrift, dteFilter = 'ALL', dataMode,
+export default function JevAssistantInspector({ dataMode,
     replayActive = false, replayCursorMs, replaySessionId, onOpenSimulatorTicket, onClose }: JevAssistantInspectorProps) {
     const frame = useJevLevelStore((s) => s.frame);
     const selectedId = useTerminalStore((s) => s.selectedAmtLevelId);
@@ -47,8 +48,6 @@ export default function JevAssistantInspector({ data, netDrift, dteFilter = 'ALL
     const contextKey = `${venue}:${replayActive ? `REPLAY:${replaySessionId ?? 'default'}` : dataMode}`;
     const matchingFrame = frame?.contextKey === contextKey ? frame : null;
     const card = evaluateJevLevelCard(matchingFrame, selectedId, replayActive ? replayCursorMs ?? 0 : nowMs, contextKey);
-    const optionsAge = nowMs - Date.parse(data.timestamp);
-    const optionsReady = !replayActive && dataMode === 'LIVE' && data.dataMode === 'LIVE' && optionsAge >= 0 && optionsAge <= 120_000;
     const selected = matchingFrame?.levels.find((l) => l.id === selectedId);
     const rows = [
         ['Location', selected ? `${selected.label} at ${price(card.event?.anchorPrice ?? selected.price)}` : 'Choose a level from your chart studies.'],
@@ -56,9 +55,7 @@ export default function JevAssistantInspector({ data, netDrift, dteFilter = 'ALL
         ['Reaction', card.reaction],
         ['Confirmation', card.confirmation],
         ['Visit delta', card.event ? `${card.event.currentVisit.aggressiveBuyBtc.toFixed(2)} BTC aggressive buys, ${card.event.currentVisit.aggressiveSellBtc.toFixed(2)} BTC aggressive sells. Recent delta ${card.event.currentVisit.recentDeltaBtc.toFixed(2)} BTC. This is venue-specific flow.` : 'Waiting for an observed visit.'],
-        ['Options context', optionsReady
-            ? `Expiry ${dteFilter}. Call concentration ${price(data.keyLevels?.callWall?.strike)}. Put concentration ${price(data.keyLevels?.putWall?.strike)}. OI-derived estimates, not observed dealer positions. OI is delayed.`
-            : 'Unavailable or stale. Options context does not manufacture confirmation.'],
+        ['Options and Net Drift context', describeJevOptionsContext(matchingFrame?.marketContext, card.direction ?? (card.event?.direction === 'BULLISH' ? 'LONG' : card.event?.direction === 'BEARISH' ? 'SHORT' : null), card.reference)],
         ['Invalidation', price(card.invalidation)],
         ['Target', price(card.target)],
         ['Reward / risk', card.rewardRisk === null ? 'Unavailable' : `${card.rewardRisk.toFixed(2)}R at current price. Assumes 0.06% per side for fees and slippage.`],
@@ -79,12 +76,13 @@ export default function JevAssistantInspector({ data, netDrift, dteFilter = 'ALL
                 <div data-testid="jev-verdict-badge" role="status" className="font-mono font-bold text-[var(--gold)]">{card.state.replaceAll('_', ' ')}</div>
                 <dl className="space-y-3">{rows.map(([label, value]) => <div key={label}><dt className="font-semibold">{label}</dt><dd className="mt-1 text-[var(--text-secondary)]">{value}</dd></div>)}</dl>
                 <p className="text-[var(--text-muted)]">VWAP anchor: {time(matchingFrame?.anchorTimeSec)}<br />Profile: {time(matchingFrame?.profileStartSec)} to {time(matchingFrame?.profileEndSec)}<br />Profile volume at price is bar approximated. Live order flow uses executed trades.</p>
-                <p className="text-[var(--text-muted)]">Net Drift: {netDrift ? price(netDrift.netDriftUsd) + ' signed premium flow, context only.' : 'Unavailable.'}</p>
+
                 {card.event ? <p>Observed {new Date(card.event.triggeredAtMs).toISOString()}. Frozen zone {price(card.event.frozenZoneLow)} to {price(card.event.frozenZoneHigh)}.</p> : null}
                 <button type="button" aria-expanded={showTips} onClick={() => setShowTips((v) => !v)} className="underline">Tips: how to use this card</button>
                 {showTips ? <div className="space-y-2 text-[var(--text-secondary)]">
                     <p>Anchor VWAP and choose your profile range on the one-hour chart. Select the level to review. A display timeframe change does not change the one-hour VWAP calculation basis.</p>
                     <p>Possible bid absorption: aggressive sellers transact but downside progress stays limited. Possible ask absorption: aggressive buyers transact but upside progress stays limited.</p>
+                    <p>Call and put walls and the +1/-1/+2/-2 expected-move bands are selectable watches when observed data is current. Their values freeze for an active visit. An expiry change restarts observation. Net Drift adds signed premium-flow context, never an entry trigger or a vote counted twice with the same options data.</p>
                     <p>Exhaustion means declining aggressive participation, not merely CVD divergence. Developing observations require price confirmation. A confirmed acceptance still needs a pullback retest.</p>
                     <p>Visit boundaries freeze at first contact. A moved level does not rewrite an active visit. No historical signals are reconstructed from current levels. Observation restarts after reload or a trade-stream gap.</p>
                     <p>Thresholds are uncalibrated research hypotheses. This card runs while the chart is open. Replay qualification is unavailable until fixed-timeframe historical inputs are supplied. No automatic execution.</p>

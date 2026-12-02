@@ -1,3 +1,4 @@
+import type { JevOptionsContext } from './jev-options-context';
 import type { MarketVenue } from '../binance/types';
 import type { AmtLevelInput, AmtReadingEvent } from './amt-visit-analyzer';
 
@@ -14,6 +15,7 @@ export interface JevLevelFrame {
     anchorTimeSec: number | null;
     profileStartSec: number | null;
     profileEndSec: number | null;
+    marketContext?: JevOptionsContext;
 }
 
 export interface JevLevelCard {
@@ -45,7 +47,8 @@ export function evaluateJevLevelCard(
         return { ...base, state: 'INSUFFICIENT_DATA', reaction: 'Waiting for current chart studies in this market/session.' };
     }
     const level = frame.levels.find((l) => l.id === selectedLevelId);
-    if (!level) return base;
+    if (!level) return selectedLevelId?.startsWith('options-') || selectedLevelId?.startsWith('iv-em-')
+        ? { ...base, state: 'INSUFFICIENT_DATA', reaction: 'Selected options level is unavailable or stale. Wait for a current observed snapshot.' } : base;
     if (!frame.tradeHealthy || !frame.confirmationHealthy) {
         return { ...base, state: 'INSUFFICIENT_DATA', reference: level.price,
             reaction: 'Trade coverage or the 15-minute confirmation feed is unavailable, stale, or recovering.',

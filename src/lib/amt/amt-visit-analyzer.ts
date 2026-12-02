@@ -3,7 +3,7 @@ import type { BinanceMarketBar } from '../binance/types';
 import type { ClassifiedTradeV1 } from '../orderflow/contracts';
 import { AMT_RULE_CONFIG_V1, type AmtRuleConfig } from './amt-rule-config';
 
-export type AmtLevelSource = 'HVN' | 'POC' | 'VAH' | 'VAL' | 'VWAP' | 'AVWAP' | 'USER';
+export type AmtLevelSource = 'HVN' | 'POC' | 'VAH' | 'VAL' | 'VWAP' | 'AVWAP' | 'USER' | 'OPTIONS_CALL' | 'OPTIONS_PUT' | 'IV_EXPECTED_MOVE';
 
 export interface AmtLevelInput {
     id: string;
@@ -17,6 +17,8 @@ export interface AmtLevelInput {
     profileSellBtc?: number;
     profileBinSize?: number;
     userSelected?: boolean;
+    observedAtMs?: number;
+    dteBucket?: string;
 }
 
 export interface AmtMergedLevel {

@@ -55,6 +55,7 @@ import { Copy, Eye, EyeOff, Lock, Move, Settings, Trash2, Type as TypeIcon, Undo
 import type { TerrainDataContractV2 } from '../../lib/terrain/types';
 import { buildCvdBars, buildDeltaHistogram, selectLiquidityLevels, type CvdAnchor } from '../../lib/binance/analytics';
 import { useBinanceMarketFeed, type BinanceMarketFeed } from '../../lib/binance/use-market-feed';
+import { buildJevOptionsContext } from '../../lib/amt/jev-options-context';
 import { useJevLevelStore } from '../../lib/amt/jev-level-store';
 import { anchoredProfileBounds, hasAnchoredCoverage } from '../../lib/amt/study-basis';
 import type { BinanceMarketBar } from '../../lib/binance/types';
@@ -3187,6 +3188,9 @@ export default function MarketStructureChart({
     );
     amtDataRef.current = amtSnapshot;
 
+    const jevMarketContext = useMemo(() => buildJevOptionsContext(data, ivWallSnapshot, netDrift,
+        dteFilter, observationAsOfMs, dataMode === 'LIVE' && !replayActive),
+        [data, ivWallSnapshot, netDrift, dteFilter, observationAsOfMs, dataMode, replayActive]);
     const amtInputLevels = useMemo<AmtLevelInput[]>(() => {
         const out: AmtLevelInput[] = [];
         const rows = profile;
@@ -3305,8 +3309,9 @@ export default function MarketStructureChart({
                 });
             }
         }
+        out.push(...jevMarketContext.levels);
         return out;
-    }, [avwapSettings.anchorMode, chartLayers.avwap, chartLayers.volumeProfile, drawings, multiBandAvwap, profile, profileLevels, selectedAmtLevelId, selectedDrawingId, vpApproachMode]);
+    }, [jevMarketContext.levels, avwapSettings.anchorMode, chartLayers.avwap, chartLayers.volumeProfile, drawings, multiBandAvwap, profile, profileLevels, selectedAmtLevelId, selectedDrawingId, vpApproachMode]);
 
     const amtTradeFeed = observationTradeFeed ?? aggregateTradeFeed;
     const causalReplayTrades = useMemo(() => {
@@ -3326,7 +3331,7 @@ export default function MarketStructureChart({
         sequenceState: replayActive ? 'OFFLINE' : liquidityFeed.sequence.state,
         resyncRequired: replayActive ? false : liquidityFeed.resyncRequired,
         tradeConnected: replayActive ? replayPrecisionMode === 'TRADE' : Boolean(amtTradeFeed?.connected),
-        resetKey: `${replayActive ? `replay:${replaySessionId ?? 'default'}` : 'LIVE'}:${rawAnchorTime}:${range?.startTime ?? ''}:${storeVpSettings.extendRight || vpApproachMode !== 'FREE_HOLD' ? 'developing' : range?.endTime ?? ''}`,
+        resetKey: `${replayActive ? `replay:${replaySessionId ?? 'default'}` : 'LIVE'}:${dteFilter}:${rawAnchorTime}:${range?.startTime ?? ''}:${storeVpSettings.extendRight || vpApproachMode !== 'FREE_HOLD' ? 'developing' : range?.endTime ?? ''}`,
         asOfMs: observationAsOfMs,
         tradeGapCount: amtTradeFeed?.coverage.gapCount ?? 0,
     });
@@ -3346,13 +3351,13 @@ export default function MarketStructureChart({
                 coverage?.quality !== 'UNAVAILABLE' && coverage?.sequenceState === 'LIVE' &&
                 Boolean(latestTrade && observationAsOfMs - latestTrade.tradeTime <= 10_000),
             confirmationHealthy: !replayActive && (timeframe === '15m' ? marketFeed.state === 'LIVE' : confirmationFeed.state === 'LIVE'),
-            levels: amtInputLevels, events: amtAnalyzer.events,
+            levels: amtInputLevels, events: amtAnalyzer.events, marketContext: jevMarketContext,
             anchorTimeSec: Number(studyBars[studyAnchorIndex]?.time) || null,
             profileStartSec: selectedStartTime, profileEndSec: selectedEndTime === null || selectedStartTime === null ? null : anchoredProfileBounds(selectedStartTime, selectedEndTime).endSec,
         });
     }, [amtTradeFeed?.connected, amtTradeFeed?.coverage, amtAnalyzer.events, amtInputLevels, bars,
         causalReplayTrades, chartLayers.volumeProfile, confirmationFeed.state, dataMode, hourFeed.state,
-        intrabarProfile.state, jevContextKey, marketFeed.state, marketFeed.ticker?.lastPrice, marketVenue,
+        intrabarProfile.state, jevContextKey, jevMarketContext, marketFeed.state, marketFeed.ticker?.lastPrice, marketVenue,
         observationAsOfMs, rawAnchorTime, replayActive, selectedEndTime, selectedStartTime, studyAnchorIndex, studyBars, timeframe]);
     useEffect(() => () => useJevLevelStore.getState().clear(jevContextKey), [jevContextKey]);
 
