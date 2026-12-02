@@ -473,6 +473,11 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         },
         { bypassServerGate: true },
     );
+    // A fixed observation stream keeps level visits intact when display aggregation changes.
+    // Bounded independently from the chart's full footprint session accumulator.
+    const jevObservationFeed = useBinanceAggregateTradeCapture(dataMode === 'LIVE' && !replayActive, {
+        venue: marketVenue, trueFlowInterval: '15m', maxTrades: 20_000, maxDerivedBars: 120,
+    }, { bypassServerGate: true });
     const activeEvaluation = usePropSimulatorStore((s) => s.activeEvaluation);
     const simLastReceipt = usePropSimulatorStore((s) => s.lastReceipt);
     const dismissSimReceipt = usePropSimulatorStore((s) => s.dismissReceipt);
@@ -1000,15 +1005,15 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                 status: dataMode === 'DEMO'
                     ? 'REPLAY'
                     : marketFeed.state === 'LIVE' && data.dataMode === 'LIVE' && !isError
-                        ? 'READY'
+                        ? 'PARTIAL'
                         : marketFeed.state === 'CONNECTING'
                             ? 'LOADING'
                             : 'PARTIAL',
                 detail: dataMode === 'DEMO'
-                    ? 'Jev AMT-GEX-SVAF cognitive engine running on demo fixture (advisory only · paper-gated).'
+                    ? 'JEV level card does not qualify demo observations for execution.'
                     : marketFeed.state === 'LIVE' && data.dataMode === 'LIVE' && !isError
-                        ? 'Jev AMT-GEX-SVAF cognitive engine active on live Binance + Deribit feeds (advisory only · paper-gated).'
-                        : 'Jev cognitive engine awaiting full live Binance/Deribit feed hydration.',
+                        ? 'JEV reads shared chart levels. Check the Setup Card for per-watch feed health and confirmation. Thresholds are uncalibrated.'
+                        : 'JEV level card awaiting live chart and trade data.',
                 coverage: dataMode === 'DEMO'
                     ? replayCoverage('STRUCTURAL')
                     : createCaptureCoverageV1({
@@ -1660,6 +1665,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                             riskSettings={riskSettings}
                                             trueFlowSnapshot={activeTrueFlow}
                                             aggregateTradeFeed={aggregateTradeFeed}
+                                            observationTradeFeed={jevObservationFeed}
                                             netDrift={netDrift.data}
                                             netDriftLoading={netDrift.loading}
                                             priceScaleFit={priceScaleFit}

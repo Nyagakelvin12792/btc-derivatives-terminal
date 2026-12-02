@@ -1,8 +1,10 @@
+import type { HistoricalReference } from './previous-extremes';
+import { detectVisitExhaustion } from './exhaustion';
 import type { BinanceMarketBar } from '../binance/types';
 import type { ClassifiedTradeV1 } from '../orderflow/contracts';
 import { AMT_RULE_CONFIG_V1, type AmtRuleConfig } from './amt-rule-config';
 
-export type AmtLevelSource = 'HVN' | 'POC' | 'VAH' | 'VAL' | 'VWAP' | 'AVWAP' | 'USER';
+export type AmtLevelSource = 'HVN' | 'POC' | 'VAH' | 'VAL' | 'VWAP' | 'AVWAP' | 'USER' | 'OPTIONS_CALL' | 'OPTIONS_PUT' | 'IV_EXPECTED_MOVE';
 
 export interface AmtLevelInput {
     id: string;
@@ -16,6 +18,9 @@ export interface AmtLevelInput {
     profileSellBtc?: number;
     profileBinSize?: number;
     userSelected?: boolean;
+    historicalReferences?: readonly HistoricalReference[];
+    observedAtMs?: number;
+    dteBucket?: string;
 }
 
 export interface AmtMergedLevel {
@@ -36,6 +41,8 @@ export interface AmtMergedLevel {
 export type AmtReadingType =
     | 'CANDIDATE_SELL_ABSORPTION'
     | 'CANDIDATE_BUY_ABSORPTION'
+    | 'CANDIDATE_BUY_EXHAUSTION'
+    | 'CANDIDATE_SELL_EXHAUSTION'
     | 'REJECTION'
     | 'ACCEPTANCE_CONTINUATION'
     | 'PULLBACK_RETEST'
@@ -81,10 +88,11 @@ export interface AmtReadingEvent {
     subType?: 'FAILED_HOLD' | 'LIVE_RETURN' | 'CLOSE_CONFIRMED';
     status: AmtReadingStatus;
     direction: AmtDirection;
-    markerCode: 'S-ABS' | 'B-ABS' | 'REJ' | 'ACC' | 'FAIL' | 'PB' | '2-WAY';
+    markerCode: 'S-ABS' | 'B-ABS' | 'B-EXH' | 'S-EXH' | 'REJ' | 'ACC' | 'FAIL' | 'PB' | '2-WAY';
     markerTitle: string;
     plainLanguageSummary: string;
     anchorPrice: number;
+    invalidationPrice?: number;
     frozenZoneLow: number;
     frozenZoneHigh: number;
     contributingLevels: readonly AmtLevelInput[];
@@ -131,7 +139,8 @@ interface InternalVisitState {
     lastEventAtMs: number;
     aggressiveBuyBtc: number;
     aggressiveSellBtc: number;
-    recentTrades: Array<{ timeMs: number; signedBtc: number }>;
+    recentTrades: Array<{ timeMs: number; signedBtc: number; price: number }>;
+    exhaustionFired: boolean;
     tradeCount: number;
     minPriceInVisit: number;
     maxPriceInVisit: number;
@@ -348,9 +357,10 @@ export class AmtVisitAnalyzer {
         });
     }
 
-    ingestClosedBar(bar: BinanceMarketBar): void {
-        const barTimeMs = bar.closeTime > 1e11 ? bar.closeTime : bar.time * 1_000;
-        if (barTimeMs < this.lastTimestampMs) return;
+    ingestClosedBar(bar: BinanceMarketBar, observedAtMs: number = bar.closeTime): void {
+        // Fixed 15m confirmation. Delayed delivery is stamped when observed, never backdated.
+        if (bar.closeTime - Number(bar.time) * 1000 + 1 !== 900_000 || bar.closeTime > observedAtMs) return;
+        const barTimeMs = Math.max(bar.closeTime, observedAtMs, this.lastTimestampMs);
         this.lastTimestampMs = barTimeMs;
 
         // Ensure bar range touching any zone initiates or continues a visit even on bar-only feeds
@@ -364,6 +374,8 @@ export class AmtVisitAnalyzer {
             }
             const visit = this.activeVisits.get(zone.id);
             if (!visit) continue;
+            // A wick from before first contact is not evidence about this frozen visit.
+            if (Number(bar.time) * 1000 < visit.enteredAtMs) continue;
 
             // Update excursions & edge touches causally from bar high/low
             visit.minPriceInVisit = Math.min(visit.minPriceInVisit, bar.low);
@@ -377,13 +389,6 @@ export class AmtVisitAnalyzer {
                 Math.max(0, (visit.frozenLow - bar.low) / this.config.tickSize),
             );
             visit.lastEventAtMs = barTimeMs;
-            if (visit.activeReading && visit.activeReading.triggeredAtMs <= barTimeMs) {
-                visit.activeReading = {
-                    ...visit.activeReading,
-                    triggeredAtMs: barTimeMs,
-                    expiresAtMs: barTimeMs + this.config.markerTtlMs,
-                };
-            }
             if (visit.tradeCount === 0) {
                 visit.aggressiveBuyBtc += bar.takerBuyVolume;
                 visit.aggressiveSellBtc += bar.takerSellVolume;
@@ -455,6 +460,7 @@ export class AmtVisitAnalyzer {
             aggressiveBuyBtc: 0,
             aggressiveSellBtc: 0,
             recentTrades: [],
+            exhaustionFired: false,
             tradeCount: 0,
             minPriceInVisit: entryPrice,
             maxPriceInVisit: entryPrice,
@@ -531,8 +537,8 @@ export class AmtVisitAnalyzer {
         visit.tradeCount += step.tradeCountDelta;
 
         const signed = step.buyBtc - step.sellBtc;
-        visit.recentTrades.push({ timeMs: step.timestampMs, signedBtc: signed });
-        const cutoffMs = step.timestampMs - this.config.recentDeltaWindowMs;
+        visit.recentTrades.push({ timeMs: step.timestampMs, signedBtc: signed, price: step.price });
+        const cutoffMs = step.timestampMs - Math.max(60_000, this.config.recentDeltaWindowMs);
         while (visit.recentTrades.length > 0 && visit.recentTrades[0].timeMs < cutoffMs) {
             visit.recentTrades.shift();
         }
@@ -700,6 +706,27 @@ export class AmtVisitAnalyzer {
             visit.activeReading = ev;
             this.completedEvents.push(ev);
             return;
+        }
+
+        if (!visit.exhaustionFired && visit.activeReading.status === 'PROVISIONAL' && visit.lastDataSource === 'AGG_TRADE_LIVE') {
+            const exhaustion = detectVisitExhaustion(visit.recentTrades, step.timestampMs,
+                visit.frozenLow, visit.frozenHigh, this.config.absorptionMaxProgressTicks * tick);
+            if (exhaustion) {
+                visit.exhaustionFired = true;
+                const bullish = exhaustion.direction === 'BULLISH';
+                const ev = this.createEvent(visit, {
+                    type: bullish ? 'CANDIDATE_SELL_EXHAUSTION' : 'CANDIDATE_BUY_EXHAUSTION',
+                    status: 'PROVISIONAL', direction: exhaustion.direction,
+                    markerCode: bullish ? 'S-EXH' : 'B-EXH',
+                    markerTitle: `Possible ${bullish ? 'seller' : 'buyer'} exhaustion at ${visit.zone.label}`,
+                    plainLanguageSummary: `Provisional: ${bullish ? 'sell' : 'buy'} effort declined from ${exhaustion.previousEffortBtc.toFixed(2)} to ${exhaustion.currentEffortBtc.toFixed(2)} BTC across equal 15-second windows with limited price progress. Wait for price confirmation.`,
+                    triggeredAtMs: step.timestampMs,
+                    retestResponse: 'Declining aggression is context, not a reversal trigger.',
+                });
+                visit.activeReading = ev;
+                this.completedEvents.push(ev);
+                return;
+            }
         }
 
         if (visit.activeReading.type === 'TWO_SIDED_TRADE') {
@@ -935,7 +962,7 @@ export class AmtVisitAnalyzer {
     }
 
     private buildMeasurement(visit: InternalVisitState, retestResponse: string | null = null): VisitMeasurementSummary {
-        const recentDelta = visit.recentTrades.reduce((sum, item) => sum + item.signedBtc, 0);
+        const recentDelta = visit.recentTrades.filter((item) => item.timeMs >= visit.lastEventAtMs - this.config.recentDeltaWindowMs).reduce((sum, item) => sum + item.signedBtc, 0);
         const progressTicks =
             visit.zone.source === 'VAL' || visit.buyAbsorptionFired
                 ? Math.round((visit.enteredPrice - visit.minPriceInVisit) / this.config.tickSize)
@@ -985,6 +1012,10 @@ export class AmtVisitAnalyzer {
             markerTitle: params.markerTitle,
             plainLanguageSummary: params.plainLanguageSummary,
             anchorPrice: visit.frozenAnchorPrice,
+            invalidationPrice: params.direction === 'BULLISH'
+                ? visit.minPriceInVisit - this.config.tickSize * this.config.rejectionMinReturnTicks
+                : params.direction === 'BEARISH'
+                  ? visit.maxPriceInVisit + this.config.tickSize * this.config.rejectionMinReturnTicks : undefined,
             frozenZoneLow: visit.frozenLow,
             frozenZoneHigh: visit.frozenHigh,
             contributingLevels: visit.frozenContributingLevels,
