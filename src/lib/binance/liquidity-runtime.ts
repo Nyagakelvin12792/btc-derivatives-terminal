@@ -43,6 +43,7 @@ export class BinanceLiquidityRuntime {
     private paused = false;
     private connected = false;
     private reconnectAttempt = 0;
+    private lastProgressAt = 0;
 
     constructor(dependencies: LiquidityRuntimeDependencies) {
         this.dependencies = dependencies;
@@ -64,7 +65,7 @@ export class BinanceLiquidityRuntime {
         this.reconnectAttempt = 0;
         this.generation += 1;
         this.captureTimer = this.dependencies.setInterval(() => this.capture(), config.captureIntervalMs);
-        this.statusTimer = this.dependencies.setInterval(() => this.emitStatus(), config.statusIntervalMs);
+        this.statusTimer = this.dependencies.setInterval(() => { this.checkProgress(); this.emitStatus(); }, config.statusIntervalMs);
         this.connect(false);
     }
 
@@ -118,6 +119,7 @@ export class BinanceLiquidityRuntime {
             return;
         }
         this.socket = socket;
+        this.lastProgressAt = this.dependencies.now();
         socket.onopen = () => {
             if (!this.isCurrent(generation, socket)) return;
             this.connected = true;
@@ -129,6 +131,7 @@ export class BinanceLiquidityRuntime {
             try {
                 if (typeof event.data !== 'string') throw new TypeError('Depth event was not text');
                 const result = this.engine.ingestPayload(JSON.parse(event.data));
+                if (result === 'BUFFERED' || result === 'APPLIED') this.lastProgressAt = this.dependencies.now();
                 if (result === 'RESYNC_REQUIRED') {
                     this.emitReset('GAP');
                     this.emitStatus();
@@ -146,6 +149,10 @@ export class BinanceLiquidityRuntime {
             if (!this.isCurrent(generation, socket) || !this.engine) return;
             this.detachSocket(socket);
             this.socket = null;
+            this.generation += 1;
+            this.snapshotInFlight = false;
+            if (this.snapshotRetryTimer) this.dependencies.clearTimeout(this.snapshotRetryTimer);
+            this.snapshotRetryTimer = null;
             this.connected = false;
             this.engine.markOffline();
             this.scheduleReconnect();
@@ -181,6 +188,15 @@ export class BinanceLiquidityRuntime {
             this.snapshotRetryTimer = null;
             void this.requestSnapshot(generation);
         }, this.config.snapshotRetryMs);
+    }
+
+    private checkProgress(): void {
+        if (!this.running || !this.socket || !this.config) return;
+        if (this.dependencies.now() - this.lastProgressAt <= Math.max(10_000, this.config.staleAfterMs * 2)) return;
+        this.emitError('SOCKET_UNAVAILABLE', 'No valid depth updates received. Reconnecting the depth feed.');
+        const socket = this.socket;
+        socket.onclose?.();
+        socket.close();
     }
 
     private scheduleReconnect(): void {

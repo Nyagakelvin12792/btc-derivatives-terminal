@@ -68,6 +68,36 @@ describe('BinanceLiquidityRuntime', () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
 
+    it('reconnects silent depth sockets and rejects an outstanding snapshot from the old connection', async () => {
+        vi.setSystemTime(1_761_350_400_500);
+        const sockets: FakeSocket[] = [];
+        const events: LiquidityWorkerEvent[] = [];
+        const oldSnapshot = deferred<BinanceDepthSnapshot>();
+        const fetchSnapshot = vi.fn().mockImplementationOnce(() => oldSnapshot.promise).mockResolvedValue(snapshot(200));
+        const runtime = new BinanceLiquidityRuntime({
+            createSocket: () => { const socket = new FakeSocket(); sockets.push(socket); return socket; },
+            fetchSnapshot, emit: e => events.push(e), now: Date.now,
+            setTimeout, clearTimeout, setInterval, clearInterval,
+        });
+        runtime.start(createLiquidityWorkerConfig());
+        sockets[0].open();
+        await vi.advanceTimersByTimeAsync(14_000);
+        expect(sockets[0].close).toHaveBeenCalledOnce();
+        expect(sockets).toHaveLength(2);
+        sockets[1].open();
+        const fresh = JSON.parse(depth(201)); fresh.E = Date.now();
+        sockets[1].message(JSON.stringify(fresh));
+        await flushPromises();
+        oldSnapshot.resolve(snapshot(100));
+        await flushPromises();
+        expect(fetchSnapshot).toHaveBeenCalledTimes(2);
+        expect(events.findLast(e => e.type === 'STATUS')).toEqual(expect.objectContaining({
+            sequence: expect.objectContaining({ state: 'LIVE', lastUpdateId: 201 }),
+        }));
+        runtime.stop();
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
     it('buffers socket events before bootstrap and emits bounded-cadence live frames', async () => {
         const sockets: FakeSocket[] = [];
         const events: LiquidityWorkerEvent[] = [];

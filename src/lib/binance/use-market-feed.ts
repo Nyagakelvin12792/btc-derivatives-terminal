@@ -3,6 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { normalizeBinanceOrderBook } from './normalization';
+import { binanceStreamUrl } from './stream-endpoints';
+import { ValidatedBinanceStream } from './validated-stream';
+import { parseKlineEvent, parseCombinedMessage } from './stream-messages';
 import {
     fetchDirectBinanceHistoryBars,
     fetchDirectBinanceMarketSnapshot,
@@ -29,7 +32,6 @@ import {
 
 const REST_REFRESH_MS = 30_000;
 const STALE_AFTER_MS = 10_000;
-const MAX_RECONNECT_MS = 15_000;
 const HISTORY_PAGE_SIZE = 1_000;
 const HISTORY_EXTRA_PAGES = 3;
 const HISTORY_BAR_TARGET = 4_000;
@@ -41,53 +43,8 @@ const LATENCY_SAMPLE_LIMIT = 60;
 const RECENT_SNAPSHOT_CACHE = new Map<string, BinanceMarketSnapshot>();
 const RECENT_BARS_CACHE = new Map<string, BinanceMarketBar[]>();
 
-function streamBaseUrlForVenue(venue: MarketVenue): string {
-    return venue === 'BINANCE_PERP' ? 'wss://fstream.binance.com/stream' : 'wss://stream.binance.com:9443/stream';
-}
-
 function isAcceptedLiveSource(source: unknown): boolean {
     return source === 'BINANCE_PERP' || source === 'BINANCE_SPOT';
-}
-
-function finite(value: unknown): number | null {
-    const parsed = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN;
-    return Number.isFinite(parsed) ? parsed : null;
-}
-
-function parseKlineEvent(payload: unknown): BinanceMarketBar | null {
-    if (!payload || typeof payload !== 'object') return null;
-    const event = payload as Record<string, unknown>;
-    const kline = event.k;
-    if (!kline || typeof kline !== 'object') return null;
-    const bar = kline as Record<string, unknown>;
-    const openTime = finite(bar.t);
-    const closeTime = finite(bar.T);
-    const open = finite(bar.o);
-    const high = finite(bar.h);
-    const low = finite(bar.l);
-    const close = finite(bar.c);
-    const volume = finite(bar.v);
-    const quoteVolume = finite(bar.q);
-    const trades = finite(bar.n);
-    const takerBuyVolume = finite(bar.V);
-    if ([openTime, closeTime, open, high, low, close, volume, quoteVolume, trades, takerBuyVolume].some((value) => value === null)) return null;
-    const takerSellVolume = Math.max(0, volume! - takerBuyVolume!);
-    return {
-        time: Math.floor(openTime! / 1000), closeTime: closeTime!, open: open!, high: high!, low: low!, close: close!,
-        volume: volume!, quoteVolume: quoteVolume!, trades: trades!, takerBuyVolume: takerBuyVolume!, takerSellVolume,
-        delta: takerBuyVolume! - takerSellVolume,
-    };
-}
-
-function parseCombinedMessage(raw: string): { stream: string; data: unknown; eventTime: number | null } | null {
-    try {
-        const parsed = JSON.parse(raw) as Record<string, unknown>;
-        if (typeof parsed.stream !== 'string' || !('data' in parsed)) return null;
-        const data = parsed.data as Record<string, unknown> | null;
-        return { stream: parsed.stream, data: parsed.data, eventTime: data ? finite(data.E) : null };
-    } catch {
-        return null;
-    }
 }
 
 export async function fetchMarketSnapshot(
@@ -185,6 +142,7 @@ export interface BinanceMarketFeed {
     venue: MarketVenue;
     candles: BinanceMarketBar[];
     book: BinanceOrderBook | null;
+    bookState: MarketFeedState;
     ticker: BinanceTicker24h | null;
     latencyMs: number | null;
     renderLatencyMs: number | null;
@@ -258,6 +216,7 @@ export function useBinanceMarketFeed(
     const [renderLatencyMs, setRenderLatencyMs] = useState<number | null>(null);
     const [renderLatencySamples, setRenderLatencySamples] = useState<number[]>([]);
     const [lastEventAt, setLastEventAt] = useState<number | null>(null);
+    const [bookSocketStatus, setBookSocketStatus] = useState<{ key: string; state: MarketFeedState }>({ key: '', state: 'CONNECTING' });
 
     const queryRefetchRef = useRef(query.refetch);
     queryRefetchRef.current = query.refetch;
@@ -297,18 +256,17 @@ export function useBinanceMarketFeed(
             lastEventAt: null,
             dirty: false,
         };
+        setLastEventAt(null);
+        setLatencyMs(null);
         setRenderLatencyMs(null);
         setRenderLatencySamples([]);
         if (!enabled) return;
 
         let stopped = false;
-        let hasConnectedOnce = false;
-        let socket: WebSocket | null = null;
-        let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
         let rafHandle: number | null = null;
         let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
-        let attempt = 0;
         let lastHiddenAtMs: number | null = null;
+        let lastKlineEventMs = -1;
         const expectedKlineStream = `btcusdt@kline_${interval}`;
 
         const onVisibilityChange = () => {
@@ -370,70 +328,50 @@ export function useBinanceMarketFeed(
             }
         };
 
-        const connect = () => {
-            if (stopped) return;
-            setSocketStatus((prev) => (prev.key === subscriptionKey && prev.state === 'CONNECTING' ? prev : { key: subscriptionKey, state: 'CONNECTING' }));
-            socket = new WebSocket(`${streamBaseUrlForVenue(venue)}?streams=${expectedKlineStream}/btcusdt@depth20@100ms`);
-            socket.onopen = () => {
-                if (stopped || subscriptionGenerationRef.current !== generation) return;
-                attempt = 0;
-                const isReconnect = hasConnectedOnce;
-                hasConnectedOnce = true;
-                setSocketStatus((prev) => (prev.key === subscriptionKey && prev.state === 'LIVE' ? prev : { key: subscriptionKey, state: 'LIVE' }));
-                if (isReconnect) {
-                    void queryRefetchRef.current();
-                }
-            };
-            socket.onmessage = (message) => {
-                if (stopped || subscriptionGenerationRef.current !== generation) return;
-                const combined = parseCombinedMessage(String(message.data));
-                if (!combined) return;
-                const p = pendingSocketRef.current;
-                if (p.generation !== generation || p.key !== subscriptionKey) return;
+        const marketStream = new ValidatedBinanceStream({
+            url: binanceStreamUrl(venue, expectedKlineStream, 'market'),
+            state: (state) => setSocketStatus((prev) => prev.key === subscriptionKey && prev.state === state ? prev : { key: subscriptionKey, state }),
+            onRecovery: () => { void queryRefetchRef.current(); },
+            accept: (raw) => {
+                if (stopped || subscriptionGenerationRef.current !== generation || typeof raw !== 'string') return false;
+                const combined = parseCombinedMessage(raw);
+                if (!combined || combined.stream !== expectedKlineStream || combined.eventTime === null) return false;
                 const receivedAt = Date.now();
-                const arrivedPerf = typeof performance !== 'undefined' ? performance.now() : receivedAt;
+                if (Math.abs(receivedAt - combined.eventTime) > STALE_AFTER_MS || combined.eventTime < lastKlineEventMs) return false;
+                const bar = parseKlineEvent(combined.data, interval);
+                if (!bar || !isAlignedBar(bar, intervalSec) || bar.time !== Math.floor(combined.eventTime / 1000 / intervalSec) * intervalSec) return false;
+                lastKlineEventMs = combined.eventTime;
+                const p = pendingSocketRef.current;
+                if (p.generation !== generation || p.key !== subscriptionKey) return false;
+                if (p.bar && p.bar.time > bar.time) return false;
+                p.bar = bar;
                 p.lastEventAt = receivedAt;
-                p.latencyMs = combined.eventTime === null ? null : Math.max(0, receivedAt - combined.eventTime);
-                if (p.arrivedPerfMs === null) p.arrivedPerfMs = arrivedPerf;
+                p.latencyMs = Math.max(0, receivedAt - combined.eventTime);
+                if (p.arrivedPerfMs === null) p.arrivedPerfMs = typeof performance !== 'undefined' ? performance.now() : receivedAt;
                 p.dirty = true;
-                setSocketStatus((prev) => (prev.key === subscriptionKey && prev.state === 'LIVE' ? prev : { key: subscriptionKey, state: 'LIVE' }));
-
-                if (combined.stream === expectedKlineStream) {
-                    const bar = parseKlineEvent(combined.data);
-                    if (bar && isAlignedBar(bar, intervalSec)) {
-                        p.bar = bar;
-                    }
-                } else if (combined.stream.includes('@depth20')) {
-                    try {
-                        p.book = normalizeBinanceOrderBook(combined.data);
-                    } catch {
-                        // Keep the last validated snapshot until the next valid depth event.
-                    }
-                }
                 scheduleFlush();
-            };
-            socket.onerror = () => {
-                if (stopped || subscriptionGenerationRef.current !== generation) return;
-                setSocketStatus((prev) => (prev.key === subscriptionKey && prev.state === 'STALE' ? prev : { key: subscriptionKey, state: 'STALE' }));
-            };
-            socket.onclose = () => {
-                if (stopped || subscriptionGenerationRef.current !== generation) return;
-                setSocketStatus((prev) => (prev.key === subscriptionKey && prev.state === 'OFFLINE' ? prev : { key: subscriptionKey, state: 'OFFLINE' }));
-                const delay = Math.min(MAX_RECONNECT_MS, 1_000 * 2 ** attempt);
-                attempt += 1;
-                reconnectTimer = setTimeout(connect, delay);
-            };
-        };
-
-        connect();
-        const staleTimer = setInterval(() => {
-            setLastEventAt((last) => {
-                if (last !== null && Date.now() - last > STALE_AFTER_MS) {
-                    setSocketStatus((prev) => (prev.key === subscriptionKey && prev.state === 'STALE' ? prev : { key: subscriptionKey, state: 'STALE' }));
-                }
-                return last;
-            });
-        }, 2_000);
+                return true;
+            },
+        });
+        const depthStream = new ValidatedBinanceStream({
+            url: binanceStreamUrl(venue, 'btcusdt@depth20@100ms', 'public'),
+            state: (state) => setBookSocketStatus((prev) => prev.key === subscriptionKey && prev.state === state ? prev : { key: subscriptionKey, state }),
+            accept: (raw) => {
+                if (stopped || subscriptionGenerationRef.current !== generation || typeof raw !== 'string') return false;
+                const combined = parseCombinedMessage(raw);
+                if (!combined || combined.stream !== 'btcusdt@depth20@100ms') return false;
+                if (combined.eventTime !== null && Math.abs(Date.now() - combined.eventTime) > STALE_AFTER_MS) return false;
+                const book = normalizeBinanceOrderBook(combined.data);
+                const p = pendingSocketRef.current;
+                if (p.generation !== generation || p.key !== subscriptionKey) return false;
+                p.book = book;
+                p.dirty = true;
+                scheduleFlush();
+                return true;
+            },
+        });
+        marketStream.start();
+        depthStream.start();
 
         return () => {
             stopped = true;
@@ -454,9 +392,8 @@ export function useBinanceMarketFeed(
                 window.cancelAnimationFrame(rafHandle);
             }
             if (fallbackTimer !== null) clearTimeout(fallbackTimer);
-            clearInterval(staleTimer);
-            if (reconnectTimer) clearTimeout(reconnectTimer);
-            socket?.close();
+            marketStream.stop();
+            depthStream.stop();
         };
     }, [enabled, interval, intervalSec, subscriptionKey, venue]);
 
@@ -502,9 +439,19 @@ export function useBinanceMarketFeed(
         void query.refetch();
     }, [candles, diagnostics.gapWindows, enabled, needsGapFill, query, streamBars.bars.length, streamBars.key, subscriptionKey]);
 
-    const book = streamBook?.key === subscriptionKey ? streamBook.book : query.data?.book ?? null;
-    const ticker = query.data?.ticker ?? null;
-    const effectiveLastEventAt = lastEventAt ?? (query.data ? Date.parse(query.data.timestamp) : null);
+    const bookState: MarketFeedState = !enabled ? 'OFFLINE' : bookSocketStatus.key === subscriptionKey ? bookSocketStatus.state : 'CONNECTING';
+    const book = streamBook?.key === subscriptionKey && bookState === 'LIVE' ? streamBook.book : query.data?.book ?? null;
+    const restTicker = query.data?.ticker;
+    const liveBar = streamBars.key === subscriptionKey && socketStatus.key === subscriptionKey && socketStatus.state === 'LIVE'
+        ? streamBars.bars.at(-1) : null;
+    const ticker = restTicker ? { ...restTicker, ...(liveBar ? {
+        lastPrice: liveBar.close,
+        priceChange: liveBar.close - (restTicker.lastPrice - restTicker.priceChange),
+        priceChangePercent: restTicker.lastPrice - restTicker.priceChange > 0
+            ? ((liveBar.close / (restTicker.lastPrice - restTicker.priceChange)) - 1) * 100 : restTicker.priceChangePercent,
+        closeTime: lastEventAt ?? restTicker.closeTime,
+    } : {}) } : null;
+    const effectiveLastEventAt = lastEventAt;
     const effectiveLatencyMs = latencyMs ?? query.data?.upstreamLatencyMs ?? null;
 
     const state = useMemo<MarketFeedState>(() => {
@@ -521,6 +468,7 @@ export function useBinanceMarketFeed(
         venue,
         candles,
         book,
+        bookState,
         ticker,
         latencyMs: effectiveLatencyMs,
         renderLatencyMs,
