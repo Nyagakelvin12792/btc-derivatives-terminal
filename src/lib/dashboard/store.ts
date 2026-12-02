@@ -215,6 +215,25 @@ export const useTerminalStore = create<TerminalState>()(persist((set) => ({
 }), {
     name: 'btc-terminal-ui-v1',
     version: 2,
+    migrate: (persisted) => {
+        const p = (persisted && typeof persisted === 'object' ? persisted : {}) as Partial<TerminalState>;
+        return {
+            activeWorkspace: p.activeWorkspace ?? 'MARKET STRUCTURE',
+            workspaceMode: p.workspaceMode ?? 'CONTEXT',
+            dataMode: p.dataMode ?? 'LIVE',
+            timeframe: p.timeframe ?? '1H',
+            marketVenue: normalizeMarketVenue(typeof p.marketVenue === 'string' ? p.marketVenue : DEFAULT_MARKET_VENUE),
+            inspectorOpen: p.inspectorOpen ?? true,
+            inspectorTab: p.inspectorTab ?? (calmWorkspaceEnabled ? 'DECISION' : 'OPTIONS'),
+            studyPaneOpen: p.studyPaneOpen ?? true,
+            activeOrderFlowStudy: p.activeOrderFlowStudy ?? 'CVD',
+            dteFilter: normalizeDeribitDteFilter(typeof p.dteFilter === 'string' ? p.dteFilter : 'ALL'),
+            selectedExpiryFilter: typeof p.selectedExpiryFilter === 'string' ? p.selectedExpiryFilter : null,
+            optionsDisplay: p.optionsDisplay ?? 'GEX',
+            chartLayers: p.chartLayers ?? defaultChartLayers,
+            vpApproachMode: p.vpApproachMode ?? 'FREE_HOLD',
+        };
+    },
     partialize: (state) => ({
         activeWorkspace: state.activeWorkspace,
         workspaceMode: state.workspaceMode,

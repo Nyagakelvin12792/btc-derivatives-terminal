@@ -103,7 +103,7 @@ import { TIMEFRAME_SECONDS, type ChartTimeframe, type ChartTool } from './types'
 import ChartDrawingLayer from './ChartDrawingLayer';
 import ChartSimulatorPositionsOverlay, { type ChartSimulatorPositionsHandle } from './ChartSimulatorPositionsOverlay';
 import BracketConfirmDialog, { type BracketAmendmentProposal } from './BracketConfirmDialog';
-import { BAR_TIMEFRAME_SECONDS, computeCandleCloseCountdown } from '../../lib/binance/candle-countdown';
+import BarCloseCountdownBadge from './BarCloseCountdownBadge';
 import LiquidityHeatmapOverlay, {
     projectLiquidityHeatmapFrames,
     type LiquidityHeatmapCell,
@@ -194,6 +194,8 @@ import { usePropSimulatorStore } from '../../lib/simulator/use-prop-simulator-st
 type PriceSeries = ISeriesApi<'Candlestick'>;
 type LineSeriesApi = ISeriesApi<'Line'>;
 type HistogramSeriesApi = ISeriesApi<'Histogram'>;
+
+const EMPTY_DEMO_BARS: DemoMarketBar[] = [];
 
 function studyHexToRgba(hex: string, alpha: number): string {
     const clean = hex.replace('#', '').trim();
@@ -419,7 +421,6 @@ export default function MarketStructureChart({
     showBarCloseCountdown = true,
 }: MarketStructureChartProps) {
     const [inspectedFootprintBar, setInspectedFootprintBar] = useState<AggregatedFootprintBar | null>(null);
-    const [liveClockMs, setLiveClockMs] = useState<number>(() => Date.now());
     const [pendingDrawingEdit, setPendingDrawingEdit] = useState<{
         proposal: BracketAmendmentProposal;
         previousDrawing: DrawingObject;
@@ -1213,7 +1214,14 @@ export default function MarketStructureChart({
     }, [bars.length, dataMode, dragTarget, selectedEndTime, selectedStartTime, timeframe]);
 
     const intrabarProfile = useBinanceVolumeProfile(profileQueryRange, dataMode === 'LIVE' && !replayActive, marketVenue);
-    const intrabarProfileBars = useMemo<DemoMarketBar[]>(() => intrabarProfile.candles.map((bar) => ({ ...bar, time: bar.time as DemoMarketBar['time'] })), [intrabarProfile.candles]);
+    const intrabarProfileCandles = intrabarProfile.candles.length > 0 ? intrabarProfile.candles : null;
+    const intrabarProfileBars = useMemo<DemoMarketBar[]>(
+        () =>
+            intrabarProfileCandles
+                ? intrabarProfileCandles.map((bar) => ({ ...bar, time: bar.time as DemoMarketBar['time'] }))
+                : EMPTY_DEMO_BARS,
+        [intrabarProfileCandles],
+    );
     const profileSourceBars = !replayActive && dataMode === 'LIVE' ? intrabarProfileBars : bars;
     const profileSourceStart = profileSourceBars === bars ? profileStartIndex : 0;
     const profileSourceEnd = profileSourceBars === bars ? profileEndIndex : Math.max(0, profileSourceBars.length - 1);
@@ -3935,32 +3943,6 @@ export default function MarketStructureChart({
         });
     }, [activeWorkspace, replayActive]);
 
-    useEffect(() => {
-        if (typeof window === 'undefined' || replayActive || !showBarCloseCountdown) return;
-        const syncClock = () => {
-            const override = (window as unknown as { __BTC_BAR_CLOCK_OVERRIDE_MS__?: number }).__BTC_BAR_CLOCK_OVERRIDE_MS__;
-            setLiveClockMs(typeof override === 'number' && Number.isFinite(override) ? override : Date.now());
-        };
-        syncClock();
-        const timer = window.setInterval(syncClock, 250);
-        window.addEventListener('btc-bar-clock-override', syncClock);
-        return () => {
-            window.clearInterval(timer);
-            window.removeEventListener('btc-bar-clock-override', syncClock);
-        };
-    }, [replayActive, showBarCloseCountdown]);
-
-    const barCloseCountdown = useMemo(() => {
-        if (!showBarCloseCountdown) return null;
-        const clockMs = replayActive ? (replayCursorMs ?? Date.now()) : liveClockMs;
-        const lastBarOpenSec = bars.length ? Number(bars[bars.length - 1].time) : null;
-        return computeCandleCloseCountdown({
-            nowMs: clockMs,
-            intervalSec: BAR_TIMEFRAME_SECONDS[timeframe],
-            barOpenSec: lastBarOpenSec,
-        });
-    }, [bars, liveClockMs, replayActive, replayCursorMs, showBarCloseCountdown, timeframe]);
-
     const selectedDrawing = drawings.find((drawing) => drawing.id === selectedDrawingId) ?? null;
     const selectedDrawingView = drawingViews.find((view) => view.drawing.id === selectedDrawingId && !view.preview) ?? null;
 
@@ -4871,30 +4853,21 @@ export default function MarketStructureChart({
                     hidden={hideChartTools}
                     onDraggingChange={handleSimBracketDraggingChange}
                 />
-                {showBarCloseCountdown && barCloseCountdown && latestBar && (() => {
+                {showBarCloseCountdown && latestBar && (() => {
                     const priceY = sessionPriceToY(latestBar.close);
                     if (priceY === null || !Number.isFinite(priceY)) return null;
                     const maxBadgeTop = Math.max(24, overlayLayout.height - 46);
                     const badgeTop = Math.max(18, Math.min(maxBadgeTop, priceY + 12));
-                    const isBull = latestBar.close >= latestBar.open;
                     return (
-                        <div
-                            data-testid="price-scale-bar-countdown"
-                            style={{
-                                top: badgeTop,
-                                width: Math.max(54, rightGutterPx - 6),
-                                right: 3,
-                            }}
-                            className={cn(
-                                'pointer-events-none absolute z-[38] flex items-center justify-center rounded px-1 py-px font-mono text-[10px] font-bold tabular-nums shadow-sm',
-                                isBull
-                                    ? 'bg-[#084431] text-[#0ECB81] border border-[#0ECB81]/45'
-                                    : 'bg-[#491521] text-[#F6465D] border border-[#F6465D]/45',
-                            )}
-                            title={`Time left until ${timeframe} candle closes (${replayActive ? 'Replay clock' : 'UTC exchange clock'})`}
-                        >
-                            {barCloseCountdown.formatted}
-                        </div>
+                        <BarCloseCountdownBadge
+                            timeframe={timeframe}
+                            replayActive={replayActive}
+                            replayCursorMs={replayCursorMs}
+                            lastBarOpenSec={Number(latestBar.time)}
+                            topPx={badgeTop}
+                            widthPx={Math.max(54, rightGutterPx - 6)}
+                            isBull={latestBar.close >= latestBar.open}
+                        />
                     );
                 })()}
                 <BracketConfirmDialog

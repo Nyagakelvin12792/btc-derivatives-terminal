@@ -1782,23 +1782,27 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                             paneLabel="Jev Assistant"
                                             onChangeWidth={(w) => setSidePaneWidth('jev', w)}
                                         />
-                                        <JevAssistantInspector
-                                            data={effectiveOptionsData}
-                                            marketFeed={marketFeed}
-                                            trueFlowSnapshot={activeTrueFlow}
-                                            netDrift={netDrift.data}
-                                            dteFilter={dteFilter}
-                                            dataMode={dataMode}
-                                            replayActive={replayActive}
-                                            replayPaused={replayActive && !replayIsPlaying}
-                                            replayBars={replayBars}
-                                            replayCursorMs={replayCursorMs}
-                                            replaySessionId={replaySessionId}
-                                            valuationPrice={simulatorMarkPrice}
-                                            widthPx={sidePaneWidths.jev}
-                                            onOpenSimulatorTicket={() => setOrderTicketOpen(true)}
-                                            onClose={() => setJevDrawerOpen(false)}
-                                        />
+                                        <div
+                                            data-testid="jev-assistant-aside"
+                                            style={{ '--jev-w': `${sidePaneWidths.jev}px` } as React.CSSProperties}
+                                            className="w-full lg:w-[var(--jev-w)] shrink-0 h-full [&>aside]:w-full [&>aside]:lg:w-full"
+                                        >
+                                            <JevAssistantInspector
+                                                data={effectiveOptionsData}
+                                                marketFeed={marketFeed}
+                                                trueFlowSnapshot={activeTrueFlow}
+                                                netDrift={netDrift.data}
+                                                dteFilter={dteFilter}
+                                                dataMode={dataMode}
+                                                replayActive={replayActive}
+                                                replayPaused={replayActive && !replayIsPlaying}
+                                                replayBars={replayBars}
+                                                replayCursorMs={replayCursorMs}
+                                                replaySessionId={replaySessionId}
+                                                onOpenSimulatorTicket={() => setOrderTicketOpen(true)}
+                                                onClose={() => setJevDrawerOpen(false)}
+                                            />
+                                        </div>
                                     </>
                                 )}
                             </div>

@@ -27,8 +27,6 @@ export interface JevAssistantInspectorProps {
     replayBars?: BinanceMarketBar[];
     replayCursorMs?: number;
     replaySessionId?: string;
-    valuationPrice?: number;
-    widthPx?: number;
     onOpenSimulatorTicket?: () => void;
     onClose: () => void;
 }
@@ -38,7 +36,7 @@ const price = (n: number | null | undefined) => n != null && Number.isFinite(n)
 const time = (sec: number | null | undefined) => sec ? new Date(sec * 1000).toISOString() : 'Unavailable';
 
 export default function JevAssistantInspector({ dataMode,
-    replayActive = false, replayCursorMs, replaySessionId, valuationPrice, widthPx = 348, onOpenSimulatorTicket, onClose }: JevAssistantInspectorProps) {
+    replayActive = false, replayCursorMs, replaySessionId, onOpenSimulatorTicket, onClose }: JevAssistantInspectorProps) {
     const frame = useJevLevelStore((s) => s.frame);
     const selectedId = useTerminalStore((s) => s.selectedAmtLevelId);
     const selectLevel = useTerminalStore((s) => s.setSelectedAmtLevelId);
@@ -53,12 +51,9 @@ export default function JevAssistantInspector({ dataMode,
         ? card.event.contributingLevels.flatMap((l) => l.historicalReferences ?? [])
         : selected?.historicalReferences ?? [];
     const historicalLabels = compactHistoricalLabels(matchingFrame?.previousExtremes, card.reference ?? selected?.price ?? matchingFrame?.spot ?? null);
-    const displaySpot = valuationPrice && Number.isFinite(valuationPrice) && valuationPrice > 0
-        ? valuationPrice
-        : matchingFrame?.spot;
     const rows = [
         ['Location', selected ? `${selected.label} at ${price(card.event?.anchorPrice ?? selected.price)}` : 'Choose a level from your chart studies.'],
-        ['Price', price(displaySpot)],
+        ['Price', price(matchingFrame?.spot)],
         ['Level context', historicalReferences.length || matchingFrame?.previousExtremes?.dayComplete || matchingFrame?.previousExtremes?.weekComplete
             ? describeHistoricalConfluence(historicalReferences, card.event?.type) : 'Prior-range history unavailable. No strength inference is made.'],
         ['Reaction', card.reaction],
@@ -70,12 +65,7 @@ export default function JevAssistantInspector({ dataMode,
         ['Reward / risk', card.rewardRisk === null ? 'Unavailable' : `${card.rewardRisk.toFixed(2)}R at current price. Assumes 0.06% per side for fees and slippage.`],
     ];
     return (
-        <aside
-            data-testid="jev-assistant-aside"
-            aria-label="JEV level assistant"
-            style={{ '--jev-w': `${widthPx}px` } as React.CSSProperties}
-            className="w-full lg:w-[var(--jev-w)] shrink-0 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] flex flex-col overflow-hidden"
-        >
+        <aside aria-label="JEV level assistant" className="w-full lg:w-[348px] shrink-0 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] flex flex-col overflow-hidden">
             <div className="flex items-center justify-between p-3 border-b border-[var(--border-subtle)]">
                 <div><h2 className="font-semibold">JEV Setup Card</h2><p className="text-xs text-[var(--text-muted)]">Study basis 1H · Confirmation 15m · Manual paper review</p></div>
                 <button type="button" onClick={onClose} aria-label="Close Jev Assistant"><X className="w-4 h-4" /></button>

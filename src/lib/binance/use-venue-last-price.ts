@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { binanceStreamUrl } from './stream-endpoints';
 import { DEFAULT_MARKET_VENUE, type MarketVenue } from './types';
 
 export interface VenueLastPriceState {
@@ -20,6 +21,7 @@ export interface VenueLastPriceState {
 
 const STALE_TIMEOUT_MS = 10_000;
 const MAX_RECONNECT_DELAY_MS = 12_000;
+const FLUSH_INTERVAL_MS = 250;
 
 declare global {
     interface Window {
@@ -47,9 +49,7 @@ function readWindowOverride(): VenueLastPriceState['overrideQuote'] {
 }
 
 function aggTradeWsUrl(venue: MarketVenue): string {
-    return venue === 'BINANCE_SPOT'
-        ? 'wss://stream.binance.com:9443/ws/btcusdt@aggTrade'
-        : 'wss://fstream.binance.com/ws/btcusdt@aggTrade';
+    return binanceStreamUrl(venue, 'btcusdt@aggTrade', 'market', false);
 }
 
 /**
@@ -105,32 +105,45 @@ export function useVenueLastPrice(
         let stopped = false;
         let ws: WebSocket | null = null;
         let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-        let rafId: number | null = null;
+        let flushTimer: ReturnType<typeof setTimeout> | null = null;
+        let lastFlushAt = 0;
         let attempt = 0;
 
         const flush = () => {
-            rafId = null;
+            flushTimer = null;
             const p = pendingRef.current;
             if (!p || !p.dirty || stopped) return;
             p.dirty = false;
+            lastFlushAt = Date.now();
             lastValidByVenueRef.current[venue] = {
                 price: p.price,
                 timestampMs: p.timestampMs,
                 tradeId: p.tradeId,
             };
-            setState((prev) => ({
-                ...prev,
-                price: p.price,
-                timestampMs: p.timestampMs,
-                tradeId: p.tradeId,
-                stale: false,
-                connected: true,
-            }));
+            setState((prev) => {
+                if (
+                    prev.price === p.price &&
+                    prev.connected &&
+                    !prev.stale &&
+                    Math.abs((prev.timestampMs ?? 0) - p.timestampMs) < 1_000
+                ) {
+                    return prev;
+                }
+                return {
+                    ...prev,
+                    price: p.price,
+                    timestampMs: p.timestampMs,
+                    tradeId: p.tradeId,
+                    stale: false,
+                    connected: true,
+                };
+            });
         };
 
         const scheduleFlush = () => {
-            if (stopped || rafId !== null) return;
-            rafId = window.requestAnimationFrame(flush);
+            if (stopped || flushTimer !== null) return;
+            const delay = lastFlushAt === 0 ? 0 : Math.max(0, FLUSH_INTERVAL_MS - (Date.now() - lastFlushAt));
+            flushTimer = setTimeout(flush, delay);
         };
 
         const connect = () => {
@@ -189,7 +202,7 @@ export function useVenueLastPrice(
 
         return () => {
             stopped = true;
-            if (rafId !== null) window.cancelAnimationFrame(rafId);
+            if (flushTimer !== null) clearTimeout(flushTimer);
             if (reconnectTimer !== null) clearTimeout(reconnectTimer);
             window.clearInterval(staleInterval);
             ws?.close();
