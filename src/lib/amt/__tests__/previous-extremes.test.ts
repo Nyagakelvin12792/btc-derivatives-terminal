@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildPreviousExtremes, attachHistoricalReferences, compactHistoricalLabels, describeHistoricalConfluence } from '../previous-extremes';
+import { utcDayOpen } from '../study-basis';
 import { evaluateJevLevelCard, type JevLevelFrame } from '../jev-level-watch';
 import { AmtVisitAnalyzer, type AmtReadingEvent } from '../amt-visit-analyzer';
 import type { BinanceMarketBar } from '../../binance/types';
@@ -15,6 +16,11 @@ const bars = Array.from({ length: 24 * 24 }, (_, i) => {
 });
 
 describe('completed UTC prior extremes', () => {
+    it('anchors expected moves to the exact UTC open in the fixed study feed', () => {
+        expect(utcDayOpen(bars, now)).toBe(100_000);
+        expect(utcDayOpen(bars.filter((b) => b.time * 1000 !== Date.UTC(2026, 11, 2)), now)).toBeUndefined();
+        expect(utcDayOpen([], now)).toBeUndefined();
+    });
     it('uses exactly yesterday and the completed Monday-to-Monday week', () => {
         const c = buildPreviousExtremes(bars, now, true);
         expect(c.dayComplete).toBe(true);

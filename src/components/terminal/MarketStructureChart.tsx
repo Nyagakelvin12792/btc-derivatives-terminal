@@ -59,7 +59,7 @@ import { buildPreviousExtremes, attachHistoricalReferences } from '../../lib/amt
 import { buildJevOptionsContext } from '../../lib/amt/jev-options-context';
 import { useJevClock } from '../../lib/amt/use-jev-clock';
 import { useJevLevelStore } from '../../lib/amt/jev-level-store';
-import { anchoredProfileBounds, hasAnchoredCoverage } from '../../lib/amt/study-basis';
+import { anchoredProfileBounds, hasAnchoredCoverage, utcDayOpen } from '../../lib/amt/study-basis';
 import type { BinanceMarketBar } from '../../lib/binance/types';
 import type { ClassifiedTradeV1 } from '../../lib/orderflow/contracts';
 import type { ReplayPrecisionMode } from '../../lib/replay/historical-replay-engine';
@@ -1119,26 +1119,7 @@ export default function MarketStructureChart({
     const anchorIndex = studyBars[studyAnchorIndex]
         ? findNearestBarIndexByTime(bars, Number(studyBars[studyAnchorIndex].time)) : 0;
 
-    const todayUtcOpen = useMemo(() => {
-        if (!bars.length) return undefined;
-        const last = bars[bars.length - 1];
-        const lastRaw = Number(last.time);
-        const lastMs = lastRaw > 1e11 ? lastRaw : lastRaw * 1000;
-        const lastDt = new Date(lastMs);
-        const targetKey = `${lastDt.getUTCFullYear()}-${lastDt.getUTCMonth()}-${lastDt.getUTCDate()}`;
-        for (let i = bars.length - 1; i >= 0; i--) {
-            const b = bars[i];
-            const raw = Number(b.time);
-            const ms = raw > 1e11 ? raw : raw * 1000;
-            const dt = new Date(ms);
-            const key = `${dt.getUTCFullYear()}-${dt.getUTCMonth()}-${dt.getUTCDate()}`;
-            if (key !== targetKey) {
-                const firstToday = bars[i + 1];
-                return firstToday.open > 0 ? firstToday.open : firstToday.close;
-            }
-        }
-        return bars[0].open > 0 ? bars[0].open : bars[0].close;
-    }, [bars]);
+    const todayUtcOpen = useMemo(() => utcDayOpen(studyBars, observationAsOfMs), [studyBars, observationAsOfMs]);
 
     const ivWallSnapshot = useMemo(
         () => buildIvWallSnapshotFromContract(data, dteFilter, todayUtcOpen),
@@ -3187,8 +3168,8 @@ export default function MarketStructureChart({
     amtDataRef.current = amtSnapshot;
 
     const jevMarketContext = useMemo(() => buildJevOptionsContext(data, ivWallSnapshot, netDrift,
-        dteFilter, observationAsOfMs, dataMode === 'LIVE' && !replayActive),
-        [data, ivWallSnapshot, netDrift, dteFilter, observationAsOfMs, dataMode, replayActive]);
+        dteFilter, observationAsOfMs, dataMode === 'LIVE' && !replayActive && todayUtcOpen !== undefined),
+        [data, ivWallSnapshot, netDrift, dteFilter, observationAsOfMs, dataMode, replayActive, todayUtcOpen]);
     const previousExtremes = useMemo(() => buildPreviousExtremes(studyBars as unknown as BinanceMarketBar[],
         observationAsOfMs, dataMode === 'LIVE' && !replayActive), [studyBars, observationAsOfMs, dataMode, replayActive]);
     const amtInputLevels = useMemo<AmtLevelInput[]>(() => {
