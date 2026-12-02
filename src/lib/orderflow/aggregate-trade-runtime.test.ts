@@ -170,6 +170,36 @@ describe('BinanceAggregateTradeRuntime', () => {
         expect(events.filter((event) => event.type === 'BOUNDARY' && event.boundary.reason === 'RECONNECT')).toHaveLength(2);
     });
 
+    it('times out a handshake with no valid trades, recovers, and marks a new gap after a stall', () => {
+        vi.setSystemTime(BASE_TIME + 100);
+        const sockets: FakeSocket[] = [];
+        const events: AggregateTradeWorkerEvent[] = [];
+        const runtime = new BinanceAggregateTradeRuntime({
+            createSocket: () => { const socket = new FakeSocket(); sockets.push(socket); return socket; },
+            emit: (event) => events.push(event), now: Date.now, setTimeout, clearTimeout, setInterval, clearInterval,
+        });
+        runtime.start(createAggregateTradeWorkerConfig({ venue: 'BINANCE_PERP' }));
+        sockets[0].open();
+        sockets[0].message('{broken');
+        vi.advanceTimersByTime(11_000);
+        expect(sockets[0].close).toHaveBeenCalledOnce();
+        expect(events).toContainEqual(expect.objectContaining({ type: 'ERROR', code: 'SOCKET_UNAVAILABLE' }));
+        vi.advanceTimersByTime(1_000);
+        expect(sockets).toHaveLength(2);
+        sockets[1].open();
+        const payload = JSON.parse(trade(12100)); payload.data.st = 1;
+        sockets[1].message(JSON.stringify(payload));
+        vi.advanceTimersByTime(250);
+        expect(events.findLast(e => e.type === 'STATUS')).toEqual(expect.objectContaining({
+            coverage: expect.objectContaining({ sequenceState: 'LIVE' }), retainedTradeCount: 1,
+        }));
+        vi.advanceTimersByTime(11_000);
+        expect(sockets[1].close).toHaveBeenCalledOnce();
+        expect(events.filter(e => e.type === 'BOUNDARY' && e.boundary.reason === 'RECONNECT')).toHaveLength(2);
+        runtime.stop();
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
     it('reports socket failures with sanitized recoverable errors', () => {
         const events: AggregateTradeWorkerEvent[] = [];
         const runtime = new BinanceAggregateTradeRuntime({

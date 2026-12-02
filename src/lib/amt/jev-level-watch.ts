@@ -11,6 +11,7 @@ export interface JevLevelFrame {
     studyReady: boolean;
     tradeHealthy: boolean;
     confirmationHealthy: boolean;
+    feedIssues?: readonly string[];
     levels: readonly AmtLevelInput[];
     events: readonly AmtReadingEvent[];
     anchorTimeSec: number | null;
@@ -53,7 +54,7 @@ export function evaluateJevLevelCard(
         ? { ...base, state: 'INSUFFICIENT_DATA', reaction: 'Selected options level is unavailable or stale. Wait for a current observed snapshot.' } : base;
     if (!frame.tradeHealthy || !frame.confirmationHealthy) {
         return { ...base, state: 'INSUFFICIENT_DATA', reference: level.price,
-            reaction: 'Trade coverage or the 15-minute confirmation feed is unavailable, stale, or recovering.',
+            reaction: frame.feedIssues?.length ? frame.feedIssues.join(' ') : 'Trade coverage or the 15-minute confirmation feed is unavailable, stale, or recovering.',
             confirmation: 'No order-flow confirmation until both feeds recover. Candle approximations are not confirmations.' };
     }
     const event = frame.events.filter((e) => e.contributingLevels.some((l) => l.id === level.id) &&
@@ -66,7 +67,9 @@ export function evaluateJevLevelCard(
         event.currentVisit.tradeCount < 5 || !Number.isFinite(event.currentVisit.aggressiveBuyBtc) ||
         !Number.isFinite(event.currentVisit.aggressiveSellBtc) ||
         event.currentVisit.aggressiveBuyBtc + event.currentVisit.aggressiveSellBtc < 0.8) {
-        return { ...result, state: 'INSUFFICIENT_DATA', confirmation: 'This visit used candle approximations. Live trade confirmation is required.' };
+        return { ...result, state: 'INSUFFICIENT_DATA', confirmation: event.currentVisit.dataSource !== 'AGG_TRADE_LIVE'
+            ? 'This visit used candle approximations. Live trade confirmation is required.'
+            : 'Live trades observed, but this visit needs at least 5 trades and 0.8 BTC before confirmation.' };
     }
     if (event.direction === 'NEUTRAL' || event.status !== 'CONFIRMED') {
         return { ...result, state: 'FORMING', confirmation: 'Developing observation. Wait for rejection or retest confirmation on the fixed 15-minute feed.' };

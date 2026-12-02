@@ -56,7 +56,7 @@ export function parseBinanceDepthDiffEvent(payload: unknown): BinanceDepthDiffEv
         throw new BinanceDepthPayloadError('Binance depth event was not an object');
     }
     const record = payload as Record<string, unknown>;
-    if (record.e !== 'depthUpdate' || record.s !== 'BTCUSDT') {
+    if (record.e !== 'depthUpdate' || record.s !== 'BTCUSDT' || (record.st !== undefined && record.st !== 1)) {
         throw new BinanceDepthPayloadError('Binance depth event had an unsupported type or symbol');
     }
     const firstUpdateId = nonNegativeSafeInteger(record.U, 'depth first update ID');

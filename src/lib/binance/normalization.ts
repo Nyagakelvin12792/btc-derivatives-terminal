@@ -66,8 +66,12 @@ function normalizeBookSide(payload: unknown, side: 'bid' | 'ask'): BinanceBookLe
 export function normalizeBinanceOrderBook(payload: unknown): BinanceOrderBook {
     if (!payload || typeof payload !== 'object') throw new BinancePayloadError('Binance order book was not an object');
     const record = payload as Record<string, unknown>;
-    const bids = normalizeBookSide(record.bids, 'bid');
-    const asks = normalizeBookSide(record.asks, 'ask');
+    if ((record.s !== undefined && record.s !== 'BTCUSDT') || (record.st !== undefined && record.st !== 1)) {
+        throw new BinancePayloadError('Unsupported Binance order book instrument');
+    }
+    // REST/Spot partial depth uses bids/asks. Futures partial depth uses b/a/u.
+    const bids = normalizeBookSide(record.bids ?? record.b, 'bid');
+    const asks = normalizeBookSide(record.asks ?? record.a, 'ask');
     if (!bids.length || !asks.length) throw new BinancePayloadError('Binance order book had no bid or ask levels');
 
     const bestBid = bids[0].price;
@@ -79,7 +83,7 @@ export function normalizeBinanceOrderBook(payload: unknown): BinanceOrderBook {
     const combinedDepth = bidDepthUsd + askDepthUsd;
 
     return {
-        lastUpdateId: finiteNumber(record.lastUpdateId, 'order book update ID'),
+        lastUpdateId: finiteNumber(record.lastUpdateId ?? record.u, 'order book update ID'),
         bids,
         asks,
         bestBid,

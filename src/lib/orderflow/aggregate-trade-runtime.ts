@@ -54,6 +54,7 @@ export class BinanceAggregateTradeRuntime {
     private running = false;
     private connected = false;
     private reconnectAttempt = 0;
+    private lastProgressAt = 0;
     private continuityBreakPending = false;
     private trueFlow: TrueFlowSessionAccumulator | null = null;
     private derivationAvailable = false;
@@ -82,7 +83,7 @@ export class BinanceAggregateTradeRuntime {
         this.continuityBreakPending = false;
         this.generation += 1;
         this.flushTimer = this.dependencies.setInterval(() => this.flush(), config.flushIntervalMs);
-        this.statusTimer = this.dependencies.setInterval(() => this.emitStatus(), config.statusIntervalMs);
+        this.statusTimer = this.dependencies.setInterval(() => { this.checkProgress(); this.emitStatus(); }, config.statusIntervalMs);
         this.connect();
     }
 
@@ -126,10 +127,10 @@ export class BinanceAggregateTradeRuntime {
             return;
         }
         this.socket = socket;
+        this.lastProgressAt = this.dependencies.now();
         socket.onopen = () => {
             if (!this.isCurrent(generation, socket)) return;
             this.connected = true;
-            this.reconnectAttempt = 0;
             this.emitStatus();
         };
         socket.onmessage = (event) => {
@@ -149,6 +150,8 @@ export class BinanceAggregateTradeRuntime {
                 return;
             }
             if (result.status !== 'ACCEPTED') return;
+            this.lastProgressAt = this.dependencies.now();
+            this.reconnectAttempt = 0;
             this.continuityBreakPending = false;
             this.pendingBatch.push(result.trade);
             if (result.boundary) {
@@ -182,6 +185,16 @@ export class BinanceAggregateTradeRuntime {
             this.tape.markOffline();
             this.scheduleReconnect();
         };
+    }
+
+    private checkProgress(): void {
+        if (!this.running || !this.socket || !this.config) return;
+        if (this.dependencies.now() - this.lastProgressAt <= Math.max(10_000, this.config.staleAfterMs * 2)) return;
+        this.emitError('SOCKET_UNAVAILABLE', 'No valid aggregate trades received. Reconnecting the trade feed.');
+        const socket = this.socket;
+        // Handle continuity immediately. Some browsers delay the close callback.
+        socket.onclose?.();
+        socket.close();
     }
 
     private scheduleReconnect(): void {
