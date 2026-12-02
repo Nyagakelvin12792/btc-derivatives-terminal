@@ -1,12 +1,14 @@
 >>> COMPLETED BY: Codex
 >>> STATUS: REVIEW REQUIRED
 >>> BRANCH: agent/codex-jev-level-watch
->>> COMMIT: 7b6df188eb0319ac7685f5a558036e097d9d8d2f
->>> TESTS: TypeScript PASS; Vitest 104 files / 568 tests PASS; production build PASS; focused new-engine/component ESLint PASS. Browser acceptance BLOCKED: missing system Chromium binary and proxy-denied Playwright browser download. Existing broad chart lint findings remain outside this change.
+>>> COMMIT: dd9766a1d186e0dd901dffdba5a9404102c5c489
+>>> TESTS: TypeScript PASS; Vitest 105 files / 578 tests PASS; production build PASS; focused context/component ESLint PASS. Browser acceptance remains BLOCKED: missing system Chromium and proxy-denied browser download.
 >>> NEXT AGENT: Architect
->>> ACTION REQUIRED: Review the draft branch, run the supplied browser test with an installed Chromium, inspect 1H/15m/5m/4H rendering and live feed continuity, and paper-observe thresholds before merge. Do not deploy automatically.
->>> TARGET: docs/strategy/JEV_LEVEL_WATCH_REVIEW.md; tests/ui/jev-level-watch.pw.ts
+>>> ACTION REQUIRED: Review PR #3, run browser acceptance with installed Chromium, inspect 1H/15m/5m/4H rendering, options freshness/expiry transitions and live trade continuity, then paper-observe before merge. No automatic deployment.
+>>> TARGET: docs/strategy/JEV_LEVEL_WATCH_REVIEW.md; src/lib/amt/__tests__/jev-options-context.test.ts; tests/ui/jev-level-watch.pw.ts
 
-JEV now reads shared chart-derived levels and frozen AMT visits. One-hour study basis, fixed completed-15m confirmations, trade-backed provisional absorption/exhaustion, honest missing-data gates, independent trade observation stream, structural invalidation/targets and explicit estimated-cost 2R review gate replace the unrelated rolling-anchor assistant. Manual paper ticket opening remains available. No automatic execution.
+JEV consumes shared chart levels and frozen AMT visits with one-hour studies and fixed completed-15m confirmation. It now also watches observed call/put concentrations and upper/lower 1x/2x IV expected-move boundaries. Source snapshot timestamps and expiry buckets freeze with visit contributors. Stale, future, demo, mismatched-expiry and default-IV fallback inputs cannot create options watches.
 
-Observations are transient and require an open chart. Replay qualification and durable event history are not implemented. Historical IV-wall and legacy AOI markers remain separate and do not feed the new card. Thresholds remain uncalibrated. Main and production have not been changed.
+Net Drift supplies positive/negative/balanced signed-premium context, actual latest-print freshness, bucketed sample boundaries, nearby current options levels and directional support/conflict explanations. It cannot qualify or veto an entry. Delayed OI, mixed-maturity IV estimation, unverified drift trade-expiry filtering and spread/hedge ambiguity remain explicitly labelled. A moved wall does not rewrite the active frozen visit. Expiry changes restart observation.
+
+Observations remain transient and require an open chart. Replay qualification, durable event history and historical IV/legacy AOI reconstruction remain outside this branch. No automatic execution. Thresholds remain uncalibrated. Main and production are unchanged.
