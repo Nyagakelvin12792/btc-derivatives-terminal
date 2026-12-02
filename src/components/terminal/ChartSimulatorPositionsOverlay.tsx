@@ -7,6 +7,7 @@ import {
     type SimulatorPosition,
 } from '../../lib/simulator/prop-firm-engine';
 import { usePropSimulatorStore } from '../../lib/simulator/use-prop-simulator-store';
+import BracketConfirmDialog, { type BracketAmendmentProposal } from './BracketConfirmDialog';
 
 export interface ChartSimulatorPositionsHandle {
     syncCoords: () => void;
@@ -23,6 +24,7 @@ export interface ChartSimulatorPositionsOverlayProps {
     replayCursorMs?: number;
     replaySessionId?: string;
     overlayRevision: number;
+    hidden?: boolean;
     onDraggingChange?: (dragging: boolean) => void;
 }
 
@@ -67,6 +69,7 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
             replayCursorMs,
             replaySessionId,
             overlayRevision,
+            hidden = false,
             onDraggingChange,
         },
         ref,
@@ -80,6 +83,8 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
 
         const rootRef = useRef<HTMLDivElement | null>(null);
         const [dragState, setDragState] = useState<DragTarget | null>(null);
+        const [pendingProposal, setPendingProposal] = useState<BracketAmendmentProposal | null>(null);
+        const [staleNotice, setStaleNotice] = useState<string | null>(null);
         const latestDragRef = useRef<DragTarget | null>(null);
         const cleanupWindowListenersRef = useRef<(() => void) | null>(null);
         const priceToYRef = useRef(priceToY);
@@ -104,6 +109,16 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                 return !replaySessionId || !ord.sessionId || ord.sessionId === replaySessionId;
             });
         }, [workingOrders, replayActive, replaySessionId]);
+
+        // Cancel pending proposal automatically if switching modes/sessions or original disappears
+        useEffect(() => {
+            cleanupWindowListenersRef.current?.();
+            cleanupWindowListenersRef.current = null;
+            latestDragRef.current = null;
+            setDragState(null);
+            setPendingProposal(null);
+            onDraggingChange?.(false);
+        }, [onDraggingChange, replayActive, replaySessionId]);
 
         const syncCoords = useCallback(() => {
             const root = rootRef.current;
@@ -142,7 +157,7 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                 cancelAnimationFrame(raf1);
                 if (raf2) cancelAnimationFrame(raf2);
             };
-        }, [filteredPositions, filteredOrders, dragState, overlayRevision, chartWidth, chartHeight, syncCoords]);
+        }, [filteredPositions, filteredOrders, dragState, pendingProposal, overlayRevision, chartWidth, chartHeight, hidden, syncCoords]);
 
         useEffect(() => {
             const el = rootRef.current;
@@ -158,6 +173,125 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                 onDraggingChange?.(false);
             };
         }, [onDraggingChange]);
+
+        const buildProposal = (target: DragTarget, finalPrice: number): BracketAmendmentProposal | null => {
+            const fieldLabel =
+                target.field === 'targetPrice'
+                    ? 'Take Profit'
+                    : target.field === 'stopPrice'
+                      ? 'Stop Loss'
+                      : 'Trigger Price';
+
+            if (target.kind === 'POSITION') {
+                const pos = openPositions.find((p) => p.id === target.id);
+                if (!pos) return null;
+                const oldPrice = target.field === 'targetPrice' ? pos.targetPrice : pos.stopPrice;
+                if (oldPrice === null || !Number.isFinite(oldPrice)) return null;
+                const estPnl = computeUnrealizedPnlUsd(pos, finalPrice);
+                const estPct =
+                    pos.entryPrice > 0
+                        ? ((pos.side === 'LONG' ? finalPrice - pos.entryPrice : pos.entryPrice - finalPrice) /
+                              pos.entryPrice) *
+                          100
+                        : null;
+                return {
+                    kind: 'POSITION',
+                    id: pos.id,
+                    field: target.field,
+                    fieldLabel,
+                    side: pos.side,
+                    quantityBtc: pos.quantityBtc,
+                    oldPrice,
+                    proposedPrice: finalPrice,
+                    estimatedPnlUsd: estPnl,
+                    estimatedPnlPct: estPct,
+                    executionMode: pos.executionMode ?? 'LIVE_PAPER',
+                };
+            }
+
+            const ord = workingOrders.find((o) => o.id === target.id);
+            if (!ord) return null;
+            const oldPrice =
+                target.field === 'limitOrStopPrice'
+                    ? ord.limitOrStopPrice
+                    : target.field === 'targetPrice'
+                      ? ord.targetPrice
+                      : ord.stopPrice;
+            if (oldPrice === null || !Number.isFinite(oldPrice)) return null;
+            const refEntry =
+                target.field === 'limitOrStopPrice' ? finalPrice : ord.limitOrStopPrice;
+            const estPnl =
+                target.field === 'limitOrStopPrice'
+                    ? null
+                    : (ord.side === 'LONG' ? finalPrice - refEntry : refEntry - finalPrice) * ord.quantityBtc;
+            return {
+                kind: 'ORDER',
+                id: ord.id,
+                field: target.field,
+                fieldLabel,
+                side: ord.side,
+                quantityBtc: ord.quantityBtc,
+                oldPrice,
+                proposedPrice: finalPrice,
+                estimatedPnlUsd: estPnl,
+                estimatedPnlPct:
+                    estPnl !== null && refEntry > 0
+                        ? ((ord.side === 'LONG' ? finalPrice - refEntry : refEntry - finalPrice) / refEntry) * 100
+                        : null,
+                executionMode: ord.executionMode ?? 'LIVE_PAPER',
+            };
+        };
+
+        const handleConfirmProposal = () => {
+            if (!pendingProposal) return;
+            const state = usePropSimulatorStore.getState();
+            const evalState = state.activeEvaluation;
+
+            if (pendingProposal.kind === 'POSITION') {
+                const livePos =
+                    evalState.status === 'ACTIVE'
+                        ? evalState.openPositions.find((p) => p.id === pendingProposal.id)
+                        : undefined;
+                if (!livePos) {
+                    const fill = [...evalState.fills]
+                        .reverse()
+                        .find((f) => f.positionId === pendingProposal.id && f.action !== 'OPEN');
+                    setStaleNotice(
+                        fill
+                            ? `Original stop/target already executed (${fill.action} @ $${fill.fillPrice.toFixed(1)}). Amendment dismissed.`
+                            : 'Position is no longer open. Amendment dismissed.',
+                    );
+                    setPendingProposal(null);
+                    return;
+                }
+                updatePositionBrackets(livePos.id, {
+                    [pendingProposal.field]: pendingProposal.proposedPrice,
+                });
+                setPendingProposal(null);
+                return;
+            }
+
+            const liveOrd =
+                evalState.status === 'ACTIVE'
+                    ? evalState.workingOrders.find((o) => o.id === pendingProposal.id)
+                    : undefined;
+            if (!liveOrd) {
+                const fill = [...evalState.fills]
+                    .reverse()
+                    .find((f) => f.orderId === pendingProposal.id);
+                setStaleNotice(
+                    fill
+                        ? `Working order already executed @ $${fill.fillPrice.toFixed(1)}. Amendment dismissed.`
+                        : 'Working order is no longer active. Amendment dismissed.',
+                );
+                setPendingProposal(null);
+                return;
+            }
+            updateWorkingOrder(liveOrd.id, {
+                [pendingProposal.field]: pendingProposal.proposedPrice,
+            });
+            setPendingProposal(null);
+        };
 
         const startBracketDrag = (
             event: React.PointerEvent<HTMLElement>,
@@ -182,14 +316,6 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                 return roundPrice(resolved);
             };
 
-            const applyCommit = (target: DragTarget, nextPrice: number) => {
-                if (target.kind === 'POSITION') {
-                    updatePositionBrackets(target.id, { [target.field]: nextPrice });
-                } else {
-                    updateWorkingOrder(target.id, { [target.field]: nextPrice });
-                }
-            };
-
             const handleMove = (moveEvent: PointerEvent) => {
                 const cur = latestDragRef.current;
                 if (!cur) return;
@@ -198,26 +324,27 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                 const updated = { ...cur, previewPrice: nextPrice };
                 latestDragRef.current = updated;
                 setDragState(updated);
-                applyCommit(updated, nextPrice);
             };
 
-            const finish = (endEvent?: PointerEvent) => {
+            const finish = (endEvent?: PointerEvent, cancelled = false) => {
                 cleanupWindowListenersRef.current?.();
                 cleanupWindowListenersRef.current = null;
                 const cur = latestDragRef.current;
-                if (cur && endEvent) {
-                    const finalPrice = computePriceFromClientY(endEvent.clientY);
-                    if (finalPrice !== null) {
-                        applyCommit(cur, finalPrice);
-                    }
-                }
                 latestDragRef.current = null;
                 setDragState(null);
                 onDraggingChange?.(false);
+                if (cancelled || !cur) return;
+                const finalPrice = endEvent
+                    ? computePriceFromClientY(endEvent.clientY) ?? cur.previewPrice
+                    : cur.previewPrice;
+                const proposal = buildProposal(cur, finalPrice);
+                if (proposal && Math.abs(proposal.proposedPrice - proposal.oldPrice) >= 0.1) {
+                    setPendingProposal(proposal);
+                }
             };
 
-            const handleUp = (upEvent: PointerEvent) => finish(upEvent);
-            const handleCancel = () => finish();
+            const handleUp = (upEvent: PointerEvent) => finish(upEvent, false);
+            const handleCancel = () => finish(undefined, true);
 
             window.addEventListener('pointermove', handleMove);
             window.addEventListener('pointerup', handleUp, { once: true });
@@ -231,7 +358,7 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
         };
 
         const plotWidth = Math.max(0, chartWidth - Math.max(48, rightGutterPx));
-        if (plotWidth <= 0 || (filteredPositions.length === 0 && filteredOrders.length === 0)) {
+        if (hidden || plotWidth <= 0 || (filteredPositions.length === 0 && filteredOrders.length === 0 && !pendingProposal && !staleNotice)) {
             return null;
         }
 
@@ -255,18 +382,28 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                     const entryY = clampY(priceToY(pos.entryPrice));
                     const uPnl = computeUnrealizedPnlUsd(pos, effectiveMark);
 
-                    const activeTp =
+                    const activeTp = pos.targetPrice;
+                    const activeSl = pos.stopPrice;
+                    const previewTp =
                         dragState?.kind === 'POSITION' &&
                         dragState.id === pos.id &&
                         dragState.field === 'targetPrice'
                             ? dragState.previewPrice
-                            : pos.targetPrice;
-                    const activeSl =
+                            : pendingProposal?.kind === 'POSITION' &&
+                                pendingProposal.id === pos.id &&
+                                pendingProposal.field === 'targetPrice'
+                              ? pendingProposal.proposedPrice
+                              : null;
+                    const previewSl =
                         dragState?.kind === 'POSITION' &&
                         dragState.id === pos.id &&
                         dragState.field === 'stopPrice'
                             ? dragState.previewPrice
-                            : pos.stopPrice;
+                            : pendingProposal?.kind === 'POSITION' &&
+                                pendingProposal.id === pos.id &&
+                                pendingProposal.field === 'stopPrice'
+                              ? pendingProposal.proposedPrice
+                              : null;
 
                     const tpY = activeTp !== null ? clampY(priceToY(activeTp)) : null;
                     const slY = activeSl !== null ? clampY(priceToY(activeSl)) : null;
@@ -493,30 +630,68 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                                     </div>
                                 </div>
                             )}
+
+                            {/* Live Preview Line during TP drag or pending confirmation */}
+                            {previewTp !== null && (() => {
+                                const pY = clampY(priceToY(previewTp));
+                                const pPnl = computeUnrealizedPnlUsd(pos, previewTp);
+                                return (
+                                    <div
+                                        data-sim-price={previewTp}
+                                        data-testid="chart-sim-bracket-preview"
+                                        data-preview-field="targetPrice"
+                                        data-preview-price={previewTp}
+                                        style={{ top: pY ?? -999, display: pY === null ? 'none' : undefined }}
+                                        className="pointer-events-none absolute inset-x-0 z-30 -translate-y-1/2"
+                                    >
+                                        <div className="w-full border-t-2 border-dotted border-[#F0B90B]" />
+                                        <div className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-1.5 rounded border border-[#F0B90B] bg-[#1D1605]/95 px-2 py-0.5 text-[#F0B90B] shadow-lg">
+                                            <span className="font-bold">PREVIEW TP</span>
+                                            <span className="font-mono font-semibold text-white">${formatPriceTag(previewTp)}</span>
+                                            <span>{formatSignedUsd(pPnl)}</span>
+                                        </div>
+                                    </div>
+                                );
+                            })()}
+
+                            {/* Live Preview Line during SL drag or pending confirmation */}
+                            {previewSl !== null && (() => {
+                                const pY = clampY(priceToY(previewSl));
+                                const pPnl = computeUnrealizedPnlUsd(pos, previewSl);
+                                return (
+                                    <div
+                                        data-sim-price={previewSl}
+                                        data-testid="chart-sim-bracket-preview"
+                                        data-preview-field="stopPrice"
+                                        data-preview-price={previewSl}
+                                        style={{ top: pY ?? -999, display: pY === null ? 'none' : undefined }}
+                                        className="pointer-events-none absolute inset-x-0 z-30 -translate-y-1/2"
+                                    >
+                                        <div className="w-full border-t-2 border-dotted border-[#F0B90B]" />
+                                        <div className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-1.5 rounded border border-[#F0B90B] bg-[#1D1605]/95 px-2 py-0.5 text-[#F0B90B] shadow-lg">
+                                            <span className="font-bold">PREVIEW SL</span>
+                                            <span className="font-mono font-semibold text-white">${formatPriceTag(previewSl)}</span>
+                                            <span>{formatSignedUsd(pPnl)}</span>
+                                        </div>
+                                    </div>
+                                );
+                            })()}
                         </React.Fragment>
                     );
                 })}
 
                 {/* Working Limit / Stop Orders (with draggable trigger, TP, and SL) */}
                 {filteredOrders.map((ord) => {
-                    const activeTrigger =
-                        dragState?.kind === 'ORDER' &&
-                        dragState.id === ord.id &&
-                        dragState.field === 'limitOrStopPrice'
+                    const activeTrigger = ord.limitOrStopPrice;
+                    const activeOrdTp = ord.targetPrice;
+                    const activeOrdSl = ord.stopPrice;
+                    const ordPreviewPrice =
+                        dragState?.kind === 'ORDER' && dragState.id === ord.id
                             ? dragState.previewPrice
-                            : ord.limitOrStopPrice;
-                    const activeOrdTp =
-                        dragState?.kind === 'ORDER' &&
-                        dragState.id === ord.id &&
-                        dragState.field === 'targetPrice'
-                            ? dragState.previewPrice
-                            : ord.targetPrice;
-                    const activeOrdSl =
-                        dragState?.kind === 'ORDER' &&
-                        dragState.id === ord.id &&
-                        dragState.field === 'stopPrice'
-                            ? dragState.previewPrice
-                            : ord.stopPrice;
+                            : pendingProposal?.kind === 'ORDER' && pendingProposal.id === ord.id
+                              ? pendingProposal.proposedPrice
+                              : null;
+                    const ordPreviewY = ordPreviewPrice !== null ? priceToY(ordPreviewPrice) : null;
 
                     const trigY = priceToY(activeTrigger);
                     const ordTpY = activeOrdTp !== null ? priceToY(activeOrdTp) : null;
@@ -624,9 +799,36 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                                     </div>
                                 </div>
                             )}
+
+                            {ordPreviewPrice !== null && (
+                                <div
+                                    data-sim-price={ordPreviewPrice}
+                                    data-testid="chart-sim-bracket-preview"
+                                    style={{
+                                        top: ordPreviewY ?? -999,
+                                        display: ordPreviewY === null ? 'none' : undefined,
+                                    }}
+                                    className="pointer-events-none absolute inset-x-0 z-30 -translate-y-1/2"
+                                >
+                                    <div className="w-full border-t-2 border-dotted border-[#F0B90B]" />
+                                    <div className="absolute left-4 top-1/2 -translate-y-1/2 rounded border border-[#F0B90B] bg-[#1D1605]/95 px-1.5 py-0.5 text-[10px] font-bold text-[#F0B90B]">
+                                        PREVIEW ${formatPriceTag(ordPreviewPrice)}
+                                    </div>
+                                </div>
+                            )}
                         </React.Fragment>
                     );
                 })}
+
+                <BracketConfirmDialog
+                    proposal={pendingProposal}
+                    staleNotice={staleNotice}
+                    onConfirm={handleConfirmProposal}
+                    onCancel={() => {
+                        setPendingProposal(null);
+                        setStaleNotice(null);
+                    }}
+                />
             </div>
         );
     },

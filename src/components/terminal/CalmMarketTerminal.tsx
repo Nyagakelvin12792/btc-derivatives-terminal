@@ -15,6 +15,7 @@ import {
     Anchor,
     BarChart3,
     Boxes,
+    Briefcase,
     ChevronDown,
     CircleHelp,
     Columns,
@@ -66,7 +67,16 @@ import SimulatorOrderTicket from './SimulatorOrderTicket';
 import SimulatorPerformanceView from './SimulatorPerformanceView';
 import TipsEducationDrawer, { type TipsEducationSection } from './TipsEducationDrawer';
 import TradingBottomDrawer, { type TradingBottomTab } from './TradingBottomDrawer';
+import OrderReceiptToast from './OrderReceiptToast';
+import SidePaneResizeDivider from './SidePaneResizeDivider';
+import { readPersistedStudyPaneHeight, writePersistedStudyPaneHeight } from './LowerStudyPane';
 import { usePropSimulatorStore } from '../../lib/simulator/use-prop-simulator-store';
+import {
+    resolveLiveValuationQuote,
+    resolveReplayValuationQuote,
+    type SimulatorValuationQuote,
+} from '../../lib/simulator/valuation-quote';
+import { useVenueLastPrice } from '../../lib/binance/use-venue-last-price';
 import { useReplayStore } from '../../lib/replay/use-replay-store';
 import { buildCausalCandlesAtCursor } from '../../lib/replay/historical-replay-engine';
 import ReplayControlBar from './ReplayControlBar';
@@ -268,8 +278,6 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
     const [tipsOpen, setTipsOpen] = useState(false);
     const [tipsSection, setTipsSection] = useState<TipsEducationSection>('IV_WALLS');
     const [orderTicketOpen, setOrderTicketOpen] = useState(false);
-    const [tradingBottomOpen, setTradingBottomOpen] = useState(false);
-    const [tradingBottomTab, setTradingBottomTab] = useState<TradingBottomTab>('POSITIONS');
     const replayActive = useReplayStore((s) => s.replayActive);
     const replayIsPlaying = useReplayStore((s) => s.isPlaying);
     const replayCursorMs = useReplayStore((s) => s.cursorTimeMs);
@@ -380,6 +388,19 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         setLuxSessionsSettings,
         amtDeltaSettings,
         setAmtDeltaSettings,
+        tradingBottomOpen,
+        setTradingBottomOpen,
+        tradingBottomTab,
+        setTradingBottomTab,
+        tradingDrawerHeight,
+        setTradingDrawerHeight,
+        sidePaneWidths,
+        setSidePaneWidth,
+        showBarCloseCountdown,
+        setShowBarCloseCountdown,
+        chartToolsHidden,
+        hiddenToolsSnapshot,
+        setChartToolsHidden,
     } = useUx21Store(
         useShallow((s) => ({
             theme: s.theme,
@@ -410,6 +431,19 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             setLuxSessionsSettings: s.setLuxSessionsSettings,
             amtDeltaSettings: s.amtDeltaSettings,
             setAmtDeltaSettings: s.setAmtDeltaSettings,
+            tradingBottomOpen: s.tradingDrawerOpen,
+            setTradingBottomOpen: s.setTradingDrawerOpen,
+            tradingBottomTab: s.tradingDrawerTab,
+            setTradingBottomTab: s.setTradingDrawerTab,
+            tradingDrawerHeight: s.tradingDrawerHeight,
+            setTradingDrawerHeight: s.setTradingDrawerHeight,
+            sidePaneWidths: s.sidePaneWidths,
+            setSidePaneWidth: s.setSidePaneWidth,
+            showBarCloseCountdown: s.showBarCloseCountdown,
+            setShowBarCloseCountdown: s.setShowBarCloseCountdown,
+            chartToolsHidden: s.chartToolsHidden,
+            hiddenToolsSnapshot: s.hiddenToolsSnapshot,
+            setChartToolsHidden: s.setChartToolsHidden,
         })),
     );
     useEffect(() => {
@@ -418,6 +452,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         }
     }, [theme]);
     const marketFeed = useBinanceMarketFeed(BINANCE_INTERVALS[timeframe], dataMode === 'LIVE' && !replayActive, marketVenue);
+    const venueQuote = useVenueLastPrice(marketVenue, dataMode === 'LIVE' && !replayActive);
     const liquidityFeed = useBinanceLiquidityHeatmap(dataMode === 'LIVE', {
         venue: marketVenue,
         heatmap: {
@@ -439,8 +474,12 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         { bypassServerGate: true },
     );
     const activeEvaluation = usePropSimulatorStore((s) => s.activeEvaluation);
+    const simLastReceipt = usePropSimulatorStore((s) => s.lastReceipt);
+    const dismissSimReceipt = usePropSimulatorStore((s) => s.dismissReceipt);
     const processSimulatorTick = usePropSimulatorStore((s) => s.processPriceTick);
     const prevReplayCursorMsRef = useRef<number>(replayCursorMs);
+    const lastValidValuationRef = useRef<SimulatorValuationQuote | null>(null);
+    const processedLiveQuoteKeyRef = useRef<string | null>(null);
     const hasTradesInCurrentReplaySession = useMemo(
         () =>
             activeEvaluation.journal.some((j) => j.sessionId === replaySessionId) ||
@@ -490,17 +529,115 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         return () => window.clearInterval(id);
     }, [replayActive, replayIsPlaying, tickReplayAdvance, timeframe]);
 
-    // Strict isolation: live ticks evaluate ONLY LIVE_PAPER when Replay is inactive
-    useEffect(() => {
-        if (replayActive) return;
-        const latest = marketFeed.candles.at(-1);
-        if (!latest || !Number.isFinite(latest.close)) return;
-        processSimulatorTick(latest.close, latest.low, latest.high, latest.time * 1000, {
-            executionMode: 'LIVE_PAPER',
+    // Canonical Simulator Valuation Quote: strictly independent of selected chart timeframe
+    const fallbackTickPrice =
+        dataMode === 'LIVE'
+            ? marketFeed.ticker?.lastPrice ?? null
+            : data.spotPrice > 0
+              ? data.spotPrice
+              : 68_000;
+    const valuationQuote = useMemo<SimulatorValuationQuote>(() => {
+        if (venueQuote.overrideQuote) {
+            return {
+                price: venueQuote.overrideQuote.price,
+                timestampMs: venueQuote.overrideQuote.timestampMs,
+                source: 'OVERRIDE',
+                sourceLabel: `Injected Quote (${getVenueShortLabel(marketVenue)})`,
+                venue: marketVenue,
+                executionMode: replayActive ? 'REPLAY' : 'LIVE_PAPER',
+                sessionId: replayActive ? replaySessionId : 'live-paper',
+                stale: Boolean(venueQuote.overrideQuote.stale),
+                eventId: venueQuote.overrideQuote.tradeId,
+            };
+        }
+        if (replayActive) {
+            return resolveReplayValuationQuote({
+                replayTrades,
+                replayBase1mBars,
+                replayCursorMs,
+                replayPrecisionMode,
+                venue: marketVenue,
+                sessionId: replaySessionId,
+                previousValid: lastValidValuationRef.current,
+            });
+        }
+        return resolveLiveValuationQuote({
+            lastTradePrice: venueQuote.price,
+            lastTradeTimeMs: venueQuote.timestampMs,
+            lastTradeId: venueQuote.tradeId,
+            tickerLastPrice: dataMode === 'LIVE' ? marketFeed.ticker?.lastPrice ?? null : null,
+            tickerTimeMs: marketFeed.lastEventAt,
+            venue: marketVenue,
+            feedState: marketFeed.state,
+            streamStale: venueQuote.stale,
+            previousValid: lastValidValuationRef.current,
+            fallbackDemoPrice: fallbackTickPrice ?? 68_000,
+            isDemo: dataMode === 'DEMO',
         });
-    }, [marketFeed.candles, processSimulatorTick, replayActive]);
+    }, [
+        dataMode,
+        fallbackTickPrice,
+        marketFeed.lastEventAt,
+        marketFeed.state,
+        marketFeed.ticker?.lastPrice,
+        marketVenue,
+        replayActive,
+        replayBase1mBars,
+        replayCursorMs,
+        replayPrecisionMode,
+        replaySessionId,
+        replayTrades,
+        venueQuote.overrideQuote,
+        venueQuote.price,
+        venueQuote.stale,
+        venueQuote.timestampMs,
+        venueQuote.tradeId,
+    ]);
 
-    // Replay ticks evaluate ONLY REPLAY orders/positions strictly on causal advances after pause/seek
+    useEffect(() => {
+        if (valuationQuote.price > 0 && !valuationQuote.stale) {
+            lastValidValuationRef.current = valuationQuote;
+        }
+    }, [valuationQuote]);
+
+    // Strict isolation: LIVE_PAPER execution ONLY reacts to newly arrived venue trades/overrides (never chart candles!)
+    useEffect(() => {
+        if (venueQuote.overrideQuote?.tradeId) {
+            const ov = venueQuote.overrideQuote;
+            const ovKey = `ov-${replayActive ? 'R' : 'L'}-${ov.tradeId}-${ov.price}`;
+            if (processedLiveQuoteKeyRef.current !== ovKey) {
+                processedLiveQuoteKeyRef.current = ovKey;
+                processSimulatorTick(ov.price, ov.price, ov.price, ov.timestampMs, {
+                    executionMode: replayActive ? 'REPLAY' : 'LIVE_PAPER',
+                    sessionId: replayActive ? replaySessionId : 'live-paper',
+                    eventKey: ovKey,
+                });
+            }
+            return;
+        }
+        if (replayActive || dataMode !== 'LIVE') return;
+        if (venueQuote.price === null || !Number.isFinite(venueQuote.price) || venueQuote.price <= 0) return;
+        const ts = venueQuote.timestampMs ?? Date.now();
+        const eventKey = `live-${marketVenue}-${venueQuote.tradeId ?? ts}`;
+        if (processedLiveQuoteKeyRef.current === eventKey) return;
+        processedLiveQuoteKeyRef.current = eventKey;
+        processSimulatorTick(venueQuote.price, venueQuote.price, venueQuote.price, ts, {
+            executionMode: 'LIVE_PAPER',
+            eventKey,
+        });
+    }, [
+        dataMode,
+        marketVenue,
+        processSimulatorTick,
+        replayActive,
+        replaySessionId,
+        venueQuote.overrideQuote,
+        venueQuote.price,
+        venueQuote.timestampMs,
+        venueQuote.tradeId,
+    ]);
+
+    // Replay ticks evaluate ONLY REPLAY orders/positions strictly on causal base-resolution advances (never higher-TF highs/lows)
     useEffect(() => {
         if (!replayActive) {
             prevReplayCursorMsRef.current = replayCursorMs;
@@ -512,29 +649,42 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             return;
         }
         prevReplayCursorMsRef.current = replayCursorMs;
-        if (replayBars.length === 0) return;
 
         const causalStepTrades =
             replayPrecisionMode === 'TRADE'
                 ? replayTrades.filter((t) => t.tradeTime > prevMs && t.tradeTime <= replayCursorMs)
                 : [];
-        const latestCausalBar = replayBars[replayBars.length - 1];
         const stepped1mBars = replayBase1mBars.filter(
             (b) => b.closeTime > prevMs && b.closeTime <= replayCursorMs,
         );
+        const lastBaseQuote = resolveReplayValuationQuote({
+            replayTrades,
+            replayBase1mBars,
+            replayCursorMs,
+            replayPrecisionMode,
+            venue: marketVenue,
+            sessionId: replaySessionId,
+        });
+        const markClose = lastBaseQuote.price;
+        if (markClose <= 0) return;
+
         const lowAcrossStep = stepped1mBars.length
-            ? Math.min(latestCausalBar.low, ...stepped1mBars.map((b) => b.low))
-            : latestCausalBar.low;
+            ? Math.min(...stepped1mBars.map((b) => b.low))
+            : markClose;
         const highAcrossStep = stepped1mBars.length
-            ? Math.max(latestCausalBar.high, ...stepped1mBars.map((b) => b.high))
-            : latestCausalBar.high;
+            ? Math.max(...stepped1mBars.map((b) => b.high))
+            : markClose;
+        const earliestBarOpenMs = stepped1mBars.length
+            ? Math.min(...stepped1mBars.map((b) => b.time * 1000))
+            : replayCursorMs;
 
         processSimulatorTick(
-            latestCausalBar.close,
+            markClose,
             lowAcrossStep,
             highAcrossStep,
             replayCursorMs,
             {
+                barOpenTimeMs: earliestBarOpenMs,
                 executionMode: 'REPLAY',
                 sessionId: replaySessionId,
                 eventKey: `rstep-${replaySessionId}-${prevMs}-${replayCursorMs}`,
@@ -544,9 +694,9 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             },
         );
     }, [
+        marketVenue,
         processSimulatorTick,
         replayActive,
-        replayBars,
         replayBase1mBars,
         replayCursorMs,
         replayPrecisionMode,
@@ -659,12 +809,14 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         return { spot, callWall, putWall, gammaFlip, maxPain, netGex, totalCallGex: numeric(summary.totalCallGex), totalPutGex: numeric(summary.totalPutGex), contractsCount: numeric(summary.contractsCount), putCallRatio: callOi > 0 ? putOi / callOi : undefined, atmIv: nearest?.iv, callOi, putOi, longGamma: netGex >= 0 };
     }, [effectiveOptionsData, isLiveOptionsUnavailable]);
 
-    const liveSpot = replayActive
-        ? replayBars.at(-1)?.close
-        : dataMode === 'LIVE'
-          ? marketFeed.candles.at(-1)?.close ?? marketFeed.ticker?.lastPrice
-          : undefined;
+    const liveSpot = venueQuote.overrideQuote?.price
+        ?? (replayActive
+            ? (valuationQuote.price > 0 ? valuationQuote.price : replayBars.at(-1)?.close)
+            : dataMode === 'LIVE'
+              ? venueQuote.price ?? marketFeed.ticker?.lastPrice ?? marketFeed.candles.at(-1)?.close
+              : undefined);
     const displayedSpot = liveSpot ?? metrics.spot;
+    const simulatorMarkPrice = valuationQuote.price > 0 ? valuationQuote.price : displayedSpot;
     const changePct = dataMode === 'LIVE' ? marketFeed.ticker?.priceChangePercent : numeric((data.summary as unknown as Record<string, unknown>).spot24hChangePct);
     const rawExpiry = selectedExpiryFilter ?? data.expirations?.[0];
     const parsedExpiry = rawExpiry ? Date.parse(rawExpiry) : Number.NaN;
@@ -1237,8 +1389,12 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                 <LayerToggle label="Gamma Flip" checked={chartLayers.gammaFlip} onCheckedChange={() => toggleChartLayer('gammaFlip')} />
                                 <LayerToggle label="Max Pain" checked={chartLayers.maxPain} onCheckedChange={() => toggleChartLayer('maxPain')} />
 
-                                <LayerToggle label="Fixed Range VP" checked={chartLayers.volumeProfile} onCheckedChange={() => toggleChartLayer('volumeProfile')} />
                                 <LayerToggle label="Anchored VWAP" checked={chartLayers.avwap} onCheckedChange={() => toggleChartLayer('avwap')} />
+                                <LayerToggle
+                                    label="Countdown to bar close"
+                                    checked={showBarCloseCountdown}
+                                    onCheckedChange={() => setShowBarCloseCountdown(!showBarCloseCountdown)}
+                                />
                                 <LayerToggle
                                     label="Fit Scale to Candles Only"
                                     checked={priceScaleFit === 'CANDLE_FIT'}
@@ -1388,11 +1544,14 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                         </button>
                                         <button
                                             type="button"
-                                            aria-label="Chart Object Settings"
-                                            aria-pressed={chartLayers.volumeProfile}
-                                            title="Toggle Fixed Range Volume Profile directly on chart (double-click or Indicators → gear for settings)"
+                                            data-testid="left-rail-set-vp-range-btn"
+                                            aria-label="Set profile range"
+                                            title="Set profile range (fits FRVP anchors to visible chart range)"
                                             onClick={() => {
-                                                toggleChartLayer('volumeProfile');
+                                                if (!chartLayers.volumeProfile) {
+                                                    toggleChartLayer('volumeProfile');
+                                                }
+                                                useUx21Store.getState().requestVpAction('FIT_VISIBLE');
                                             }}
                                             className={cn(
                                                 'flex size-8 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
@@ -1400,6 +1559,65 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                             )}
                                         >
                                             <TvVolumeProfileIcon className="size-3.5" />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            data-testid="toggle-hide-chart-tools-btn"
+                                            aria-label={chartToolsHidden ? 'Restore chart tools' : 'Hide chart tools'}
+                                            aria-pressed={chartToolsHidden}
+                                            title={chartToolsHidden ? 'Restore chart tools' : 'Hide chart tools'}
+                                            onClick={() => {
+                                                if (!chartToolsHidden) {
+                                                    setChartToolsHidden(true, {
+                                                        studyPaneOpen,
+                                                        studyPaneHeight: readPersistedStudyPaneHeight(),
+                                                    });
+                                                    setStudyPaneOpen(false);
+                                                } else {
+                                                    if (hiddenToolsSnapshot?.studyPaneHeight) {
+                                                        writePersistedStudyPaneHeight(hiddenToolsSnapshot.studyPaneHeight);
+                                                    }
+                                                    setStudyPaneOpen(hiddenToolsSnapshot?.studyPaneOpen ?? true);
+                                                    setChartToolsHidden(false, null);
+                                                }
+                                            }}
+                                            className={cn(
+                                                'flex size-8 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
+                                                chartToolsHidden && 'bg-[var(--gold-soft)] text-[var(--gold)] ring-1 ring-[var(--gold)]/45',
+                                            )}
+                                        >
+                                            {chartToolsHidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                                        </button>
+                                        <div className="my-1 h-px w-6 shrink-0 bg-[var(--border-subtle)]" />
+                                        <button
+                                            type="button"
+                                            data-testid="left-rail-trading-btn"
+                                            aria-label="Trading"
+                                            aria-pressed={tradingBottomOpen}
+                                            title={tradingBottomOpen ? 'Collapse Trading panel (Positions / Orders / Fills / Journal)' : 'Open Trading panel (Positions / Orders / Fills / Journal)'}
+                                            onClick={() => {
+                                                const nextOpen = !tradingBottomOpen;
+                                                if (nextOpen && typeof window !== 'undefined' && window.innerWidth < 768) {
+                                                    setRiskDrawerOpen(false);
+                                                    setOrderTicketOpen(false);
+                                                    setDiagnosticsOpen(false);
+                                                    setTipsOpen(false);
+                                                    setStrategyDrawerOpen(false);
+                                                    setJevDrawerOpen(false);
+                                                }
+                                                setTradingBottomOpen(nextOpen);
+                                            }}
+                                            className={cn(
+                                                'relative flex size-8 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors',
+                                                tradingBottomOpen && 'bg-[var(--gold-soft)] text-[var(--gold)] ring-1 ring-[var(--gold)]/45',
+                                            )}
+                                        >
+                                            <Briefcase className="size-3.5" />
+                                            {activeEvaluation.openPositions.some(
+                                                (p) => (p.executionMode ?? 'LIVE_PAPER') === (replayActive ? 'REPLAY' : 'LIVE_PAPER'),
+                                            ) && (
+                                                <span className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-[var(--bull)]" />
+                                            )}
                                         </button>
                                     </nav>
 
@@ -1421,6 +1639,9 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                             replayPickStartBarMode={replayPickStartBarMode}
                                             replayLoading={replayLoading}
                                             replayCoverageSummary={replayCoverage.disclosureSummary}
+                                            valuationPrice={simulatorMarkPrice}
+                                            hideChartTools={chartToolsHidden}
+                                            showBarCloseCountdown={showBarCloseCountdown}
                                             onPickReplayStartBar={(targetMs) => {
                                                 prevReplayCursorMsRef.current = targetMs;
                                                 void seekReplayTo(targetMs, {
@@ -1430,9 +1651,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                                 });
                                             }}
                                             onActiveToolChange={setActiveTool}
-                                            onSimulatedTradePlaced={(tab) => {
-                                                setTradingBottomTab(tab);
-                                                setTradingBottomOpen(true);
+                                            onSimulatedTradePlaced={() => {
+                                                // Order receipt toast provides one-click View position / View order without forcing bottom drawer open
                                             }}
                                             selectedDrawing={selectedDrawing}
                                             onSelectedDrawingChange={setSelectedDrawing}
@@ -1459,98 +1679,131 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                                 setTipsOpen(true);
                                             }}
                                         />
+                                        <OrderReceiptToast
+                                            receipt={simLastReceipt}
+                                            onViewTarget={(tab) => {
+                                                setTradingBottomTab(tab);
+                                                setTradingBottomOpen(true);
+                                            }}
+                                            onDismiss={dismissSimReceipt}
+                                        />
                                     </div>
                                 </div>
 
                                 {/* Right Collapsible Risk & Position Sizing Drawer */}
                                 {riskDrawerOpen && (
-                                    <aside
-                                        data-testid="risk-drawer-panel"
-                                        className="fixed right-0 top-10 bottom-7 z-40 flex w-[348px] max-w-[95vw] lg:static lg:z-auto shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden transition-all duration-200 shadow-2xl lg:shadow-none"
-                                    >
-                                        <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-3">
-                                            <div className="flex items-center gap-2">
-                                                <ShieldCheck className="size-3.5 text-emerald-400" />
-                                                <span className="font-mono text-[10.5px] font-bold tracking-wide text-[var(--text-primary)]">
-                                                    RISK TERMINAL
-                                                </span>
-                                                <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1 font-mono text-[8.5px] text-[var(--text-muted)]">
-                                                    R
-                                                </span>
+                                    <>
+                                        <SidePaneResizeDivider
+                                            width={sidePaneWidths.risk}
+                                            paneLabel="Risk Terminal"
+                                            onChangeWidth={(w) => setSidePaneWidth('risk', w)}
+                                        />
+                                        <aside
+                                            data-testid="risk-drawer-panel"
+                                            style={isDesktop ? { width: sidePaneWidths.risk } : undefined}
+                                            className="fixed right-0 top-10 bottom-7 z-40 flex w-[348px] max-w-[95vw] lg:static lg:z-auto shrink-0 flex-col bg-[var(--bg-surface)] overflow-hidden shadow-2xl lg:shadow-none"
+                                        >
+                                            <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-3">
+                                                <div className="flex items-center gap-2">
+                                                    <ShieldCheck className="size-3.5 text-emerald-400" />
+                                                    <span className="font-mono text-[10.5px] font-bold tracking-wide text-[var(--text-primary)]">
+                                                        RISK TERMINAL
+                                                    </span>
+                                                    <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1 font-mono text-[8.5px] text-[var(--text-muted)]">
+                                                        R
+                                                    </span>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    data-testid="close-risk-drawer"
+                                                    onClick={() => setRiskDrawerOpen(false)}
+                                                    className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                                                    aria-label="Close Risk Drawer"
+                                                >
+                                                    <X className="size-3.5" />
+                                                </button>
                                             </div>
-                                            <button
-                                                type="button"
-                                                data-testid="close-risk-drawer"
-                                                onClick={() => setRiskDrawerOpen(false)}
-                                                className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-                                                aria-label="Close Risk Drawer"
-                                            >
-                                                <X className="size-3.5" />
-                                            </button>
-                                        </div>
-                                        <div className="flex-1 overflow-y-auto">
-                                            <RiskTerminal
-                                                selectedDrawing={selectedDrawing}
-                                                onUpdatePositionPrices={handleUpdatePositionPrices}
-                                                onSelectDrawingType={(type) => {
-                                                    if (topWorkspace !== 'CHART') setTopWorkspace('CHART');
-                                                    setActiveTool(type);
-                                                }}
-                                                onResetPosition={() => setSelectedDrawing(null)}
-                                                riskSettings={riskSettings}
-                                                onSettingsChange={handleRiskSettingsChange}
-                                            />
-                                        </div>
-                                    </aside>
+                                            <div className="flex-1 overflow-y-auto">
+                                                <RiskTerminal
+                                                    selectedDrawing={selectedDrawing}
+                                                    onUpdatePositionPrices={handleUpdatePositionPrices}
+                                                    onSelectDrawingType={(type) => {
+                                                        if (topWorkspace !== 'CHART') setTopWorkspace('CHART');
+                                                        setActiveTool(type);
+                                                    }}
+                                                    onResetPosition={() => setSelectedDrawing(null)}
+                                                    riskSettings={riskSettings}
+                                                    onSettingsChange={handleRiskSettingsChange}
+                                                />
+                                            </div>
+                                        </aside>
+                                    </>
                                 )}
 
                                 {/* Right Collapsible $10k Prop-Firm Order Ticket */}
                                 {orderTicketOpen && (
-                                    <aside
-                                        data-testid="simulator-order-aside"
-                                        className="fixed right-0 top-10 bottom-7 z-40 flex w-[348px] max-w-[95vw] lg:static lg:z-auto shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-y-auto shadow-2xl lg:shadow-none"
-                                    >
-                                        <SimulatorOrderTicket
-                                            marketPrice={displayedSpot}
-                                            timeframe={timeframe}
-                                            selectedDrawing={selectedDrawing}
-                                            replayActive={replayActive}
-                                            replayPaused={replayActive && !replayIsPlaying}
-                                            replayCursorMs={replayCursorMs}
-                                            replaySessionId={replaySessionId}
-                                            onOrderPlaced={(tab) => {
-                                                setTradingBottomTab(tab);
-                                                setTradingBottomOpen(true);
-                                            }}
-                                            onClose={() => setOrderTicketOpen(false)}
+                                    <>
+                                        <SidePaneResizeDivider
+                                            width={sidePaneWidths.simTrade}
+                                            paneLabel="Sim Trade"
+                                            onChangeWidth={(w) => setSidePaneWidth('simTrade', w)}
                                         />
-                                    </aside>
+                                        <aside
+                                            data-testid="simulator-order-aside"
+                                            style={isDesktop ? { width: sidePaneWidths.simTrade } : undefined}
+                                            className="fixed right-0 top-10 bottom-7 z-40 flex w-[348px] max-w-[95vw] lg:static lg:z-auto shrink-0 flex-col bg-[var(--bg-surface)] overflow-y-auto shadow-2xl lg:shadow-none"
+                                        >
+                                            <SimulatorOrderTicket
+                                                marketPrice={simulatorMarkPrice}
+                                                valuationQuote={valuationQuote}
+                                                timeframe={timeframe}
+                                                selectedDrawing={selectedDrawing}
+                                                replayActive={replayActive}
+                                                replayPaused={replayActive && !replayIsPlaying}
+                                                replayCursorMs={replayCursorMs}
+                                                replaySessionId={replaySessionId}
+                                                onClose={() => setOrderTicketOpen(false)}
+                                            />
+                                        </aside>
+                                    </>
                                 )}
 
                                 {/* Right Collapsible Jev Trading Analysis Assistant & Paper Risk Dock */}
                                 {jevDrawerOpen && isDesktop && (
-                                    <JevAssistantInspector
-                                        data={effectiveOptionsData}
-                                        marketFeed={marketFeed}
-                                        trueFlowSnapshot={activeTrueFlow}
-                                        netDrift={netDrift.data}
-                                        dteFilter={dteFilter}
-                                        dataMode={dataMode}
-                                        replayActive={replayActive}
-                                        replayPaused={replayActive && !replayIsPlaying}
-                                        replayBars={replayBars}
-                                        replayCursorMs={replayCursorMs}
-                                        replaySessionId={replaySessionId}
-                                        onOpenSimulatorTicket={() => setOrderTicketOpen(true)}
-                                        onClose={() => setJevDrawerOpen(false)}
-                                    />
+                                    <>
+                                        <SidePaneResizeDivider
+                                            width={sidePaneWidths.jev}
+                                            paneLabel="Jev Assistant"
+                                            onChangeWidth={(w) => setSidePaneWidth('jev', w)}
+                                        />
+                                        <JevAssistantInspector
+                                            data={effectiveOptionsData}
+                                            marketFeed={marketFeed}
+                                            trueFlowSnapshot={activeTrueFlow}
+                                            netDrift={netDrift.data}
+                                            dteFilter={dteFilter}
+                                            dataMode={dataMode}
+                                            replayActive={replayActive}
+                                            replayPaused={replayActive && !replayIsPlaying}
+                                            replayBars={replayBars}
+                                            replayCursorMs={replayCursorMs}
+                                            replaySessionId={replaySessionId}
+                                            valuationPrice={simulatorMarkPrice}
+                                            widthPx={sidePaneWidths.jev}
+                                            onOpenSimulatorTicket={() => setOrderTicketOpen(true)}
+                                            onClose={() => setJevDrawerOpen(false)}
+                                        />
+                                    </>
                                 )}
                             </div>
 
                             {/* Bottom Collapsible Prop-Firm Simulator Execution Drawer */}
                             <TradingBottomDrawer
-                                marketPrice={displayedSpot}
+                                marketPrice={simulatorMarkPrice}
+                                valuationQuote={valuationQuote}
                                 open={tradingBottomOpen}
+                                heightPx={tradingDrawerHeight}
+                                onChangeHeightPx={setTradingDrawerHeight}
                                 replayActive={replayActive}
                                 replayCursorMs={replayCursorMs}
                                 onToggleOpen={(nextOpen) => {

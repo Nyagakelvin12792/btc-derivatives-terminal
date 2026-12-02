@@ -32,11 +32,11 @@ export const DEFAULT_LOWER_STUDY_SETTINGS: LowerStudySettings = {
     style: {
         upColor: '#0ECB81',
         downColor: '#F6465D',
-        netLineColor: '#F0B90B',
+        netLineColor: '#38BDF8',
         opacityPct: 90,
         showZeroLine: true,
         showGapShading: true,
-        showPriceOverlay: true,
+        showPriceOverlay: false,
         showCallPutBreakdown: false,
     },
     visibility: {

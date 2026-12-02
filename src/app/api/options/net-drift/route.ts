@@ -10,7 +10,7 @@ import {
   normalizeLegacyDteQueryParam,
 } from '../../../../lib/deribit/dte-filter';
 import { buildIvWallSnapshotFromContract } from '../../../../lib/options/iv-walls';
-import { computeNetDrift } from '../../../../lib/options/net-drift';
+import { computeNetDrift, filterDeribitOptionTradesByDte } from '../../../../lib/options/net-drift';
 import {
   buildDemoTerrainDataContract,
   buildTerrainDataContract,
@@ -28,16 +28,26 @@ export async function GET(request: NextRequest) {
   const rawCount = Number(request.nextUrl.searchParams.get('count') ?? '2500');
   const count = Number.isInteger(rawCount) && rawCount >= 20 && rawCount <= 3000 ? rawCount : 2500;
 
-  const [trades, chainResult] = await Promise.all([
-    fetchDeribitOptionTrades(count, now.getTime()).catch(() => []),
+  let tradesFetchFailed = false;
+  const [rawTrades, chainResult] = await Promise.all([
+    fetchDeribitOptionTrades(count, now.getTime()).catch(() => {
+      tradesFetchFailed = true;
+      return [];
+    }),
     fetchDeribitOptionChain(now).catch(() => null),
   ]);
 
   let snapshot;
+  let allowedExpiries: Set<string> | undefined;
   if (chainResult) {
-    const filtered = filterDeribitOptionsByDte(chainResult.options, dteParam);
+    const filteredChain = filterDeribitOptionsByDte(chainResult.options, dteParam);
+    allowedExpiries = new Set(
+      filteredChain
+        .map((opt) => String(opt.expiryStr ?? '').toUpperCase())
+        .filter((s) => s.length > 0),
+    );
     const contract = buildTerrainDataContract({
-      options: filtered,
+      options: filteredChain,
       spotPrice: chainResult.spotPrice,
       now,
       dataMode: 'LIVE',
@@ -47,6 +57,8 @@ export async function GET(request: NextRequest) {
     const fallback = buildDemoTerrainDataContract(FALLBACK_SPOT_PRICE, now);
     snapshot = buildIvWallSnapshotFromContract(fallback, dteParam);
   }
+
+  const trades = filterDeribitOptionTradesByDte(rawTrades, dteParam, now, allowedExpiries);
 
   const summary = computeNetDrift(
     trades,
@@ -59,7 +71,11 @@ export async function GET(request: NextRequest) {
       lower1Sigma: snapshot.lower1Sigma,
     },
     dteParam,
-    now.toISOString()
+    now.toISOString(),
+    {
+      tradesUnavailable: tradesFetchFailed || rawTrades.length === 0,
+      unfilteredTradeCount: rawTrades.length,
+    },
   );
 
   return NextResponse.json(summary, {

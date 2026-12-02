@@ -1,4 +1,5 @@
 import type {
+    DriftConfirmationStatus,
     PropEvaluationState,
     PropSimulatorRootState,
     SimulatorExecutionMode,
@@ -14,6 +15,7 @@ export interface JournalFilterCriteria {
     ruleVersion?: string | 'ALL';
     executionMode?: SimulatorExecutionMode | 'ALL';
     sessionId?: string | 'ALL';
+    driftConfirmation?: DriftConfirmationStatus | 'ALL';
 }
 
 export interface SimulatorPerformanceSummary {
@@ -77,6 +79,13 @@ export function filterJournalEntries(
             return false;
         }
         if (filter.sessionId && filter.sessionId !== 'ALL' && (entry.sessionId ?? 'live-paper') !== filter.sessionId) {
+            return false;
+        }
+        if (
+            filter.driftConfirmation &&
+            filter.driftConfirmation !== 'ALL' &&
+            (entry.driftConfirmation ?? 'NONE') !== filter.driftConfirmation
+        ) {
             return false;
         }
         return true;

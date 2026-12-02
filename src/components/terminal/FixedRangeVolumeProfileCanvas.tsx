@@ -277,7 +277,7 @@ const FixedRangeVolumeProfileCanvas = forwardRef<FixedRangeVolumeProfileHandle, 
                     style: p.settings.vahStyle,
                     extendLeft: p.settings.extendLeft,
                     extendRight: p.settings.extendRight || p.settings.extendVaRight,
-                    label: 'VAH',
+                    label: 'FRVP VAH',
                 });
                 drawHorizontalLevelLine(ctx, series, {
                     ...common,
@@ -288,7 +288,7 @@ const FixedRangeVolumeProfileCanvas = forwardRef<FixedRangeVolumeProfileHandle, 
                     style: p.settings.valStyle,
                     extendLeft: p.settings.extendLeft,
                     extendRight: p.settings.extendRight || p.settings.extendVaRight,
-                    label: 'VAL',
+                    label: 'FRVP VAL',
                 });
                 drawHorizontalLevelLine(ctx, series, {
                     ...common,
@@ -299,7 +299,7 @@ const FixedRangeVolumeProfileCanvas = forwardRef<FixedRangeVolumeProfileHandle, 
                     style: p.settings.pocStyle,
                     extendLeft: p.settings.extendLeft || p.settings.extendPocLeft,
                     extendRight: p.settings.extendRight || p.settings.extendPocRight,
-                    label: 'POC',
+                    label: 'FRVP POC',
                 });
             }
         }, []);
@@ -323,6 +323,10 @@ const FixedRangeVolumeProfileCanvas = forwardRef<FixedRangeVolumeProfileHandle, 
         }, [draw]);
 
         useEffect(() => {
+            if (!props.visible) {
+                draw();
+                return;
+            }
             const frame = requestAnimationFrame(draw);
             return () => cancelAnimationFrame(frame);
         }, [
@@ -341,8 +345,10 @@ const FixedRangeVolumeProfileCanvas = forwardRef<FixedRangeVolumeProfileHandle, 
         return (
             <canvas
                 ref={canvasRef}
+                style={{ display: props.visible ? undefined : 'none' }}
                 className={props.className ?? 'pointer-events-none absolute inset-0 z-20 h-full w-full'}
                 data-testid="fixed-range-vp-bars"
+                data-frvp-visible={props.visible ? 'true' : 'false'}
                 aria-hidden="true"
             />
         );

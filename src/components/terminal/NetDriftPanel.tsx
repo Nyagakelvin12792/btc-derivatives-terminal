@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as Popover from '@radix-ui/react-popover';
-import { ChevronDown, Maximize2, ShieldCheck, ZoomIn } from 'lucide-react';
+import { BookOpen, ChevronDown, Maximize2, ShieldCheck, X, ZoomIn } from 'lucide-react';
 import type {
     NetDriftPoint,
     NetDriftSummaryV1,
@@ -163,6 +164,7 @@ export interface NetDriftPanelProps {
     upColor?: string;
     downColor?: string;
     netColor?: string;
+    showZeroLine?: boolean;
     showGapShading?: boolean;
     showPriceOverlay?: boolean;
     showCallPutBreakdown?: boolean;
@@ -266,8 +268,10 @@ export default function NetDriftPanel({
     replayCursorMs = null,
     upColor,
     downColor,
+    netColor = '#38BDF8',
+    showZeroLine = true,
     showGapShading = true,
-    showPriceOverlay = true,
+    showPriceOverlay = false,
     showCallPutBreakdown,
     onToggleCallPutBreakdown,
     onZoomToTimeWindow,
@@ -277,6 +281,19 @@ export default function NetDriftPanel({
     const [size, setSize] = useState<{ w: number; h: number }>({ w: 900, h: 160 });
     const [fitMode, setFitMode] = useState<'CHART_SYNC' | 'FIT_FLOW'>('CHART_SYNC');
     const [localShowLegs, setLocalShowLegs] = useState(false);
+    const [lessonOpen, setLessonOpen] = useState(false);
+
+    useEffect(() => {
+        if (!lessonOpen) return;
+        const onKey = (ev: KeyboardEvent) => {
+            if (ev.key === 'Escape') {
+                ev.preventDefault();
+                setLessonOpen(false);
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [lessonOpen]);
 
     const showLegs = showCallPutBreakdown ?? localShowLegs;
 
@@ -393,7 +410,7 @@ export default function NetDriftPanel({
         const mapTimeSecToX = (timeSec: number): number | null => {
             if (!useFitFlow && timeToX) {
                 const coord = timeToX(timeSec);
-                if (coord !== null && Number.isFinite(coord)) return coord;
+                return coord !== null && Number.isFinite(coord) ? coord : null;
             }
             return projectUtcTimestampToX(timeSec * 1000, fallbackFromSec, fallbackToSec, plotW, padLeft);
         };
@@ -403,7 +420,8 @@ export default function NetDriftPanel({
         for (const pt of permittedSeries) {
             const x = mapTimeSecToX(pt.timestampMs / 1000);
             if (x !== null && Number.isFinite(x)) {
-                mappedAll.push({ pt, x });
+                const prevX = mappedAll.length > 0 ? mappedAll[mappedAll.length - 1].x : -Infinity;
+                mappedAll.push({ pt, x: Math.max(prevX, x) });
             }
         }
         let firstVis = mappedAll.findIndex((item) => item.x >= -2);
@@ -467,8 +485,8 @@ export default function NetDriftPanel({
                 ctx.font = '500 10px Inter, sans-serif';
                 ctx.fillStyle = isLight ? '#64748B' : '#848E9C';
                 ctx.textAlign = 'left';
-                ctx.textBaseline = 'top';
-                ctx.fillText('Flow start', startX + 6, padTop + 6);
+                ctx.textBaseline = 'bottom';
+                ctx.fillText('Flow start', startX + 6, padTop + plotH - 4);
                 ctx.restore();
             }
         }
@@ -505,82 +523,46 @@ export default function NetDriftPanel({
         ctx.stroke();
         ctx.restore();
 
-        // Zero baseline
+        // Subtle zero reference line
         const yZero = Math.max(padTop, Math.min(padTop + plotH, yForVal(0)));
-        ctx.save();
-        ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.25)' : 'rgba(148, 163, 184, 0.28)';
-        ctx.setLineDash([3, 3]);
-        ctx.beginPath();
-        ctx.moveTo(0, yZero);
-        ctx.lineTo(plotW, yZero);
-        ctx.stroke();
-        ctx.restore();
+        if (showZeroLine) {
+            ctx.save();
+            ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.22)' : 'rgba(148, 163, 184, 0.24)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([3, 3]);
+            ctx.beginPath();
+            ctx.moveTo(0, Math.round(yZero) + 0.5);
+            ctx.lineTo(plotW, Math.round(yZero) + 0.5);
+            ctx.stroke();
+            ctx.restore();
+        }
 
         const bullStroke = upColor || (isLight ? '#059669' : '#0ECB81');
         const bearStroke = downColor || (isLight ? '#DC2626' : '#F6465D');
+        const singleDriftColor = netColor || (isLight ? '#0284C7' : '#38BDF8');
 
-        if (plottedPts.length >= 1) {
+        const covStatus = data?.coverageStatus ?? (permittedSeries.length > 0 ? 'MEASURED' : 'UNAVAILABLE');
+
+        if (plottedPts.length >= 1 && covStatus === 'MEASURED') {
             ctx.save();
             ctx.beginPath();
             ctx.rect(0, padTop, plotW, plotH);
             ctx.clip();
 
-            const traceNetPath = () => {
-                ctx.beginPath();
-                plottedPts.forEach(({ pt, x }, idx) => {
-                    const y = yForVal(pt.netDriftUsd);
-                    if (idx === 0) ctx.moveTo(x, y);
-                    else ctx.lineTo(x, y);
-                });
-            };
+            // Primary Net Drift single consistent readable line
+            ctx.beginPath();
+            plottedPts.forEach(({ pt, x }, idx) => {
+                const y = yForVal(pt.netDriftUsd);
+                if (idx === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            });
+            ctx.strokeStyle = singleDriftColor;
+            ctx.lineWidth = 2;
+            ctx.lineJoin = 'round';
+            ctx.lineCap = 'round';
+            ctx.stroke();
 
-            const traceAreaPath = () => {
-                ctx.beginPath();
-                ctx.moveTo(plottedPts[0].x, yZero);
-                for (const { pt, x } of plottedPts) {
-                    ctx.lineTo(x, yForVal(pt.netDriftUsd));
-                }
-                ctx.lineTo(plottedPts[plottedPts.length - 1].x, yZero);
-                ctx.closePath();
-            };
-
-            // Positive (bullish Net Drift) half above zero line
-            if (yZero > padTop) {
-                ctx.save();
-                ctx.beginPath();
-                ctx.rect(0, padTop, plotW, Math.max(0, yZero - padTop));
-                ctx.clip();
-                traceAreaPath();
-                ctx.fillStyle = isLight ? 'rgba(5, 150, 105, 0.16)' : 'rgba(14, 203, 129, 0.18)';
-                ctx.fill();
-                traceNetPath();
-                ctx.strokeStyle = bullStroke;
-                ctx.lineWidth = 2;
-                ctx.lineJoin = 'round';
-                ctx.lineCap = 'round';
-                ctx.stroke();
-                ctx.restore();
-            }
-
-            // Negative (bearish Net Drift) half below zero line
-            if (yZero < padTop + plotH) {
-                ctx.save();
-                ctx.beginPath();
-                ctx.rect(0, yZero, plotW, Math.max(0, padTop + plotH - yZero));
-                ctx.clip();
-                traceAreaPath();
-                ctx.fillStyle = isLight ? 'rgba(220, 38, 38, 0.16)' : 'rgba(246, 70, 93, 0.18)';
-                ctx.fill();
-                traceNetPath();
-                ctx.strokeStyle = bearStroke;
-                ctx.lineWidth = 2;
-                ctx.lineJoin = 'round';
-                ctx.lineCap = 'round';
-                ctx.stroke();
-                ctx.restore();
-            }
-
-            // Optional Call / Put breakdown lines ONLY when toggled by user (prevents parallel line clutter)
+            // Optional Call / Put breakdown lines ONLY when explicitly enabled in settings
             if (showLegs) {
                 const drawThinLeg = (getter: (p: NetDriftPoint) => number, col: string) => {
                     ctx.save();
@@ -607,13 +589,15 @@ export default function NetDriftPanel({
             ctx.fillStyle = isLight ? '#64748B' : '#848E9C';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(
+            const emptyMsg =
                 replayCursorMs !== null
-                    ? 'Historical Deribit prints unavailable in Replay mode'
-                    : 'No Deribit options prints in visible range — click Fit Flow or switch to 5m/15m',
-                plotW * 0.5,
-                padTop + plotH * 0.5,
-            );
+                    ? 'Historical Deribit option prints unavailable in Replay — manual trading remains available'
+                    : covStatus === 'NO_TRADES_IN_EXPIRY'
+                      ? `No Deribit options prints in ${data?.dteBucket ?? 'selected'} expiry filter (distinct from measured $0)`
+                      : covStatus === 'UNAVAILABLE'
+                        ? 'Options flow coverage unavailable — feed paused or no recent prints'
+                        : 'No Deribit options prints in visible range — click Fit Flow or switch timeframe';
+            ctx.fillText(emptyMsg, plotW * 0.5, padTop + plotH * 0.5);
             ctx.restore();
         }
 
@@ -695,9 +679,9 @@ export default function NetDriftPanel({
         ctx.fillText(formatUsdSigned(minVal), plotW + 8, bottomLabelY);
 
         const latestPt = plottedPts[plottedPts.length - 1]?.pt ?? permittedSeries[permittedSeries.length - 1] ?? null;
-        if (latestPt) {
+        if (latestPt && covStatus === 'MEASURED') {
             const ly = Math.max(padTop + 10, Math.min(padTop + plotH - 10, yForVal(latestPt.netDriftUsd)));
-            ctx.fillStyle = latestPt.netDriftUsd >= 0 ? bullStroke : bearStroke;
+            ctx.fillStyle = singleDriftColor;
             ctx.beginPath();
             ctx.roundRect(plotW + 4, ly - 9, Math.max(46, gutter - 8), 18, 3);
             ctx.fill();
@@ -738,11 +722,10 @@ export default function NetDriftPanel({
                 ctx.restore();
 
                 const pt = resolvedCrosshair.point;
-                if (pt) {
+                if (pt && covStatus === 'MEASURED') {
                     const ptX = mapTimeSecToX(pt.timestampMs / 1000);
                     if (ptX !== null && ptX >= 0 && ptX <= plotW) {
-                        const dotCol = pt.netDriftUsd >= 0 ? bullStroke : bearStroke;
-                        ctx.fillStyle = dotCol;
+                        ctx.fillStyle = singleDriftColor;
                         ctx.beginPath();
                         ctx.arc(ptX, yForVal(pt.netDriftUsd), 4, 0, Math.PI * 2);
                         ctx.fill();
@@ -761,9 +744,12 @@ export default function NetDriftPanel({
             }
         }
     }, [
+        data?.coverageStatus,
+        data?.dteBucket,
         downColor,
         fitMode,
         flowSpanSec,
+        netColor,
         normalizedPricePoints,
         permittedSeries,
         replayCursorMs,
@@ -773,6 +759,7 @@ export default function NetDriftPanel({
         showGapShading,
         showLegs,
         showPriceOverlay,
+        showZeroLine,
         size,
         theme,
         timeToX,
@@ -803,6 +790,16 @@ export default function NetDriftPanel({
     }
 
     const activePt = resolvedCrosshair.point;
+    const covStatus = data?.coverageStatus ?? (permittedSeries.length > 0 ? 'MEASURED' : 'UNAVAILABLE');
+    const spanLabel =
+        data?.sampleStartMs && data?.sampleEndMs
+            ? `${new Date(data.sampleStartMs).toISOString().slice(11, 16)}–${new Date(data.sampleEndMs).toISOString().slice(11, 16)} UTC (${data.windowMinutes}m)`
+            : 'No prints in window';
+    const dteLabel = data?.dteBucket ?? 'ALL';
+    const flow15mLabel =
+        data?.recent15mDriftUsd !== null && data?.recent15mDriftUsd !== undefined
+            ? `${formatUsdSigned(data.recent15mDriftUsd)} (${data.recent15mTradeCount}tr)`
+            : 'N/A';
 
     return (
         <div
@@ -810,8 +807,8 @@ export default function NetDriftPanel({
             data-crosshair-time={sharedCrosshairTimeSec ? String(sharedCrosshairTimeSec) : ''}
             className="relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-[var(--bg-canvas)] font-sans"
         >
-            {/* Compact Top-Right Price-vs-Drift Relation, Controls & Wall Verdicts */}
-            <div className="pointer-events-none absolute right-[76px] top-1.5 z-20 flex flex-wrap items-center justify-end gap-1.5 text-[11px]">
+            {/* Compact Top-Right Price-vs-Drift Relation, Telemetry, Controls & Read Net Drift Lesson */}
+            <div className="pointer-events-none absolute left-[296px] right-[76px] top-1.5 z-20 flex flex-wrap items-center justify-end gap-1.5 text-[11px]">
                 <div
                     data-testid="net-drift-crosshair-readout"
                     title={relation.detail}
@@ -821,7 +818,25 @@ export default function NetDriftPanel({
                         data-testid="net-drift-relation-badge"
                         className={`rounded border px-1.5 py-px text-[10.5px] font-semibold ${relationBadgeClass(relation.kind)}`}
                     >
-                        {relation.label}
+                        {covStatus === 'NO_TRADES_IN_EXPIRY'
+                            ? `No ${dteLabel} Trades`
+                            : covStatus === 'UNAVAILABLE'
+                              ? 'Coverage Unavailable'
+                              : relation.label}
+                    </span>
+                    <span className="text-[10.5px] text-[var(--text-secondary)]">
+                        Expiry: <b className="text-[var(--text-primary)]">{dteLabel}</b>
+                    </span>
+                    <span className="hidden lg:inline text-[10.5px] text-[var(--text-secondary)]" title="Actual options trade timestamp span">
+                        {spanLabel}
+                    </span>
+                    <span
+                        data-testid="net-drift-15m-flow"
+                        className={`text-[10.5px] font-medium ${
+                            (data?.recent15mDriftUsd ?? 0) >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'
+                        }`}
+                    >
+                        15m: {flow15mLabel}
                     </span>
                     {sharedCrosshairTimeSec !== null && (
                         <span className="text-[var(--text-secondary)]">
@@ -833,8 +848,8 @@ export default function NetDriftPanel({
                             {venueLabel}: ${resolvedCrosshair.price.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
                         </span>
                     )}
-                    <span className={`font-semibold ${(activePt?.netDriftUsd ?? 0) >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}`}>
-                        Net {activePt ? formatUsdSigned(activePt.netDriftUsd) : '—'}
+                    <span className={`font-semibold ${covStatus !== 'MEASURED' ? 'text-[var(--text-secondary)]' : 'text-[#38BDF8]'}`}>
+                        Net {covStatus === 'MEASURED' && activePt ? formatUsdSigned(activePt.netDriftUsd) : 'Unavailable'}
                     </span>
                     {showLegs && activePt && (
                         <>
@@ -846,6 +861,118 @@ export default function NetDriftPanel({
                         · {formatAgeLabel(resolvedCrosshair.ageMs)}
                     </span>
                 </div>
+
+                <button
+                    type="button"
+                    data-testid="read-net-drift-btn"
+                    aria-expanded={lessonOpen}
+                    onClick={() => setLessonOpen(true)}
+                    className={`pointer-events-auto inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors ${
+                        lessonOpen
+                            ? 'border-[#38BDF8] bg-sky-500/20 text-[#38BDF8]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/92 text-[var(--text-primary)] hover:border-[#38BDF8]/60'
+                    }`}
+                    title="Open interactive guide and worked example for reading Net Drift"
+                >
+                    <BookOpen className="size-3 text-[#38BDF8]" />
+                    <span>Read Net Drift</span>
+                </button>
+
+                {lessonOpen && typeof document !== 'undefined' && createPortal((
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label="Read Net Drift Live Flow Guide"
+                        data-testid="read-net-drift-lesson"
+                        onClick={() => setLessonOpen(false)}
+                        className="pointer-events-auto fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[1px]"
+                    >
+                        <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="max-h-[84vh] w-[540px] max-w-[95vw] overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 font-sans text-[12px] leading-relaxed text-[var(--text-primary)] shadow-2xl space-y-3"
+                        >
+                            <div className="flex items-start justify-between gap-2 border-b border-[var(--border-subtle)] pb-2">
+                                <div>
+                                    <h4 className="text-[14px] font-semibold">Read Net Drift · Live Flow Guide</h4>
+                                    <div className="mt-0.5 text-[11px] text-[var(--text-secondary)] tabular-nums">
+                                        Expiry: <b>{dteLabel}</b> · Span: <b>{spanLabel}</b> · 15m Flow: <b>{flow15mLabel}</b>
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    aria-label="Close Read Net Drift guide"
+                                    onClick={() => setLessonOpen(false)}
+                                    className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                                >
+                                    <X className="size-4" />
+                                </button>
+                            </div>
+
+                            <section className="space-y-1.5">
+                                <div className="text-[11px] font-bold uppercase tracking-wide text-[#38BDF8]">
+                                    1. How Signed Options Premium Moves Net Drift
+                                </div>
+                                <p className="text-[var(--text-secondary)]">
+                                    Net Drift tracks cumulative buyer-initiated minus seller-initiated options premium in <b>USD</b> ({`Call Drift − Put Drift`}) filtered strictly to your active expiry selection ({dteLabel}):
+                                </p>
+                                <div className="grid grid-cols-2 gap-2 text-[11px]">
+                                    <div className="rounded border border-emerald-500/35 bg-emerald-500/10 p-2">
+                                        <div className="font-semibold text-[var(--bull)]">Raises Net Drift (+)</div>
+                                        <ul className="mt-1 list-disc pl-4 space-y-0.5 text-[var(--text-primary)]">
+                                            <li>Call buying (+USD)</li>
+                                            <li>Put selling (+USD, subtracts negative Put Drift)</li>
+                                        </ul>
+                                    </div>
+                                    <div className="rounded border border-rose-500/35 bg-rose-500/10 p-2">
+                                        <div className="font-semibold text-[var(--bear)]">Lowers Net Drift (−)</div>
+                                        <ul className="mt-1 list-disc pl-4 space-y-0.5 text-[var(--text-primary)]">
+                                            <li>Call selling (−USD)</li>
+                                            <li>Put buying (−USD, adds positive Put Drift subtracted from Calls)</li>
+                                        </ul>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <section className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 tabular-nums">
+                                <div className="text-[11px] font-bold uppercase tracking-wide text-[var(--gold)]">
+                                    2. Worked Example (Cumulative Level vs. Recent 15m Slope)
+                                </div>
+                                <p className="text-[11.5px] text-[var(--text-secondary)]">
+                                    Suppose over the session:
+                                </p>
+                                <ul className="list-disc pl-4 text-[11.5px] space-y-0.5 text-[var(--text-primary)]">
+                                    <li>Call buyers pay <b>$120,000</b> and call sellers account for <b>$50,000</b> → Call Drift = <b>+$70,000</b>.</li>
+                                    <li>Put buyers pay <b>$80,000</b> and put sellers account for <b>$50,000</b> → Put Drift = <b>+$30,000</b>.</li>
+                                    <li>Cumulative <b>Net Drift = +$70,000 − (+$30,000) = +$40,000</b>.</li>
+                                    <li>If the same cumulative series stood at <b>+$70,000</b> 15 minutes earlier, the latest 15m interval contributed <b>−$30,000</b>: the cumulative line is still above zero while recent flow has turned down.</li>
+                                </ul>
+                                <p className="mt-1 text-[11px] text-amber-300/90">
+                                    <b>Flow limit / caveat:</b> Delta hedges against perp/spot positions and multi-leg packages (spreads, strangles, collars) can offset risk on other venues, so aggregate Net Drift confirms bias rather than proving unhedged directional intent.
+                                </p>
+                            </section>
+
+                            <section className="space-y-1.5">
+                                <div className="text-[11px] font-bold uppercase tracking-wide text-emerald-400">
+                                    3. Optional 15-Minute Entry Filter (Simulator Playbook)
+                                </div>
+                                <p className="text-[11.5px] text-[var(--text-secondary)]">
+                                    Step 1: Identify a price setup first (e.g. reclaim of <b>VAL</b> or rejection at <b>VAH</b>). Step 2: Check futures Delta / CVD at the level alongside signed options premium over the preceding 15 minutes, then tag the trade in the ticket to compare Drift-confirmed vs. unconfirmed expectancy in your Journal.
+                                </p>
+                                <div className="space-y-1.5 text-[11px]">
+                                    <div className="rounded border border-emerald-500/30 bg-emerald-500/10 p-2">
+                                        <b>Aligned Long Example:</b> Price sweeps and reclaims VAL with rising futures CVD (+420 BTC) and 15m Net Drift positive (e.g. +$180K from call buying / put overwriting) → <b>Confirmed Long</b>.
+                                    </div>
+                                    <div className="rounded border border-rose-500/30 bg-rose-500/10 p-2">
+                                        <b>Aligned Short Example:</b> Price probes VAH and fails back inside value with negative bar delta and 15m Net Drift negative (e.g. −$220K from put buying / call selling) → <b>Confirmed Short</b>.
+                                    </div>
+                                    <div className="rounded border border-amber-500/30 bg-amber-500/10 p-2">
+                                        <b>Disagreement / Pass Case:</b> Price reclaims VAL cleanly on futures, yet 15m Net Drift stays heavy negative (−$150K put buying). Because options flow disagrees, you may pass or wait rather than forcing the setup. Manual entries always remain enabled even in Replay when historical options prints are unavailable.
+                                    </div>
+                                </div>
+                            </section>
+                        </div>
+                    </div>
+                ), document.body)}
 
                 <button
                     type="button"

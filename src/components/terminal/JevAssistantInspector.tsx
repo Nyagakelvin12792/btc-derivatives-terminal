@@ -55,6 +55,8 @@ export interface JevAssistantInspectorProps {
     replayBars?: BinanceMarketBar[];
     replayCursorMs?: number;
     replaySessionId?: string;
+    valuationPrice?: number;
+    widthPx?: number;
     onOpenSimulatorTicket?: () => void;
     onClose: () => void;
 }
@@ -71,6 +73,8 @@ export default function JevAssistantInspector({
     replayBars,
     replayCursorMs,
     replaySessionId,
+    valuationPrice,
+    widthPx = 348,
     onOpenSimulatorTicket,
     onClose,
 }: JevAssistantInspectorProps) {
@@ -106,15 +110,17 @@ export default function JevAssistantInspector({
 
     const latestCandleClose = (replayActive ? replayBars?.at(-1)?.close : marketFeed.candles.at(-1)?.close) ?? 0;
     const spot =
-        replayActive && latestCandleClose > 0
-            ? latestCandleClose
-            : dataMode === 'LIVE' && marketFeed.ticker && marketFeed.ticker.lastPrice > 0
-              ? marketFeed.ticker.lastPrice
-              : dataMode === 'LIVE' && latestCandleClose > 0
-                ? latestCandleClose
-                : data.spotPrice > 0
-                  ? data.spotPrice
-                  : 68_000;
+        valuationPrice && Number.isFinite(valuationPrice) && valuationPrice > 0
+            ? valuationPrice
+            : replayActive && latestCandleClose > 0
+              ? latestCandleClose
+              : dataMode === 'LIVE' && marketFeed.ticker && marketFeed.ticker.lastPrice > 0
+                ? marketFeed.ticker.lastPrice
+                : dataMode === 'LIVE' && latestCandleClose > 0
+                  ? latestCandleClose
+                  : data.spotPrice > 0
+                    ? data.spotPrice
+                    : 68_000;
     const bars = useMemo<DemoMarketBar[]>(() => {
         if (replayActive && replayBars && replayBars.length >= 2) {
             return replayBars.slice(-120).map((b) => ({
@@ -378,7 +384,11 @@ export default function JevAssistantInspector({
     const macroUnavailable = replayActive || !macroHandoff;
 
     return (
-        <aside className="w-full lg:w-[348px] shrink-0 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] flex flex-col font-sans overflow-hidden">
+        <aside
+            data-testid="jev-assistant-aside"
+            style={{ '--jev-w': `${widthPx}px` } as React.CSSProperties}
+            className="w-full lg:w-[var(--jev-w)] shrink-0 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] flex flex-col font-sans overflow-hidden"
+        >
             {/* Header */}
             <div className="flex items-center justify-between px-3 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
                 <div className="flex items-center gap-2">

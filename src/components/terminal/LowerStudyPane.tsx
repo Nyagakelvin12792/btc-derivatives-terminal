@@ -510,7 +510,7 @@ export default function LowerStudyPane({
                                                         <span>Overlay BTC price line</span>
                                                         <input
                                                             type="checkbox"
-                                                            checked={studySettings.style.showPriceOverlay !== false}
+                                                            checked={Boolean(studySettings.style.showPriceOverlay)}
                                                             onChange={(e) =>
                                                                 onStudySettingsChange?.({
                                                                     ...studySettings,
@@ -580,6 +580,21 @@ export default function LowerStudyPane({
                                                     />
                                                 </label>
                                             </div>
+                                            {activeStudy === 'NET_DRIFT' && (
+                                                <label className="flex items-center justify-between rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-[12px]">
+                                                    <span>Net Drift Line</span>
+                                                    <input
+                                                        type="color"
+                                                        value={studySettings.style.netLineColor}
+                                                        onChange={(e) =>
+                                                            onStudySettingsChange?.({
+                                                                ...studySettings,
+                                                                style: { ...studySettings.style, netLineColor: e.target.value },
+                                                            })
+                                                        }
+                                                    />
+                                                </label>
+                                            )}
                                             <label className="block space-y-1 text-[12px] text-[var(--text-secondary)]">
                                                 <div className="flex justify-between">
                                                     <span>Opacity</span>
@@ -744,8 +759,9 @@ export default function LowerStudyPane({
                             upColor={studySettings.style.upColor}
                             downColor={studySettings.style.downColor}
                             netColor={studySettings.style.netLineColor}
+                            showZeroLine={studySettings.style.showZeroLine}
                             showGapShading={studySettings.style.showGapShading}
-                            showPriceOverlay={studySettings.style.showPriceOverlay !== false}
+                            showPriceOverlay={Boolean(studySettings.style.showPriceOverlay)}
                             showCallPutBreakdown={Boolean(studySettings.style.showCallPutBreakdown)}
                             onToggleCallPutBreakdown={() =>
                                 onStudySettingsChange?.({

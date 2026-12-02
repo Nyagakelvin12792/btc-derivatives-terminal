@@ -1,21 +1,27 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw, RotateCcw, Shield, X } from 'lucide-react';
+import { RefreshCw, RotateCcw, Shield, Volume2, VolumeX, X } from 'lucide-react';
 import {
     activeLossFloorUsd,
     computeAvailableRiskAndSize,
     computeMarkEquityUsd,
     PROP_FIRM_PRESET_10K,
+    type DriftConfirmationStatus,
+    type OrderSubmissionReceipt,
     type SimulatorOrderType,
     type SimulatorSide,
 } from '../../lib/simulator/prop-firm-engine';
+import { formatValuationSourceBadge, type SimulatorValuationQuote } from '../../lib/simulator/valuation-quote';
+import { playOrderConfirmationSound } from '../../lib/simulator/order-sound';
+import { useUx21Store } from '../../lib/dashboard/ux21-store';
 import { usePropSimulatorStore } from '../../lib/simulator/use-prop-simulator-store';
 import type { DrawingObject } from './drawing-model';
 import { isPositionType } from './drawing-model';
 
 export interface SimulatorOrderTicketProps {
     marketPrice: number;
+    valuationQuote?: SimulatorValuationQuote;
     timeframe: string;
     selectedDrawing: DrawingObject | null;
     ruleVersion?: string;
@@ -23,12 +29,13 @@ export interface SimulatorOrderTicketProps {
     replayPaused?: boolean;
     replayCursorMs?: number;
     replaySessionId?: string;
-    onOrderPlaced?: (tab: 'POSITIONS' | 'ORDERS') => void;
+    onOrderSubmitted?: (receipt: OrderSubmissionReceipt) => void;
     onClose?: () => void;
 }
 
 export default function SimulatorOrderTicket({
     marketPrice,
+    valuationQuote,
     timeframe,
     selectedDrawing,
     ruleVersion = 'AMT-GEX-SVAF-v1',
@@ -36,7 +43,7 @@ export default function SimulatorOrderTicket({
     replayPaused = false,
     replayCursorMs,
     replaySessionId,
-    onOrderPlaced,
+    onOrderSubmitted,
     onClose,
 }: SimulatorOrderTicketProps) {
     const activeEval = usePropSimulatorStore((s) => s.activeEvaluation);
@@ -44,6 +51,8 @@ export default function SimulatorOrderTicket({
     const placeOrder = usePropSimulatorStore((s) => s.placeOrder);
     const startNewEvaluation = usePropSimulatorStore((s) => s.startNewEvaluation);
     const clearError = usePropSimulatorStore((s) => s.clearError);
+    const orderSoundEnabled = useUx21Store((s) => s.orderSoundEnabled);
+    const setOrderSoundEnabled = useUx21Store((s) => s.setOrderSoundEnabled);
 
     const [side, setSide] = useState<SimulatorSide>('LONG');
     const [orderType, setOrderType] = useState<SimulatorOrderType>('MARKET');
@@ -53,8 +62,10 @@ export default function SimulatorOrderTicket({
     const [targetPrice, setTargetPrice] = useState<string>('');
     const [customQty, setCustomQty] = useState<string>('');
     const [bracketOnChart, setBracketOnChart] = useState<boolean>(true);
+    const [queuePausedReplayMarket, setQueuePausedReplayMarket] = useState<boolean>(true);
     const [amtEventTag, setAmtEventTag] = useState<string>('MANUAL');
     const [levelSourceTag, setLevelSourceTag] = useState<string>('NONE');
+    const [driftConfirmationTag, setDriftConfirmationTag] = useState<DriftConfirmationStatus>('NONE');
 
     const bracketRatios = useMemo(() => {
         if (timeframe === '1m') return { sl: 0.0025, tp: 0.005 };
@@ -136,7 +147,7 @@ export default function SimulatorOrderTicket({
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
         if (marketPrice <= 0) return;
-        placeOrder({
+        const receipt = placeOrder({
             orderType,
             side,
             quantityBtc: qtyToSubmit,
@@ -150,17 +161,21 @@ export default function SimulatorOrderTicket({
             sessionId: replayActive ? (replaySessionId ?? 'replay-default') : 'live-paper',
             timestampMs: replayActive && replayCursorMs !== undefined ? replayCursorMs : Date.now(),
             replayPaused: replayActive && replayPaused,
+            queueUntilNextTick:
+                replayActive && replayPaused && orderType === 'MARKET' ? queuePausedReplayMarket : false,
             amtContext: {
                 amtEventType: amtEventTag,
                 levelSource: levelSourceTag,
                 levelLabel: levelSourceTag === 'NONE' ? 'Manual Order' : levelSourceTag,
                 ruleVersion: amtEventTag === 'MANUAL' ? 'manual' : ruleVersion,
                 timeframe,
+                driftConfirmation: driftConfirmationTag,
             },
         });
-        if (!usePropSimulatorStore.getState().lastError) {
-            onOrderPlaced?.(orderType === 'MARKET' ? 'POSITIONS' : 'ORDERS');
+        if (orderSoundEnabled && receipt.status !== 'REJECTED') {
+            playOrderConfirmationSound();
         }
+        onOrderSubmitted?.(receipt);
     };
 
     const isLocked = activeEval.status !== 'ACTIVE';
@@ -178,20 +193,33 @@ export default function SimulatorOrderTicket({
                         #E{activeEval.evaluationNumber}
                     </span>
                 </div>
-                {onClose && (
+                <div className="flex items-center gap-1">
                     <button
                         type="button"
-                        onClick={onClose}
-                        aria-label="Close Order Ticket"
+                        data-testid="sim-order-sound-toggle"
+                        aria-label="Order confirmation sound"
+                        aria-pressed={orderSoundEnabled}
+                        onClick={() => setOrderSoundEnabled(!orderSoundEnabled)}
                         className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                        title={orderSoundEnabled ? 'Order confirmation chime ON' : 'Order confirmation chime muted'}
                     >
-                        <X className="h-4 w-4" />
+                        {orderSoundEnabled ? <Volume2 className="h-3.5 w-3.5 text-[var(--gold)]" /> : <VolumeX className="h-3.5 w-3.5" />}
                     </button>
-                )}
+                    {onClose && (
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            aria-label="Close Order Ticket"
+                            className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                        >
+                            <X className="h-4 w-4" />
+                        </button>
+                    )}
+                </div>
             </div>
 
             <div className="flex-1 overflow-y-auto p-3 space-y-3 font-sans text-[13px] tabular-nums">
-                {/* Account Status & Execution Mode */}
+                {/* Account Status & Valuation Provenance */}
                 <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                         <span
@@ -204,7 +232,9 @@ export default function SimulatorOrderTicket({
                         >
                             {replayActive
                                 ? replayPaused
-                                    ? 'REPLAY · INSTANT AT CURSOR'
+                                    ? queuePausedReplayMarket && orderType === 'MARKET'
+                                        ? 'REPLAY · PAUSED (QUEUE)'
+                                        : 'REPLAY · INSTANT AT CURSOR'
                                     : 'REPLAY ACTIVE'
                                 : 'LIVE PAPER'}
                         </span>
@@ -212,6 +242,23 @@ export default function SimulatorOrderTicket({
                             $10K Eval #{activeEval.evaluationNumber}
                         </span>
                     </div>
+                    {valuationQuote && (
+                        <div
+                            data-testid="sim-ticket-valuation-source"
+                            className="flex items-center justify-between gap-1 text-[10.5px] text-[var(--text-secondary)]"
+                        >
+                            <span className="truncate">
+                                Mark: <b className="text-[var(--text-primary)]">${valuationQuote.price.toFixed(1)}</b> · {formatValuationSourceBadge(valuationQuote)}
+                            </span>
+                            <span className="shrink-0 font-mono">
+                                {valuationQuote.stale ? (
+                                    <span className="rounded bg-amber-500/20 px-1 text-amber-300 font-semibold">STALE</span>
+                                ) : (
+                                    `${new Date(valuationQuote.timestampMs).toISOString().slice(11, 19)}Z`
+                                )}
+                            </span>
+                        </div>
+                    )}
                     <div className="flex items-center justify-between">
                         <span className="text-[12px] text-[var(--text-secondary)]">Account Equity</span>
                         <span className="text-sm font-bold">${equity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
@@ -349,6 +396,7 @@ export default function SimulatorOrderTicket({
                             <span className="text-[11px] text-[var(--text-secondary)]">Qty (BTC)</span>
                             <input
                                 type="number"
+                                data-testid="sim-qty-input"
                                 min="0.001"
                                 step="0.001"
                                 value={customQty}
@@ -364,6 +412,7 @@ export default function SimulatorOrderTicket({
                             <span className="text-[11px] text-[var(--text-secondary)]">Stop Loss ($)</span>
                             <input
                                 type="number"
+                                data-testid="sim-sl-input"
                                 step="0.1"
                                 value={stopPrice}
                                 placeholder={defaultStop.toFixed(1)}
@@ -375,6 +424,7 @@ export default function SimulatorOrderTicket({
                             <span className="text-[11px] text-[var(--text-secondary)]">Take Profit ($)</span>
                             <input
                                 type="number"
+                                data-testid="sim-tp-input"
                                 step="0.1"
                                 value={targetPrice}
                                 placeholder={bracketOnChart ? defaultTarget.toFixed(1) : 'Optional'}
@@ -394,6 +444,19 @@ export default function SimulatorOrderTicket({
                             className="accent-[var(--gold)]"
                         />
                     </label>
+
+                    {replayActive && replayPaused && orderType === 'MARKET' && (
+                        <label className="flex items-center justify-between rounded border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] cursor-pointer">
+                            <span className="text-amber-200">Queue for next replay event (when paused)</span>
+                            <input
+                                type="checkbox"
+                                data-testid="sim-queue-paused-replay-toggle"
+                                checked={queuePausedReplayMarket}
+                                onChange={(e) => setQueuePausedReplayMarket(e.target.checked)}
+                                className="accent-[var(--gold)]"
+                            />
+                        </label>
+                    )}
 
                     <div className="grid grid-cols-2 gap-2">
                         <label className="block">
@@ -428,6 +491,21 @@ export default function SimulatorOrderTicket({
                             </select>
                         </label>
                     </div>
+
+                    <label className="block">
+                        <span className="text-[11px] text-[var(--text-secondary)]">15m Net Drift Confirmation Tag</span>
+                        <select
+                            data-testid="sim-drift-confirmation-select"
+                            value={driftConfirmationTag}
+                            onChange={(e) => setDriftConfirmationTag(e.target.value as DriftConfirmationStatus)}
+                            className="mt-1 h-8 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 text-[11px]"
+                        >
+                            <option value="NONE">Untagged / Standalone</option>
+                            <option value="ALIGNED">Drift Aligned (15m Options Flow Confirms)</option>
+                            <option value="DISAGREES">Drift Disagrees (Counter-Flow / Divergence)</option>
+                            <option value="UNAVAILABLE">Options Flow Unavailable</option>
+                        </select>
+                    </label>
 
                     <div className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2 text-[11px] text-[var(--text-secondary)]">
                         <div className="flex justify-between text-[var(--text-primary)]">

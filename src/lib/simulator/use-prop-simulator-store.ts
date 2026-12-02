@@ -12,6 +12,7 @@ import {
     startNewEvaluation,
     updateOpenPositionBrackets,
     updateWorkingOrderLevels,
+    type OrderSubmissionReceipt,
     type PropSimulatorRootState,
     type SimulatorExecutionMode,
     type SimulatorOrderType,
@@ -24,6 +25,7 @@ const JOURNAL_RESET_FLAG_KEY = 'btc-terminal-journal-reset-v2';
 
 export interface PropSimulatorStoreState extends PropSimulatorRootState {
     lastError: string | null;
+    lastReceipt: OrderSubmissionReceipt | null;
     placeOrder: (params: {
         orderType: SimulatorOrderType;
         side: SimulatorSide;
@@ -41,7 +43,8 @@ export interface PropSimulatorStoreState extends PropSimulatorRootState {
         sessionId?: string;
         replayPaused?: boolean;
         queueUntilNextTick?: boolean;
-    }) => void;
+    }) => OrderSubmissionReceipt;
+    dismissReceipt: () => void;
     cancelOrder: (orderId: string) => void;
     closePosition: (positionId: string, marketPrice: number, quantityBtc?: number, timestampMs?: number) => void;
     updatePositionBrackets: (positionId: string, brackets: { stopPrice?: number | null; targetPrice?: number | null }) => void;
@@ -55,6 +58,7 @@ export interface PropSimulatorStoreState extends PropSimulatorRootState {
         highPrice?: number,
         timestampMs?: number,
         options?: {
+            barOpenTimeMs?: number;
             executionMode?: SimulatorExecutionMode;
             sessionId?: string;
             eventKey?: string;
@@ -72,7 +76,9 @@ export const usePropSimulatorStore = create<PropSimulatorStoreState>()(
         (set) => ({
             ...createInitialPropSimulatorRoot(0),
             lastError: null,
-            placeOrder: (params) =>
+            lastReceipt: null,
+            placeOrder: (params) => {
+                let emittedReceipt!: OrderSubmissionReceipt;
                 set((state) => {
                     const result = placeSimulatorOrder(
                         {
@@ -82,11 +88,16 @@ export const usePropSimulatorStore = create<PropSimulatorStoreState>()(
                         },
                         { ...params, timestampMs: params.timestampMs ?? Date.now() },
                     );
+                    emittedReceipt = result.receipt;
                     return {
                         ...result.state,
                         lastError: result.error ?? null,
+                        lastReceipt: result.receipt,
                     };
-                }),
+                });
+                return emittedReceipt;
+            },
+            dismissReceipt: () => set({ lastReceipt: null }),
             cancelOrder: (orderId) =>
                 set((state) => ({
                     ...cancelWorkingOrder(
@@ -153,6 +164,7 @@ export const usePropSimulatorStore = create<PropSimulatorStoreState>()(
                             lowPrice,
                             highPrice,
                             timestampMs: timestampMs ?? Date.now(),
+                            barOpenTimeMs: options?.barOpenTimeMs,
                             executionMode: options?.executionMode,
                             sessionId: options?.sessionId,
                             eventKey: options?.eventKey,

@@ -25,13 +25,31 @@ export type SimulatorSide = 'LONG' | 'SHORT';
 export type SimulatorExecutionMode = 'LIVE_PAPER' | 'REPLAY';
 export type SimulatorFillAssumption = 'TRADE_SEQUENCE' | 'NEXT_BAR_OPEN' | 'STOP_FIRST_CONSERVATIVE';
 
+export type DriftConfirmationStatus = 'NONE' | 'ALIGNED' | 'DISAGREES' | 'UNAVAILABLE';
+
 export interface TradeAmtContext {
     amtEventType?: string;
     levelSource?: string;
     levelLabel?: string;
     ruleVersion?: string;
     timeframe?: string;
+    driftConfirmation?: DriftConfirmationStatus;
     note?: string;
+}
+
+export interface OrderSubmissionReceipt {
+    id: string;
+    status: 'FILLED' | 'WORKING' | 'QUEUED' | 'REJECTED';
+    side: SimulatorSide;
+    orderType: SimulatorOrderType;
+    quantityBtc: number;
+    price: number | null;
+    executionMode: SimulatorExecutionMode;
+    sessionId: string;
+    positionId?: string;
+    orderId?: string;
+    reason?: string;
+    timestampMs: number;
 }
 
 export interface SimulatorPosition {
@@ -114,6 +132,7 @@ export interface SimulatorJournalEntry {
     executionMode?: SimulatorExecutionMode;
     sessionId?: string;
     fillAssumption?: SimulatorFillAssumption;
+    driftConfirmation?: DriftConfirmationStatus;
     note: string;
 }
 
@@ -537,6 +556,7 @@ function closePositionInternal(
                         executionMode: pos.executionMode ?? 'LIVE_PAPER',
                         sessionId: pos.sessionId,
                         fillAssumption: params.fillAssumption ?? pos.fillAssumption,
+                        driftConfirmation: pos.amtContext?.driftConfirmation ?? 'NONE',
                         note: pos.amtContext?.note ?? '',
                     },
                 ],
@@ -574,23 +594,41 @@ export function placeSimulatorOrder(
         replayPaused?: boolean;
         queueUntilNextTick?: boolean;
     },
-): { state: PropSimulatorRootState; error?: string } {
+): { state: PropSimulatorRootState; error?: string; receipt: OrderSubmissionReceipt } {
     const evalState = root.activeEvaluation;
+    const nowMs = params.timestampMs ?? Date.now();
+    const executionMode: SimulatorExecutionMode = params.executionMode ?? 'LIVE_PAPER';
+    const sessionId = params.sessionId ?? (executionMode === 'REPLAY' ? 'replay-default' : 'live-paper');
+    const makeRejectedReceipt = (reason: string): OrderSubmissionReceipt => ({
+        id: `rcpt-rej-${root.idSeq}-${Math.round(nowMs)}`,
+        status: 'REJECTED',
+        side: params.side,
+        orderType: params.orderType,
+        quantityBtc: Number.isFinite(params.quantityBtc) ? params.quantityBtc : 0,
+        price: null,
+        executionMode,
+        sessionId,
+        reason,
+        timestampMs: nowMs,
+    });
+
     if (evalState.status !== 'ACTIVE') {
-        return { state: root, error: `Evaluation is locked (${evalState.status}). Start a new evaluation.` };
+        const error = `Evaluation is locked (${evalState.status}). Start a new evaluation.`;
+        return { state: root, error, receipt: makeRejectedReceipt(error) };
     }
     if (params.eventKey && evalState.processedEventKeys.includes(params.eventKey)) {
-        return { state: root };
+        return {
+            state: root,
+            receipt: makeRejectedReceipt('Duplicate order event suppressed.'),
+        };
     }
 
     const qty = roundBtc(params.quantityBtc);
     if (!Number.isFinite(qty) || qty <= 0) {
-        return { state: root, error: 'Order quantity must be positive.' };
+        const error = 'Order quantity must be positive.';
+        return { state: root, error, receipt: makeRejectedReceipt(error) };
     }
 
-    const nowMs = params.timestampMs ?? Date.now();
-    const executionMode: SimulatorExecutionMode = params.executionMode ?? 'LIVE_PAPER';
-    const sessionId = params.sessionId ?? (executionMode === 'REPLAY' ? 'replay-default' : 'live-paper');
     let curRoot = root;
     curRoot = {
         ...curRoot,
@@ -606,7 +644,8 @@ export function placeSimulatorOrder(
                 ? params.marketPrice
                 : params.limitOrStopPrice ?? params.marketPrice;
         if (!Number.isFinite(trigger) || trigger <= 0) {
-            return { state: curRoot, error: 'Trigger price must be positive.' };
+            const error = 'Trigger price must be positive.';
+            return { state: curRoot, error, receipt: makeRejectedReceipt(error) };
         }
         let orderId: string;
         [curRoot, orderId] = nextId(curRoot, 'ord');
@@ -627,6 +666,7 @@ export function placeSimulatorOrder(
             createdAtMs: nowMs,
             eventKey: params.eventKey,
         };
+        const status: OrderSubmissionReceipt['status'] = queueWhilePausedReplay ? 'QUEUED' : 'WORKING';
         return {
             state: {
                 ...curRoot,
@@ -635,6 +675,18 @@ export function placeSimulatorOrder(
                     workingOrders: [...curRoot.activeEvaluation.workingOrders, order],
                     processedEventKeys: recordEventKey(curRoot.activeEvaluation.processedEventKeys, params.eventKey),
                 },
+            },
+            receipt: {
+                id: `rcpt-${orderId}`,
+                status,
+                side: params.side,
+                orderType: params.orderType,
+                quantityBtc: qty,
+                price: queueWhilePausedReplay ? null : trigger,
+                executionMode,
+                sessionId,
+                orderId,
+                timestampMs: nowMs,
             },
         };
     }
@@ -702,7 +754,22 @@ export function placeSimulatorOrder(
     if (computeMarkEquityUsd(curRoot.activeEvaluation, params.marketPrice) <= activeLossFloorUsd(curRoot.activeEvaluation)) {
         curRoot = applyBreachLiquidation(curRoot, params.marketPrice, nowMs);
     }
-    return { state: curRoot };
+    return {
+        state: curRoot,
+        receipt: {
+            id: `rcpt-${posId}`,
+            status: 'FILLED',
+            side: params.side,
+            orderType: 'MARKET',
+            quantityBtc: qty,
+            price: fillPrice,
+            executionMode,
+            sessionId,
+            positionId: posId,
+            orderId: `mkt-${posId}`,
+            timestampMs: nowMs,
+        },
+    };
 }
 
 export function cancelWorkingOrder(root: PropSimulatorRootState, orderId: string): PropSimulatorRootState {
@@ -747,6 +814,7 @@ export function evaluateMarketPriceTick(
         lowPrice?: number;
         highPrice?: number;
         timestampMs: number;
+        barOpenTimeMs?: number;
         eventKey?: string;
         executionMode?: SimulatorExecutionMode;
         sessionId?: string;
@@ -975,16 +1043,24 @@ export function evaluateMarketPriceTick(
     }
 
     // Bar-range evaluation (LIVE_PAPER or BAR_ONLY REPLAY): conservative Stop-First on dual-touch bars
-    const low = Math.min(params.price, params.lowPrice ?? params.price);
-    const high = Math.max(params.price, params.highPrice ?? params.price);
+    const rawLow = Math.min(params.price, params.lowPrice ?? params.price);
+    const rawHigh = Math.max(params.price, params.highPrice ?? params.price);
 
-    // 1. Touch breach check FIRST across tick/wick range [low, high] for matching positions only
+    // 1. Touch breach check FIRST — never apply pre-entry bar high/low excursions to newly opened positions
     if (matchingPosCount > 0) {
-        const eqAtLow = computeMarkEquityUsd(curRoot.activeEvaluation, low, targetMode);
-        const eqAtHigh = computeMarkEquityUsd(curRoot.activeEvaluation, high, targetMode);
+        const rangeEligibleExists = curRoot.activeEvaluation.openPositions.some(
+            (pos) =>
+                matchesPosition(pos) &&
+                pos.openedAtMs < params.timestampMs &&
+                (params.barOpenTimeMs === undefined || params.barOpenTimeMs >= pos.openedAtMs),
+        );
+        const touchLow = rangeEligibleExists ? rawLow : params.price;
+        const touchHigh = rangeEligibleExists ? rawHigh : params.price;
+        const eqAtLow = computeMarkEquityUsd(curRoot.activeEvaluation, touchLow, targetMode);
+        const eqAtHigh = computeMarkEquityUsd(curRoot.activeEvaluation, touchHigh, targetMode);
         const activeFloor = activeLossFloorUsd(curRoot.activeEvaluation);
         if (eqAtLow <= activeFloor || eqAtHigh <= activeFloor) {
-            const breachPrice = eqAtLow <= eqAtHigh ? low : high;
+            const breachPrice = eqAtLow <= eqAtHigh ? touchLow : touchHigh;
             return applyBreachLiquidation(curRoot, breachPrice, params.timestampMs);
         }
     }
@@ -1007,16 +1083,20 @@ export function evaluateMarketPriceTick(
             remainingOrders.push(order);
             continue;
         }
+        const canUseBarRangeForOrder =
+            params.barOpenTimeMs === undefined || params.barOpenTimeMs >= order.createdAtMs;
+        const effLow = canUseBarRangeForOrder ? rawLow : params.price;
+        const effHigh = canUseBarRangeForOrder ? rawHigh : params.price;
         const triggered =
             order.orderType === 'MARKET'
                 ? true
                 : order.orderType === 'LIMIT'
                   ? order.side === 'LONG'
-                      ? low <= order.limitOrStopPrice
-                      : high >= order.limitOrStopPrice
+                      ? effLow <= order.limitOrStopPrice
+                      : effHigh >= order.limitOrStopPrice
                   : order.side === 'LONG'
-                    ? high >= order.limitOrStopPrice
-                    : low <= order.limitOrStopPrice;
+                    ? effHigh >= order.limitOrStopPrice
+                    : effLow <= order.limitOrStopPrice;
 
         if (!triggered) {
             remainingOrders.push(order);
@@ -1039,13 +1119,17 @@ export function evaluateMarketPriceTick(
         },
     };
 
-    // 4. Evaluate Stop-Loss / Take-Profit exits conservatively (Stop checked first if same bar hits both)
+    // 4. Evaluate Stop-Loss / Take-Profit exits conservatively (only against newly eligible price events)
     for (const pos of [...curRoot.activeEvaluation.openPositions]) {
-        if (!matchesPosition(pos)) continue;
+        if (!matchesPosition(pos) || pos.openedAtMs >= params.timestampMs) continue;
+        const canUseBarRangeForPos =
+            params.barOpenTimeMs === undefined || params.barOpenTimeMs >= pos.openedAtMs;
+        const posLow = canUseBarRangeForPos ? rawLow : params.price;
+        const posHigh = canUseBarRangeForPos ? rawHigh : params.price;
         const exitAssumption: SimulatorFillAssumption | undefined =
             targetMode === 'REPLAY' ? 'STOP_FIRST_CONSERVATIVE' : undefined;
         const hitStop =
-            pos.stopPrice !== null && (pos.side === 'LONG' ? low <= pos.stopPrice : high >= pos.stopPrice);
+            pos.stopPrice !== null && (pos.side === 'LONG' ? posLow <= pos.stopPrice : posHigh >= pos.stopPrice);
         if (hitStop && pos.stopPrice !== null) {
             curRoot = closePositionInternal(curRoot, {
                 positionId: pos.id,
@@ -1061,7 +1145,7 @@ export function evaluateMarketPriceTick(
             continue;
         }
         const hitTarget =
-            pos.targetPrice !== null && (pos.side === 'LONG' ? high >= pos.targetPrice : low <= pos.targetPrice);
+            pos.targetPrice !== null && (pos.side === 'LONG' ? posHigh >= pos.targetPrice : posLow <= pos.targetPrice);
         if (hitTarget && pos.targetPrice !== null) {
             curRoot = closePositionInternal(curRoot, {
                 positionId: pos.id,

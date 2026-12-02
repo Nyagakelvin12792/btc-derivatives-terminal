@@ -1,11 +1,13 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import {
     computeUnrealizedPnlUsd,
+    type DriftConfirmationStatus,
     type SimulatorExecutionMode,
 } from '../../lib/simulator/prop-firm-engine';
+import { formatValuationSourceBadge, type SimulatorValuationQuote } from '../../lib/simulator/valuation-quote';
 import { collectAllJournalEntries, filterJournalEntries } from '../../lib/simulator/simulator-analytics';
 import { usePropSimulatorStore } from '../../lib/simulator/use-prop-simulator-store';
 
@@ -13,20 +15,26 @@ export type TradingBottomTab = 'POSITIONS' | 'ORDERS' | 'FILLS' | 'HISTORY' | 'J
 
 export interface TradingBottomDrawerProps {
     marketPrice: number;
+    valuationQuote?: SimulatorValuationQuote;
     open: boolean;
     onToggleOpen: (open: boolean) => void;
     activeTab: TradingBottomTab;
     onSelectTab: (tab: TradingBottomTab) => void;
+    heightPx?: number;
+    onChangeHeightPx?: (height: number) => void;
     replayActive?: boolean;
     replayCursorMs?: number;
 }
 
 export default function TradingBottomDrawer({
     marketPrice,
+    valuationQuote,
     open,
     onToggleOpen,
     activeTab,
     onSelectTab,
+    heightPx = 220,
+    onChangeHeightPx,
     replayActive = false,
     replayCursorMs,
 }: TradingBottomDrawerProps) {
@@ -45,6 +53,8 @@ export default function TradingBottomDrawer({
     const [tfFilter, setTfFilter] = useState<string>('ALL');
     const [modeFilter, setModeFilter] = useState<'ALL' | SimulatorExecutionMode>('ALL');
     const [sessionFilter, setSessionFilter] = useState<string>('ALL');
+    const [driftFilter, setDriftFilter] = useState<'ALL' | DriftConfirmationStatus>('ALL');
+    const dragHeightRef = useRef<{ startY: number; startH: number } | null>(null);
 
     const allJournal = useMemo(
         () => collectAllJournalEntries({ activeEvaluation, archivedEvaluations, idSeq }),
@@ -68,8 +78,9 @@ export default function TradingBottomDrawer({
                 timeframe: tfFilter,
                 executionMode: modeFilter,
                 sessionId: sessionFilter,
+                driftConfirmation: driftFilter,
             }),
-        [allJournal, amtFilter, dirFilter, levelFilter, modeFilter, sessionFilter, tfFilter],
+        [allJournal, amtFilter, dirFilter, driftFilter, levelFilter, modeFilter, sessionFilter, tfFilter],
     );
 
     const activeExecutionMode: SimulatorExecutionMode = replayActive ? 'REPLAY' : 'LIVE_PAPER';
@@ -96,12 +107,64 @@ export default function TradingBottomDrawer({
         { id: 'JOURNAL', label: 'Journal', count: allJournal.length },
     ];
 
+    if (!open) {
+        return null;
+    }
+
+    const beginDrawerResize = (event: React.PointerEvent<HTMLDivElement>) => {
+        if (!onChangeHeightPx || event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        dragHeightRef.current = { startY: event.clientY, startH: heightPx };
+        const onMove = (moveEv: PointerEvent) => {
+            const st = dragHeightRef.current;
+            if (!st) return;
+            const deltaY = st.startY - moveEv.clientY;
+            onChangeHeightPx(Math.max(140, Math.min(420, Math.round(st.startH + deltaY))));
+        };
+        const onUp = () => {
+            dragHeightRef.current = null;
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+    };
+
+    const handleDrawerResizeKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
+        if (!onChangeHeightPx) return;
+        if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            onChangeHeightPx(Math.min(420, heightPx + 20));
+        } else if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            onChangeHeightPx(Math.max(140, heightPx - 20));
+        }
+    };
+
     return (
         <section
             data-testid="trading-bottom-drawer"
-            className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+            style={{ height: heightPx }}
+            className="flex shrink-0 flex-col border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
         >
-            <div className="flex h-9 items-center justify-between gap-2 px-2">
+            <div
+                role="separator"
+                tabIndex={0}
+                aria-orientation="horizontal"
+                aria-label="Resize trading panel height"
+                aria-valuemin={140}
+                aria-valuemax={420}
+                aria-valuenow={heightPx}
+                data-testid="trading-drawer-resize-handle"
+                onPointerDown={beginDrawerResize}
+                onKeyDown={handleDrawerResizeKey}
+                className="relative h-[3px] w-full shrink-0 cursor-row-resize bg-transparent hover:bg-[var(--gold)]/35 focus-visible:bg-[var(--gold)]/50 focus-visible:outline-none"
+                title="Drag or press ArrowUp/ArrowDown to resize trading panel"
+            />
+            <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-2">
                 <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
                     {tabs.map((tab) => {
                         const selected = open && activeTab === tab.id;
@@ -130,6 +193,22 @@ export default function TradingBottomDrawer({
                             </button>
                         );
                     })}
+                    {valuationQuote && (
+                        <span
+                            data-testid="trading-drawer-valuation-badge"
+                            className="ml-1 hidden md:inline-flex shrink-0 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] tabular-nums"
+                        >
+                            <span>Mark ${valuationQuote.price.toFixed(1)}</span>
+                            <span>· {formatValuationSourceBadge(valuationQuote)}</span>
+                            <span className="font-mono">
+                                {valuationQuote.stale ? (
+                                    <span className="text-amber-300 font-semibold">STALE</span>
+                                ) : (
+                                    `${new Date(valuationQuote.timestampMs).toISOString().slice(11, 19)}Z`
+                                )}
+                            </span>
+                        </span>
+                    )}
                 </div>
                     <button
                         type="button"
@@ -163,7 +242,7 @@ export default function TradingBottomDrawer({
                 </div>
 
             {open && (
-                <div className="max-h-[26vh] min-h-[120px] overflow-auto border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-[13px] tabular-nums">
+                <div className="min-h-0 flex-1 overflow-auto border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-[13px] tabular-nums">
                     {activeTab === 'POSITIONS' && (
                         visibleOpenPositions.length === 0 ? (
                             <div className="py-4 text-center text-[12px] text-[var(--text-secondary)]">No open simulated positions in {replayActive ? 'Replay' : 'Live Paper'}.</div>
@@ -423,6 +502,18 @@ export default function TradingBottomDrawer({
                                         </option>
                                     ))}
                                 </select>
+                                <select
+                                    aria-label="Filter journal by Net Drift confirmation"
+                                    value={driftFilter}
+                                    onChange={(e) => setDriftFilter(e.target.value as 'ALL' | DriftConfirmationStatus)}
+                                    className="h-7 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[11px]"
+                                >
+                                    <option value="ALL">All Drift Tags</option>
+                                    <option value="ALIGNED">Drift Aligned</option>
+                                    <option value="DISAGREES">Drift Disagrees</option>
+                                    <option value="UNAVAILABLE">Options Unavailable</option>
+                                    <option value="NONE">Untagged</option>
+                                </select>
                             </div>
                             {filteredJournal.length === 0 ? (
                                 <div className="py-3 text-center text-[12px] text-[var(--text-secondary)]">No matching trade journal entries.</div>
@@ -432,7 +523,7 @@ export default function TradingBottomDrawer({
                                         <tr>
                                             <th className="py-1">Dir / TF</th>
                                             <th>Mode / Session</th>
-                                            <th>AMT Event · Level</th>
+                                            <th>AMT Event · Drift</th>
                                             <th>Entry → Exit</th>
                                             <th>Net PnL (R)</th>
                                             <th>Rule v</th>
@@ -449,7 +540,20 @@ export default function TradingBottomDrawer({
                                                     </span>
                                                     <span className="ml-1 text-[var(--text-muted)]">{j.sessionId ?? 'live-paper'}</span>
                                                 </td>
-                                                <td>{j.amtEventType} ({j.levelSource})</td>
+                                                <td>
+                                                    <span>{j.amtEventType} ({j.levelSource})</span>
+                                                    {j.driftConfirmation && j.driftConfirmation !== 'NONE' && (
+                                                        <span className={`ml-1.5 rounded px-1 py-0.5 text-[10px] font-medium ${
+                                                            j.driftConfirmation === 'ALIGNED'
+                                                                ? 'bg-emerald-500/15 text-[var(--bull)]'
+                                                                : j.driftConfirmation === 'DISAGREES'
+                                                                  ? 'bg-amber-500/15 text-amber-300'
+                                                                  : 'bg-[var(--bg-elevated)] text-[var(--text-muted)]'
+                                                        }`}>
+                                                            {j.driftConfirmation}
+                                                        </span>
+                                                    )}
+                                                </td>
                                                 <td>${j.entryPrice.toFixed(1)} → ${j.exitPrice.toFixed(1)}</td>
                                                 <td className={j.netPnlUsd >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}>
                                                     ${j.netPnlUsd.toFixed(2)} {j.realizedR !== null ? `(${j.realizedR}R)` : ''}

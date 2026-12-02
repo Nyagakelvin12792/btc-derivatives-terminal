@@ -46,6 +46,18 @@ import type { StrategyTradeMarker } from '../strategy/backtest-runner';
 export type TerminalThemeMode = 'dark' | 'light';
 export type TopWorkspaceTab = 'CHART' | 'OPTIONS_3D' | 'MACRO' | 'SIMULATOR';
 export type IndicatorSettingsModalKind = 'VP' | 'DELTA' | 'TPO' | 'AVWAP' | 'POSITION' | 'SESSIONS' | null;
+export type PersistedTradingTab = 'POSITIONS' | 'ORDERS' | 'FILLS' | 'HISTORY' | 'JOURNAL';
+
+export interface SidePaneWidths {
+    simTrade: number;
+    jev: number;
+    risk: number;
+}
+
+export interface HiddenToolsSnapshot {
+    studyPaneOpen: boolean;
+    studyPaneHeight: number | null;
+}
 
 export interface SavedRiskPosition {
     drawingId: string;
@@ -116,6 +128,14 @@ export interface Ux21StoreState {
     amtDeltaSettings: AmtDeltaSettings;
     savedRiskPosition: SavedRiskPosition | null;
     strategyMarkers: StrategyTradeMarker[];
+    orderSoundEnabled: boolean;
+    tradingDrawerOpen: boolean;
+    tradingDrawerTab: PersistedTradingTab;
+    tradingDrawerHeight: number;
+    sidePaneWidths: SidePaneWidths;
+    showBarCloseCountdown: boolean;
+    chartToolsHidden: boolean;
+    hiddenToolsSnapshot: HiddenToolsSnapshot | null;
 
     setTheme: (theme: TerminalThemeMode) => void;
     toggleTheme: () => void;
@@ -132,6 +152,13 @@ export interface Ux21StoreState {
     setJevDrawerOpen: (open: boolean) => void;
     setRiskDrawerOpen: (open: boolean) => void;
     toggleRiskDrawer: () => void;
+    setOrderSoundEnabled: (enabled: boolean) => void;
+    setTradingDrawerOpen: (open: boolean) => void;
+    setTradingDrawerTab: (tab: PersistedTradingTab) => void;
+    setTradingDrawerHeight: (height: number) => void;
+    setSidePaneWidth: (pane: keyof SidePaneWidths, width: number) => void;
+    setShowBarCloseCountdown: (show: boolean) => void;
+    setChartToolsHidden: (hidden: boolean, snapshot?: HiddenToolsSnapshot | null) => void;
     setStudyLegendCollapsed: (collapsed: boolean) => void;
     toggleStudyLegendCollapsed: () => void;
     setActiveSettingsModal: (kind: IndicatorSettingsModalKind) => void;
@@ -183,6 +210,14 @@ export const useUx21Store = create<Ux21StoreState>()(
             amtDeltaSettings: loadPersistedAmtDeltaSettings(),
             savedRiskPosition: null,
             strategyMarkers: [],
+            orderSoundEnabled: false,
+            tradingDrawerOpen: false,
+            tradingDrawerTab: 'POSITIONS',
+            tradingDrawerHeight: 220,
+            sidePaneWidths: { simTrade: 348, jev: 348, risk: 348 },
+            showBarCloseCountdown: true,
+            chartToolsHidden: false,
+            hiddenToolsSnapshot: null,
 
             setTheme: (theme) => set({ theme }),
             toggleTheme: () => set((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' })),
@@ -214,6 +249,27 @@ export const useUx21Store = create<Ux21StoreState>()(
                         jevDrawerOpen: nextOpen ? false : s.jevDrawerOpen,
                     };
                 }),
+            setOrderSoundEnabled: (orderSoundEnabled) => set({ orderSoundEnabled }),
+            setTradingDrawerOpen: (tradingDrawerOpen) => set({ tradingDrawerOpen }),
+            setTradingDrawerTab: (tradingDrawerTab) => set({ tradingDrawerTab }),
+            setTradingDrawerHeight: (height) =>
+                set({
+                    tradingDrawerHeight: Math.round(Math.max(140, Math.min(420, height))),
+                }),
+            setSidePaneWidth: (pane, width) =>
+                set((s) => ({
+                    sidePaneWidths: {
+                        ...s.sidePaneWidths,
+                        [pane]: Math.round(Math.max(280, Math.min(560, width))),
+                    },
+                })),
+            setShowBarCloseCountdown: (showBarCloseCountdown) => set({ showBarCloseCountdown }),
+            setChartToolsHidden: (chartToolsHidden, snapshot) =>
+                set((s) => ({
+                    chartToolsHidden,
+                    hiddenToolsSnapshot:
+                        snapshot !== undefined ? snapshot : chartToolsHidden ? s.hiddenToolsSnapshot : null,
+                })),
             setStudyLegendCollapsed: (studyLegendCollapsed) => set({ studyLegendCollapsed }),
             toggleStudyLegendCollapsed: () => set((s) => ({ studyLegendCollapsed: !s.studyLegendCollapsed })),
             setActiveSettingsModal: (activeSettingsModal) => set({ activeSettingsModal }),
@@ -321,6 +377,12 @@ export const useUx21Store = create<Ux21StoreState>()(
                 luxSessionsSettings: state.luxSessionsSettings,
                 amtDeltaSettings: state.amtDeltaSettings,
                 savedRiskPosition: state.savedRiskPosition,
+                orderSoundEnabled: state.orderSoundEnabled,
+                tradingDrawerOpen: state.tradingDrawerOpen,
+                tradingDrawerTab: state.tradingDrawerTab,
+                tradingDrawerHeight: state.tradingDrawerHeight,
+                sidePaneWidths: state.sidePaneWidths,
+                showBarCloseCountdown: state.showBarCloseCountdown,
             }),
             migrate: (persisted, version) => {
                 const p = (persisted as Partial<Ux21StoreState & { topWorkspace?: string }> | undefined) ?? {};
@@ -389,6 +451,35 @@ export const useUx21Store = create<Ux21StoreState>()(
                     luxSessionsSettings: parsedLux.success ? parsedLux.data : DEFAULT_LUX_SESSIONS_SETTINGS,
                     amtDeltaSettings: parsedAmt.success ? parsedAmt.data : DEFAULT_AMT_DELTA_SETTINGS,
                     savedRiskPosition: savedPos,
+                    orderSoundEnabled: Boolean(p.orderSoundEnabled ?? false),
+                    tradingDrawerOpen: Boolean(p.tradingDrawerOpen ?? false),
+                    tradingDrawerTab:
+                        p.tradingDrawerTab === 'POSITIONS' ||
+                        p.tradingDrawerTab === 'ORDERS' ||
+                        p.tradingDrawerTab === 'FILLS' ||
+                        p.tradingDrawerTab === 'HISTORY' ||
+                        p.tradingDrawerTab === 'JOURNAL'
+                            ? p.tradingDrawerTab
+                            : 'POSITIONS',
+                    tradingDrawerHeight:
+                        typeof p.tradingDrawerHeight === 'number' && Number.isFinite(p.tradingDrawerHeight)
+                            ? Math.round(Math.max(140, Math.min(420, p.tradingDrawerHeight)))
+                            : 220,
+                    sidePaneWidths: {
+                        simTrade:
+                            typeof p.sidePaneWidths?.simTrade === 'number' && Number.isFinite(p.sidePaneWidths.simTrade)
+                                ? Math.round(Math.max(280, Math.min(560, p.sidePaneWidths.simTrade)))
+                                : 348,
+                        jev:
+                            typeof p.sidePaneWidths?.jev === 'number' && Number.isFinite(p.sidePaneWidths.jev)
+                                ? Math.round(Math.max(280, Math.min(560, p.sidePaneWidths.jev)))
+                                : 348,
+                        risk:
+                            typeof p.sidePaneWidths?.risk === 'number' && Number.isFinite(p.sidePaneWidths.risk)
+                                ? Math.round(Math.max(280, Math.min(560, p.sidePaneWidths.risk)))
+                                : 348,
+                    },
+                    showBarCloseCountdown: p.showBarCloseCountdown ?? true,
                 };
             },
         },

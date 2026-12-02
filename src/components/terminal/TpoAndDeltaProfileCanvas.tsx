@@ -232,7 +232,7 @@ const TpoAndDeltaProfileCanvas = forwardRef<TpoAndDeltaHandle, TpoAndDeltaProfil
                     style: settings.vahStyle,
                     extendLeft: settings.extendLeft,
                     extendRight: settings.extendRight || settings.extendVaRight,
-                    label: 'tVAH',
+                    label: 'TPO VAH',
                 });
                 drawHorizontalLevelLine(ctx, activeSeries, {
                     ...common,
@@ -243,7 +243,7 @@ const TpoAndDeltaProfileCanvas = forwardRef<TpoAndDeltaHandle, TpoAndDeltaProfil
                     style: settings.valStyle,
                     extendLeft: settings.extendLeft,
                     extendRight: settings.extendRight || settings.extendVaRight,
-                    label: 'tVAL',
+                    label: 'TPO VAL',
                 });
                 drawHorizontalLevelLine(ctx, activeSeries, {
                     ...common,
@@ -254,7 +254,7 @@ const TpoAndDeltaProfileCanvas = forwardRef<TpoAndDeltaHandle, TpoAndDeltaProfil
                     style: settings.pocStyle,
                     extendLeft: settings.extendLeft || settings.extendPocLeft,
                     extendRight: settings.extendRight || settings.extendPocRight,
-                    label: 'tPOC',
+                    label: 'TPO POC',
                 });
                 return;
             }
@@ -301,7 +301,7 @@ const TpoAndDeltaProfileCanvas = forwardRef<TpoAndDeltaHandle, TpoAndDeltaProfil
                 spanEndX: Math.min(width - 64, activeX + 160),
                 extendLeft: false,
                 extendRight: settings.extendPocRight,
-                label: 'tPOC',
+                label: 'TPO POC',
                 showPriceLabel: settings.showPriceLabels,
                 width,
                 height,
@@ -324,7 +324,7 @@ const TpoAndDeltaProfileCanvas = forwardRef<TpoAndDeltaHandle, TpoAndDeltaProfil
                     ctx.stroke();
                     ctx.fillStyle = settings.nakedPocColor;
                     ctx.font = '700 8px "IBM Plex Mono", ui-monospace, monospace';
-                    ctx.fillText('nPOC', Math.min(width - 105, sx + 100), Number(y) - 4);
+                    ctx.fillText('TPO nPOC', Math.min(width - 115, sx + 100), Number(y) - 4);
                 }
                 ctx.restore();
             }

@@ -31,17 +31,23 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'endTime must be a non-negative millisecond timestamp' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
     }
 
-    const page = await (venueParam !== null || startTime !== undefined
-        ? fetchBinanceHistoryPage(
-              intervalParam as BinanceInterval,
-              limit,
-              endTime,
-              new Date(),
-              venueParam !== null ? normalizeMarketVenue(venueParam) : undefined,
-              startTime,
-          )
-        : fetchBinanceHistoryPage(intervalParam as BinanceInterval, limit, endTime)
-    ).catch(() => null);
+    const runFetch = () =>
+        venueParam !== null || startTime !== undefined
+            ? fetchBinanceHistoryPage(
+                  intervalParam as BinanceInterval,
+                  limit,
+                  endTime,
+                  new Date(),
+                  venueParam !== null ? normalizeMarketVenue(venueParam) : undefined,
+                  startTime,
+              )
+            : fetchBinanceHistoryPage(intervalParam as BinanceInterval, limit, endTime);
+
+    let page = await runFetch().catch(() => null);
+    if (page === null) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        page = await runFetch().catch(() => null);
+    }
     if (page === null) {
         console.error('Binance history request failed');
         return NextResponse.json(
