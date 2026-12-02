@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { DEFAULT_MARKET_VENUE, type BinanceMarketBar, type BinanceVolumeProfileSnapshot, type MarketVenue } from './types';
 import { fetchDirectBinanceVolumeProfile } from './direct-browser-fallback';
+import { anchoredProfileBounds } from '../amt/study-basis';
 import { selectVolumeProfileInterval } from './volume-profile';
 
 interface VolumeProfileRange {
@@ -15,7 +16,10 @@ async function fetchVolumeProfile(range: VolumeProfileRange, venue: MarketVenue)
     const spanSeconds = Math.max(range.displayBarSeconds, range.endTimeSeconds - range.startTimeSeconds + range.displayBarSeconds);
     const interval = selectVolumeProfileInterval(spanSeconds);
     const startTimeMs = Math.round(range.startTimeSeconds * 1_000);
-    const endTimeMs = Math.round((range.endTimeSeconds + range.displayBarSeconds) * 1_000 - 1);
+    const endExclusiveSec = range.displayBarSeconds === 3600
+        ? anchoredProfileBounds(range.startTimeSeconds, range.endTimeSeconds).endSec
+        : range.endTimeSeconds + range.displayBarSeconds;
+    const endTimeMs = Math.round(endExclusiveSec * 1_000 - 1);
     const query = new URLSearchParams({
         interval,
         startTime: String(startTimeMs),

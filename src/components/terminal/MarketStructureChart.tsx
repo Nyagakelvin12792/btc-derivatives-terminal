@@ -54,7 +54,12 @@ import {
 import { Copy, Eye, EyeOff, Lock, Move, Settings, Trash2, Type as TypeIcon, Undo2, Unlock } from 'lucide-react';
 import type { TerrainDataContractV2 } from '../../lib/terrain/types';
 import { buildCvdBars, buildDeltaHistogram, selectLiquidityLevels, type CvdAnchor } from '../../lib/binance/analytics';
-import type { BinanceMarketFeed } from '../../lib/binance/use-market-feed';
+import { useBinanceMarketFeed, type BinanceMarketFeed } from '../../lib/binance/use-market-feed';
+import { buildPreviousExtremes, attachHistoricalReferences } from '../../lib/amt/previous-extremes';
+import { buildJevOptionsContext } from '../../lib/amt/jev-options-context';
+import { useJevClock } from '../../lib/amt/use-jev-clock';
+import { useJevLevelStore } from '../../lib/amt/jev-level-store';
+import { anchoredProfileBounds, hasAnchoredCoverage, utcDayOpen } from '../../lib/amt/study-basis';
 import type { BinanceMarketBar } from '../../lib/binance/types';
 import type { ClassifiedTradeV1 } from '../../lib/orderflow/contracts';
 import type { ReplayPrecisionMode } from '../../lib/replay/historical-replay-engine';
@@ -220,6 +225,7 @@ interface MarketStructureChartProps {
     marketFeed: BinanceMarketFeed;
     liquidityFeed: BinanceLiquidityHeatmapFeed;
     aggregateTradeFeed?: BinanceAggregateTradeFeed;
+    observationTradeFeed?: BinanceAggregateTradeFeed;
     activeTool: ChartTool;
     keepDrawing?: boolean;
     timeframe: ChartTimeframe;
@@ -376,6 +382,7 @@ export default function MarketStructureChart({
     marketFeed,
     liquidityFeed,
     aggregateTradeFeed,
+    observationTradeFeed,
     activeTool,
     keepDrawing = false,
     timeframe,
@@ -862,6 +869,15 @@ export default function MarketStructureChart({
         () => (dataMode === 'DEMO' ? createDemoMarketBars(spot, 1_200, TIMEFRAME_SECONDS[timeframe]) : []),
         [dataMode, spot, timeframe],
     );
+    // Fixed study and confirmation clocks, independent of the displayed candles.
+    const hourFeed = useBinanceMarketFeed('1h', dataMode === 'LIVE' && !replayActive && timeframe !== '1H', marketVenue);
+    const confirmationFeed = useBinanceMarketFeed('15m', dataMode === 'LIVE' && !replayActive && timeframe !== '15m', marketVenue);
+    const observationNowMs = useJevClock();
+    const observationAsOfMs = replayActive ? (replayCursorMs ?? 0) : observationNowMs;
+    const studyBars = (replayActive ? (replayBars ?? [])
+        : dataMode === 'LIVE' ? (timeframe === '1H' ? marketFeed.candles : hourFeed.candles) : demoBars) as DemoMarketBar[];
+    const confirmationBars = replayActive ? (timeframe === '15m' ? replayBars ?? [] : [])
+        : timeframe === '15m' ? marketFeed.candles : confirmationFeed.candles;
     const liveBars = marketFeed.candles as unknown as DemoMarketBar[];
     const allBars = dataMode === 'DEMO' ? demoBars : liveBars;
     const bars = useMemo(
@@ -1028,93 +1044,82 @@ export default function MarketStructureChart({
         (rawAnchorTime < barsFirstSec || rawAnchorTime > barsLastSec)
             ? 0
             : rawAnchorTime;
-    const anchorIndex = useMemo(() => {
-        if (!bars.length) return 0;
+    const studyAnchorIndex = useMemo(() => {
+        if (!studyBars.length) return 0;
         const mode = avwapSettings.anchorMode;
         if (mode === 'SWING_LOW') {
-            const end = bars.length - 1;
+            const end = studyBars.length - 1;
             const start = Math.max(0, end - 60);
             let minLow = Infinity;
             let minIdx = Math.max(0, end - 35);
             for (let i = start; i <= end - 5; i++) {
-                if (bars[i].low < minLow) {
-                    minLow = bars[i].low;
+                if (studyBars[i].low < minLow) {
+                    minLow = studyBars[i].low;
                     minIdx = i;
                 }
             }
             return minIdx;
         }
         if (mode === 'SWING_HIGH') {
-            const end = bars.length - 1;
+            const end = studyBars.length - 1;
             const start = Math.max(0, end - 60);
             let maxHigh = -Infinity;
             let maxIdx = Math.max(0, end - 35);
             for (let i = start; i <= end - 5; i++) {
-                if (bars[i].high > maxHigh) {
-                    maxHigh = bars[i].high;
+                if (studyBars[i].high > maxHigh) {
+                    maxHigh = studyBars[i].high;
                     maxIdx = i;
                 }
             }
             return maxIdx;
         }
         if (mode === 'SESSION_OPEN') {
-            const latestBar = bars[bars.length - 1];
+            const latestBar = studyBars[studyBars.length - 1];
             const latestDayStart = Math.floor(Number(latestBar.time) / 86400) * 86400;
-            return findNearestBarIndexByTime(bars, latestDayStart);
+            return findNearestBarIndexByTime(studyBars, latestDayStart);
         }
         if (mode === 'WEEK_OPEN') {
-            const latestBar = bars[bars.length - 1];
+            const latestBar = studyBars[studyBars.length - 1];
             const d = new Date(Number(latestBar.time) * 1000);
             const dayOfWeek = d.getUTCDay();
             const daysSinceMonday = (dayOfWeek + 6) % 7;
             const mondayMs = d.getTime() - daysSinceMonday * 86400 * 1000;
             const mondayStartSec = Math.floor(mondayMs / (86400 * 1000)) * 86400;
-            return findNearestBarIndexByTime(bars, mondayStartSec);
+            return findNearestBarIndexByTime(studyBars, mondayStartSec);
         }
         if (activeAnchorTime === 0) {
-            const end = bars.length - 1;
+            const end = studyBars.length - 1;
             const start = Math.max(0, end - 60);
             let minLow = Infinity;
             let minIdx = Math.max(0, end - 35);
             for (let i = start; i <= end - 5; i++) {
-                if (bars[i].low < minLow) {
-                    minLow = bars[i].low;
+                if (studyBars[i].low < minLow) {
+                    minLow = studyBars[i].low;
                     minIdx = i;
                 }
             }
             return minIdx;
         }
-        return findNearestBarIndexByTime(bars, activeAnchorTime);
-    }, [bars, activeAnchorTime, avwapSettings.anchorMode]);
+        return findNearestBarIndexByTime(studyBars, activeAnchorTime);
+    }, [studyBars, activeAnchorTime, avwapSettings.anchorMode]);
 
     // O(N) precomputed prefix sums table + O(1) per bar evaluation
-    const avwapPrefixSums = useMemo(() => buildAvwapPrefixSums(bars, avwapSettings.priceSource), [bars, avwapSettings.priceSource]);
-    const multiBandAvwap = useMemo(() => computeMultiBandAvwapFromPrefixSums(
-        avwapPrefixSums,
-        anchorIndex,
-        avwapSettings,
-        bars,
-    ), [avwapPrefixSums, anchorIndex, avwapSettings, bars]);
-    const todayUtcOpen = useMemo(() => {
-        if (!bars.length) return undefined;
-        const last = bars[bars.length - 1];
-        const lastRaw = Number(last.time);
-        const lastMs = lastRaw > 1e11 ? lastRaw : lastRaw * 1000;
-        const lastDt = new Date(lastMs);
-        const targetKey = `${lastDt.getUTCFullYear()}-${lastDt.getUTCMonth()}-${lastDt.getUTCDate()}`;
-        for (let i = bars.length - 1; i >= 0; i--) {
-            const b = bars[i];
-            const raw = Number(b.time);
-            const ms = raw > 1e11 ? raw : raw * 1000;
-            const dt = new Date(ms);
-            const key = `${dt.getUTCFullYear()}-${dt.getUTCMonth()}-${dt.getUTCDate()}`;
-            if (key !== targetKey) {
-                const firstToday = bars[i + 1];
-                return firstToday.open > 0 ? firstToday.open : firstToday.close;
-            }
+    const avwapPrefixSums = useMemo(() => buildAvwapPrefixSums(studyBars, avwapSettings.priceSource), [studyBars, avwapSettings.priceSource]);
+    const multiBandAvwap = useMemo(() => {
+        if (avwapSettings.anchorMode === 'MANUAL' && !hasAnchoredCoverage(studyBars, rawAnchorTime)) {
+            return { center: [], band1Upper: [], band1Lower: [], band2Upper: [], band2Lower: [], band3Upper: [], band3Lower: [] };
         }
-        return bars[0].open > 0 ? bars[0].open : bars[0].close;
-    }, [bars]);
+        return computeMultiBandAvwapFromPrefixSums(
+        avwapPrefixSums,
+        studyAnchorIndex,
+        avwapSettings,
+        studyBars,
+    );
+    }, [avwapPrefixSums, studyAnchorIndex, avwapSettings, studyBars, rawAnchorTime]);
+    const anchorIndex = studyBars[studyAnchorIndex]
+        ? findNearestBarIndexByTime(bars, Number(studyBars[studyAnchorIndex].time)) : 0;
+
+    const todayUtcOpen = useMemo(() => utcDayOpen(studyBars, observationAsOfMs), [studyBars, observationAsOfMs]);
 
     const ivWallSnapshot = useMemo(
         () => buildIvWallSnapshotFromContract(data, dteFilter, todayUtcOpen),
@@ -1161,8 +1166,11 @@ export default function MarketStructureChart({
             if (retryTimer !== null) clearTimeout(retryTimer);
         };
     }, [dteFilter]);
-    const selectedStartTime = bars[profileStartIndex] ? Number(bars[profileStartIndex].time) : null;
-    const selectedEndTime = bars[profileEndIndex] ? Number(bars[profileEndIndex].time) : null;
+    const fixedProfileBounds = range ? anchoredProfileBounds(range.startTime, range.endTime) : null;
+    const selectedStartTime = storeVpSettings.extendLeft
+        ? Number(studyBars[0]?.time) || null : fixedProfileBounds?.startSec ?? null;
+    const selectedEndTime = storeVpSettings.extendRight
+        ? Number(studyBars.at(-1)?.time) || null : fixedProfileBounds ? fixedProfileBounds.endSec - 3600 : null;
 
     useEffect(() => {
         if (
@@ -1180,14 +1188,14 @@ export default function MarketStructureChart({
         const timer = setTimeout(() => setProfileQueryRange({
             startTimeSeconds: selectedStartTime,
             endTimeSeconds: selectedEndTime,
-            displayBarSeconds: TIMEFRAME_SECONDS[timeframe],
+            displayBarSeconds: 3600,
         }), 300);
         return () => clearTimeout(timer);
     }, [bars.length, dataMode, dragTarget, selectedEndTime, selectedStartTime, timeframe]);
 
     const intrabarProfile = useBinanceVolumeProfile(profileQueryRange, dataMode === 'LIVE' && !replayActive, marketVenue);
     const intrabarProfileBars = useMemo<DemoMarketBar[]>(() => intrabarProfile.candles.map((bar) => ({ ...bar, time: bar.time as DemoMarketBar['time'] })), [intrabarProfile.candles]);
-    const profileSourceBars = !replayActive && dataMode === 'LIVE' && intrabarProfileBars.length ? intrabarProfileBars : bars;
+    const profileSourceBars = !replayActive && dataMode === 'LIVE' ? intrabarProfileBars : bars;
     const profileSourceStart = profileSourceBars === bars ? profileStartIndex : 0;
     const profileSourceEnd = profileSourceBars === bars ? profileEndIndex : Math.max(0, profileSourceBars.length - 1);
     const profile = useMemo(
@@ -1502,24 +1510,25 @@ export default function MarketStructureChart({
             current: ProfileRange | null,
             setter: (next: CoordinateRangeUpdater) => void,
             defaultBarsBack = 119,
+            basisBars = bars,
         ) => {
-            if (!bars.length) return;
-            const nowSec = Number(bars[bars.length - 1].time);
+            if (!basisBars.length) return;
+            const nowSec = Number(basisBars[basisBars.length - 1].time);
             if (mode !== 'FREE_HOLD') {
-                const next = calculateRangeForApproach(mode, bars);
+                const next = calculateRangeForApproach(mode, basisBars);
                 if (next) {
                     setter((prev) => (prev && prev.startTime === next.startTime && prev.endTime === next.endTime ? prev : next));
                 }
                 return;
             }
-            if (bars.length < 2) return;
-            const firstSec = Number(bars[0].time);
+            if (basisBars.length < 2) return;
+            const firstSec = Number(basisBars[0].time);
             const isOutOfBounds = !current || current.endTime < firstSec || current.startTime > nowSec;
-            if (isOutOfBounds || (current.startTime === current.endTime && bars.length >= 24)) {
-                const end = bars.length - 1;
+            if (isOutOfBounds || (current.startTime === current.endTime && basisBars.length >= 24)) {
+                const end = basisBars.length - 1;
                 const start = Math.max(0, end - defaultBarsBack);
-                const nextStart = Number(bars[start].time);
-                const nextEnd = Number(bars[end].time);
+                const nextStart = Number(basisBars[start].time);
+                const nextEnd = Number(basisBars[end].time);
                 setter((prev) => (prev && prev.startTime === nextStart && prev.endTime === nextEnd ? prev : { startTime: nextStart, endTime: nextEnd }));
             } else if (extendRight) {
                 setter((prev) => (!prev || prev.endTime === nowSec ? prev : { ...prev, endTime: nowSec }));
@@ -1534,8 +1543,8 @@ export default function MarketStructureChart({
 
     useEffect(() => {
         if (dragTarget !== null || replayActive) return;
-        syncRangeState(vpApproachMode, storeVpSettings.extendRight, useUx21Store.getState().vpRange, setVpRange, 119);
-    }, [dragTarget, replayActive, setVpRange, storeVpSettings.extendRight, syncRangeState, vpApproachMode, vpRangeMissing]);
+        syncRangeState(vpApproachMode, storeVpSettings.extendRight, useUx21Store.getState().vpRange, setVpRange, 119, studyBars);
+    }, [dragTarget, replayActive, setVpRange, storeVpSettings.extendRight, syncRangeState, vpApproachMode, vpRangeMissing, studyBars]);
 
     useEffect(() => {
         if (dragTarget !== null || replayActive) return;
@@ -3158,6 +3167,11 @@ export default function MarketStructureChart({
     );
     amtDataRef.current = amtSnapshot;
 
+    const jevMarketContext = useMemo(() => buildJevOptionsContext(data, ivWallSnapshot, netDrift,
+        dteFilter, observationAsOfMs, dataMode === 'LIVE' && !replayActive && todayUtcOpen !== undefined),
+        [data, ivWallSnapshot, netDrift, dteFilter, observationAsOfMs, dataMode, replayActive, todayUtcOpen]);
+    const previousExtremes = useMemo(() => buildPreviousExtremes(studyBars as unknown as BinanceMarketBar[],
+        observationAsOfMs, dataMode === 'LIVE' && !replayActive), [studyBars, observationAsOfMs, dataMode, replayActive]);
     const amtInputLevels = useMemo<AmtLevelInput[]>(() => {
         const out: AmtLevelInput[] = [];
         const rows = profile;
@@ -3176,7 +3190,7 @@ export default function MarketStructureChart({
             return { buy: best.upVolume, sell: best.downVolume };
         };
 
-        if (profileLevels) {
+        if (chartLayers.volumeProfile && profileLevels) {
             const pocStats = findRowStats(profileLevels.poc);
             out.push({
                 id: 'vp-poc',
@@ -3216,7 +3230,7 @@ export default function MarketStructureChart({
         }
 
         // Top 2 High-Volume Nodes distinct from POC
-        if (rows.length > 0 && profileLevels) {
+        if (chartLayers.volumeProfile && rows.length > 0 && profileLevels) {
             const hvns = [...rows]
                 .filter((r) => Math.abs(r.price - profileLevels.poc) > (binSize ?? 10) * 2)
                 .sort((a, b) => b.volume - a.volume)
@@ -3246,15 +3260,26 @@ export default function MarketStructureChart({
                 source: 'AVWAP',
                 label: 'AVWAP',
                 price: Number(latestAvwap),
-                bandLow: multiBandAvwap.band1Lower.at(-1)?.value,
-                bandHigh: multiBandAvwap.band1Upper.at(-1)?.value,
+
                 anchorLabel: `AVWAP (${avwapSettings.anchorMode})`,
                 userSelected: selectedAmtLevelId === 'avwap-center',
             });
         }
 
+        if (chartLayers.avwap) {
+            for (const [id, label, points] of [
+                ['avwap-upper-1', 'AVWAP +1 SD', multiBandAvwap.band1Upper],
+                ['avwap-lower-1', 'AVWAP -1 SD', multiBandAvwap.band1Lower],
+                ['avwap-upper-2', 'AVWAP +2 SD', multiBandAvwap.band2Upper],
+                ['avwap-lower-2', 'AVWAP -2 SD', multiBandAvwap.band2Lower],
+            ] as const) {
+                const price = points.at(-1)?.value;
+                if (price && Number.isFinite(price)) out.push({ id, source: 'AVWAP', label, price,
+                    anchorLabel: `AVWAP (${avwapSettings.anchorMode})`, userSelected: selectedAmtLevelId === id });
+            }
+        }
         for (const d of drawings) {
-            if (d.type === 'horizontal' && !d.hidden && d.points[0]) {
+            if (d.type === 'horizontal'  && !d.hidden && d.points[0]) {
                 out.push({
                     id: `user-${d.id}`,
                     source: 'USER',
@@ -3265,28 +3290,57 @@ export default function MarketStructureChart({
                 });
             }
         }
-        return out;
-    }, [avwapSettings.anchorMode, chartLayers.avwap, drawings, multiBandAvwap, profile, profileLevels, selectedAmtLevelId, selectedDrawingId, vpApproachMode]);
+        out.push(...jevMarketContext.levels);
+        return out.map((level) => attachHistoricalReferences(level, previousExtremes));
+    }, [previousExtremes, jevMarketContext.levels, avwapSettings.anchorMode, chartLayers.avwap, chartLayers.volumeProfile, drawings, multiBandAvwap, profile, profileLevels, selectedAmtLevelId, selectedDrawingId, vpApproachMode]);
 
+    const amtTradeFeed = observationTradeFeed ?? aggregateTradeFeed;
     const causalReplayTrades = useMemo(() => {
-        if (!replayActive) return aggregateTradeFeed?.trades ?? [];
+        if (!replayActive) return amtTradeFeed?.trades ?? [];
         const raw = replayTrades ?? [];
         if (replayCursorMs === undefined) return raw;
         return raw.filter((t) => t.tradeTime <= replayCursorMs);
-    }, [aggregateTradeFeed?.trades, replayActive, replayCursorMs, replayTrades]);
+    }, [amtTradeFeed?.trades, replayActive, replayCursorMs, replayTrades]);
 
     const amtAnalyzer = useAmtAnalyzer({
         venue: marketVenue,
         levels: amtInputLevels,
         selectedLevelId: selectedAmtLevelId,
-        closedBars: replayActive ? (bars as unknown as BinanceMarketBar[]) : marketFeed.candles,
+        closedBars: confirmationBars,
         trades: causalReplayTrades,
         topBook: replayActive ? null : liquidityFeed.topBook,
         sequenceState: replayActive ? 'OFFLINE' : liquidityFeed.sequence.state,
         resyncRequired: replayActive ? false : liquidityFeed.resyncRequired,
-        tradeConnected: replayActive ? replayPrecisionMode === 'TRADE' : Boolean(aggregateTradeFeed?.connected),
-        resetKey: replayActive ? `replay:${replaySessionId ?? 'default'}` : 'LIVE',
+        tradeConnected: replayActive ? replayPrecisionMode === 'TRADE' : Boolean(amtTradeFeed?.connected),
+        resetKey: `${replayActive ? `replay:${replaySessionId ?? 'default'}` : 'LIVE'}:${dteFilter}:${rawAnchorTime}:${range?.startTime ?? ''}:${storeVpSettings.extendRight || vpApproachMode !== 'FREE_HOLD' ? 'developing' : range?.endTime ?? ''}`,
+        asOfMs: observationAsOfMs,
+        tradeGapCount: amtTradeFeed?.coverage.gapCount ?? 0,
     });
+
+    const jevContextKey = `${marketVenue}:${replayActive ? `REPLAY:${replaySessionId ?? 'default'}` : dataMode}`;
+    useEffect(() => {
+        const latestTrade = causalReplayTrades.at(-1);
+        const coverage = amtTradeFeed?.coverage;
+        const studyCovered = hasAnchoredCoverage(studyBars, rawAnchorTime || Number(studyBars[studyAnchorIndex]?.time));
+        useJevLevelStore.getState().publish({
+            contextKey: jevContextKey, venue: marketVenue, asOfMs: observationAsOfMs,
+            spot: replayActive ? bars.at(-1)?.close ?? 0 : marketFeed.ticker?.lastPrice ?? bars.at(-1)?.close ?? 0,
+            studyReady: !replayActive && dataMode === 'LIVE' && studyCovered &&
+                (timeframe === '1H' ? marketFeed.state === 'LIVE' : hourFeed.state === 'LIVE') &&
+                (!chartLayers.volumeProfile || intrabarProfile.state === 'LIVE'),
+            tradeHealthy: !replayActive && Boolean(amtTradeFeed?.connected) &&
+                coverage?.quality !== 'UNAVAILABLE' && coverage?.sequenceState === 'LIVE' &&
+                Boolean(latestTrade && observationAsOfMs - latestTrade.tradeTime <= 10_000),
+            confirmationHealthy: !replayActive && (timeframe === '15m' ? marketFeed.state === 'LIVE' : confirmationFeed.state === 'LIVE'),
+            levels: amtInputLevels, events: amtAnalyzer.events, marketContext: jevMarketContext, previousExtremes,
+            anchorTimeSec: Number(studyBars[studyAnchorIndex]?.time) || null,
+            profileStartSec: selectedStartTime, profileEndSec: selectedEndTime === null || selectedStartTime === null ? null : anchoredProfileBounds(selectedStartTime, selectedEndTime).endSec,
+        });
+    }, [amtTradeFeed?.connected, amtTradeFeed?.coverage, amtAnalyzer.events, amtInputLevels, bars,
+        causalReplayTrades, chartLayers.volumeProfile, confirmationFeed.state, dataMode, hourFeed.state,
+        intrabarProfile.state, jevContextKey, jevMarketContext, previousExtremes, marketFeed.state, marketFeed.ticker?.lastPrice, marketVenue,
+        observationAsOfMs, rawAnchorTime, replayActive, selectedEndTime, selectedStartTime, studyAnchorIndex, studyBars, timeframe]);
+    useEffect(() => () => useJevLevelStore.getState().clear(jevContextKey), [jevContextKey]);
 
     const handleSelectVpApproach = useCallback((mode: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD') => {
         setVpApproachMode(mode);
@@ -3294,11 +3348,11 @@ export default function MarketStructureChart({
             setVpSettings({ ...storeVpSettings, extendLeft: false, extendRight: false });
         }
         if (!bars.length) return;
-        const newRange = calculateRangeForApproach(mode, bars);
+        const newRange = calculateRangeForApproach(mode, studyBars);
         if (newRange) {
             setRange(newRange);
         }
-    }, [bars, calculateRangeForApproach, setVpApproachMode, setVpSettings, storeVpSettings]);
+    }, [bars, studyBars, calculateRangeForApproach, setVpApproachMode, setVpSettings, storeVpSettings]);
 
     const handleFitVpToVisibleViewport = useCallback(() => {
         if (!bars.length || !priceChartRef.current) return;
