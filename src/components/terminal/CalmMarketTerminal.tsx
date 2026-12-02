@@ -886,7 +886,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         const candleCapturedAt = candleEventTime + Math.max(0, Math.round(marketFeed.latencyMs ?? 0));
         const candleCoverage = dataMode === 'DEMO' ? replayCoverage('BAR') : createCaptureCoverageV1({
             dataMode: 'LIVE',
-            source: 'BINANCE_SPOT',
+            source: marketVenue,
             venue: marketVenue,
             symbol: 'BTCUSDT',
             capturedAt: Math.max(capturedAt, candleCapturedAt),
@@ -916,7 +916,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         const depthEventTime = liquidityFeed.sequence.lastEventTime ?? capturedAt;
         const depthCoverage = dataMode === 'DEMO' ? offlineCoverage(marketVenue, 'DEPTH_BUCKET') : createCaptureCoverageV1({
             dataMode: 'LIVE',
-            source: 'BINANCE_SPOT',
+            source: marketVenue,
             venue: marketVenue,
             symbol: 'BTCUSDT',
             capturedAt: Math.max(capturedAt, depthEventTime),

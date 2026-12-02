@@ -1,3 +1,4 @@
+import { binanceStreamUrl } from '../binance/stream-endpoints';
 import type { AggregateTradeTapeOptions } from './aggregate-trade-tape';
 import type {
     AggregateTradeCaptureStatsV1,
@@ -86,7 +87,7 @@ export function createAggregateTradeWorkerConfig(
 ): AggregateTradeWorkerConfig {
     const resolvedVenue = overrides.venue === 'BINANCE_PERP' ? 'BINANCE_PERP' : DEFAULT_CONFIG.venue;
     const defaultStreamForVenue = resolvedVenue === 'BINANCE_PERP'
-        ? 'wss://fstream.binance.com/stream?streams=btcusdt@aggTrade'
+        ? binanceStreamUrl('BINANCE_PERP', 'btcusdt@aggTrade', 'market')
         : DEFAULT_CONFIG.streamUrl;
     const config = {
         ...DEFAULT_CONFIG,

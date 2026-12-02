@@ -16,6 +16,8 @@ export const BinanceAggregateTradePayloadSchema = z.object({
     p: numericString,
     q: numericString,
     nq: numericString.optional(),
+    // Migrated futures appends symbol type. This terminal consumes UM, never CM.
+    st: z.literal(1).optional(),
     f: safeInteger,
     l: safeInteger,
     T: safeInteger,
@@ -52,6 +54,9 @@ export function parseBinanceAggregateTrade(
     const parsed = BinanceAggregateTradePayloadSchema.safeParse(payload);
     if (!parsed.success) {
         throw new BinanceAggregateTradePayloadError('Binance aggregate trade payload was invalid');
+    }
+    if (parsed.data.st !== undefined && options.venue !== 'BINANCE_PERP') {
+        throw new BinanceAggregateTradePayloadError('Futures symbol type on a non-futures feed');
     }
     if (parsed.data.l < parsed.data.f) {
         throw new BinanceAggregateTradePayloadError('Binance aggregate trade ID range was reversed');

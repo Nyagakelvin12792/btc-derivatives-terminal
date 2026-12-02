@@ -1,3 +1,4 @@
+import { binanceStreamUrl } from './stream-endpoints';
 import type { LiquidityHeatmapBufferOptions, SequenceSafeOrderBookOptions } from './liquidity-depth';
 import type {
     BinanceDepthLevelUpdate,
@@ -111,7 +112,7 @@ export function createLiquidityWorkerConfig(overrides: LiquidityWorkerConfigOver
         ? '/api/binance/depth?limit=500&venue=BINANCE_PERP'
         : DEFAULT_CONFIG.snapshotUrl;
     const defaultStreamUrl = resolvedVenue === 'BINANCE_PERP'
-        ? 'wss://fstream.binance.com/ws/btcusdt@depth@100ms'
+        ? binanceStreamUrl('BINANCE_PERP', 'btcusdt@depth@100ms', 'public', false)
         : DEFAULT_CONFIG.streamUrl;
     const config: LiquidityWorkerConfig = {
         ...DEFAULT_CONFIG,

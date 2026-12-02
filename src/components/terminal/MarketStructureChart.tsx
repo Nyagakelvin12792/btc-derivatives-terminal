@@ -3355,6 +3355,14 @@ export default function MarketStructureChart({
                 coverage?.quality !== 'UNAVAILABLE' && coverage?.sequenceState === 'LIVE' &&
                 Boolean(latestTrade && observationAsOfMs - latestTrade.tradeTime <= 10_000),
             confirmationHealthy: !replayActive && (timeframe === '15m' ? marketFeed.state === 'LIVE' : confirmationFeed.state === 'LIVE'),
+            feedIssues: [
+                ...(coverage?.sequenceState !== 'LIVE' || !amtTradeFeed?.connected
+                    ? [`Trade tape: ${coverage?.sequenceState ?? 'unavailable'}. Waiting for valid, continuous live trades.`] : []),
+                ...((timeframe === '15m' ? marketFeed.state : confirmationFeed.state) !== 'LIVE'
+                    ? [`15-minute candles: ${timeframe === '15m' ? marketFeed.state : confirmationFeed.state}. Waiting for a current candle update.`] : []),
+                ...(latestTrade && observationAsOfMs - latestTrade.tradeTime > 10_000
+                    ? ['Latest observed trade is over 10 seconds old.'] : []),
+            ],
             levels: amtInputLevels, events: amtAnalyzer.events, marketContext: jevMarketContext, previousExtremes,
             anchorTimeSec: Number(studyBars[studyAnchorIndex]?.time) || null,
             profileStartSec: selectedStartTime, profileEndSec: selectedEndTime === null || selectedStartTime === null ? null : anchoredProfileBounds(selectedStartTime, selectedEndTime).endSec,

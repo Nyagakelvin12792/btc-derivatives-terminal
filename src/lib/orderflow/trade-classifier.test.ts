@@ -37,6 +37,16 @@ describe('Binance aggregate-trade parsing and classification', () => {
         });
     });
 
+    it('accepts the migrated USD-M payload without multiplying quantity or dropping RPI volume', () => {
+        const result = parseBinanceAggregateTrade(payload({ st: 1, nq: '0.500' }), { venue: 'BINANCE_PERP' });
+        expect(result.venue).toBe('BINANCE_PERP');
+        expect(result.quantityBtc).toBe(0.75);
+        expect(result.notionalUsd).toBe(60187.5);
+        expect(() => parseBinanceAggregateTrade(payload({ st: 2 }), { venue: 'BINANCE_PERP' })).toThrow();
+        expect(() => parseBinanceAggregateTrade(payload({ st: '1' }), { venue: 'BINANCE_PERP' })).toThrow();
+        expect(() => parseBinanceAggregateTrade(payload({ st: 1 }))).toThrow();
+    });
+
     it('classifies buyer-maker true as an aggressive sell', () => {
         expect(parseBinanceAggregateTrade(payload({ m: true })).aggressor).toBe('SELL');
     });

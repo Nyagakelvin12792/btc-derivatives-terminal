@@ -37,6 +37,14 @@ describe('JEV consumes selected chart evidence', () => {
         expect(evaluate(frame({ confirmationHealthy: false })).state).toBe('INSUFFICIENT_DATA');
         expect(evaluate(frame({ events: [event({ currentVisit: { dataSource: 'BAR_APPROXIMATION' } as AmtReadingEvent['currentVisit'] })] })).state).toBe('INSUFFICIENT_DATA');
     });
+    it('identifies the failing feed and distinguishes small real visits from approximations', () => {
+        expect(evaluate(frame({ tradeHealthy: false, feedIssues: ['Trade tape: STALE.'] })).reaction).toBe('Trade tape: STALE.');
+        const small = event({ currentVisit: { dataSource: 'AGG_TRADE_LIVE', tradeCount: 2, aggressiveBuyBtc: 0.1, aggressiveSellBtc: 0.1 } as AmtReadingEvent['currentVisit'] });
+        const result = evaluate(frame({ events: [small] }));
+        expect(result.state).toBe('INSUFFICIENT_DATA');
+        expect(result.confirmation).toContain('at least 5 trades and 0.8 BTC');
+        expect(result.confirmation).not.toContain('approximations');
+    });
     it('does not promote absorption, exhaustion, or acceptance into an entry trigger', () => {
         for (const type of ['CANDIDATE_BUY_ABSORPTION', 'CANDIDATE_SELL_EXHAUSTION', 'ACCEPTANCE_CONTINUATION'] as const) {
             expect(evaluate(frame({ events: [event({ type, status: type === 'ACCEPTANCE_CONTINUATION' ? 'CONFIRMED' : 'PROVISIONAL' })] })).state).toBe('FORMING');
