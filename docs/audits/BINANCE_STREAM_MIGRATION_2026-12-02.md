@@ -10,7 +10,8 @@ Scope: every WebSocket constructor and Binance REST consumer in this repository,
 4. Partial-book normalization expected REST/Spot `bids/asks/lastUpdateId`. Migrated futures sends `b/a/u`, plus `st` and `ps`. Normalize both forms. Keep the independently reconstructed diff-depth book's sequence checks.
 5. Silent connections could remain connected/buffering indefinitely. Add first-data/stall watchdogs and bounded reconnection to candle, partial depth, aggregate trade and diff-depth consumers. Invalid messages and handshakes do not reset the validated-stream watchdog. Disconnects retain visible tape gaps. Old socket callbacks and old snapshot promises cannot mutate replacement connections.
 6. REST ticker last price could lag streamed candles, including JEV's price and simulator mark inputs. Prefer the validated streamed candle close and update the accompanying change calculation. REST still supplies 24-hour metadata and recovery history.
-7. JEV's generic missing-feed text hid which input failed. Supply separate tape and fixed 15-minute candle explanations. Distinguish a small live visit from a candle approximation. Keep all entry, continuity, freshness and evidence gates intact.
+7. Candle/depth capture metadata hardcoded the Spot source even in Perp mode. Use the selected venue for both source and venue provenance.
+8. JEV's generic missing-feed text hid which input failed. Supply separate tape and fixed 15-minute candle explanations. Distinguish a small live visit from a candle approximation. Keep all entry, continuity, freshness and evidence gates intact.
 
 ## Blast radius
 
@@ -40,4 +41,4 @@ Official contracts checked:
 - https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Important-WebSocket-Change-Notice
 - https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/ws-streams/market
 
-Deployment and browser outcomes are recorded in the branch handoff after release verification.
+Preview browser verification: candles LIVE, growing tape (7,621 trades at inspection), L2 depth READY, selected anchored VWAP -1 SD JEV WATCHING. Built-in Binance REST candle check reported delta open/high/low/close all 0.00. The 4,000-bar 1H series had zero misaligned bars and zero gaps in the recent 300 bars. One older historical gap remained visible. The branch handoff records the preview deployment and release follow-up.
