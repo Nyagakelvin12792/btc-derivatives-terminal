@@ -39,3 +39,15 @@ Each options level carries its snapshot timestamp and expiry bucket into the fro
 The card describes nearby current options levels, delayed OI provenance, and the rolling Net Drift sample's actual timestamps. Premium-flow sign can support or oppose a candidate but never qualifies or vetoes an entry. Empty, stale, future-dated, malformed or wrong-bucket samples are unavailable. The UI explicitly states that trade expiry filtering in the existing drift endpoint is not verified and that premium flow does not establish delta exposure or positioning intent. Coincident options calculations are not counted as independent evidence.
 
 Additional regression tests cover all six watch levels, default-IV exclusion, stale/synthetic/future inputs, frozen wall metadata after a shift, supporting/opposing flow explanations, stale actual trades despite a fresh fetch, and unchanged entry-state rules. The prior browser-validation limitation still applies.
+
+## Quiet previous-day/week context
+
+PDH/PDL and PWH/PWL are computed from complete contiguous one-hour candles on the selected venue. Days use UTC midnight and weeks begin Monday 00:00 UTC. A missing, malformed, duplicate, misaligned or developing candle prevents publishing the affected period. Current-day/week excursions never alter completed-period extremes.
+
+These are metadata on existing watches, not new watches, entry gates, target candidates, stop adjustments, or score bonuses. A 0.10% proximity threshold annotates the current level, and this metadata freezes with each visit's contributing levels. The card relates existing absorption/rejection/acceptance observations to the overlapping historical boundary. This is uncalibrated structural context, not a proven probability advantage. Coincident daily and weekly labels are one related reference family.
+
+The card shows at most two nearby chips and puts all four prices and coverage status in collapsed Prior ranges details. No price lines, chart series, marker overlays, or extra selector items are created for these references. Unavailable historical coverage is distinguished from absent confluence.
+
+The study producer and JEV drawer now share a subscribed clock. This removes transient false future-frame rejection caused by independently phased timers. The fixed-timeframe observation and price/flow eligibility rules remain unchanged.
+
+The authoring environment's local Chromium installation remains unusable, but the earlier deployed branch preview was opened successfully in the cloud browser. Its JEV menu, populated native/options selector, options and drift explanations and disabled ticket under insufficient data were inspected. Final deployment UI verification is recorded separately at release.

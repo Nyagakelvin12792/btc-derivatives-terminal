@@ -1,3 +1,4 @@
+import type { PreviousExtremesContext } from './previous-extremes';
 import type { JevOptionsContext } from './jev-options-context';
 import type { MarketVenue } from '../binance/types';
 import type { AmtLevelInput, AmtReadingEvent } from './amt-visit-analyzer';
@@ -16,6 +17,7 @@ export interface JevLevelFrame {
     profileStartSec: number | null;
     profileEndSec: number | null;
     marketContext?: JevOptionsContext;
+    previousExtremes?: PreviousExtremesContext;
 }
 
 export interface JevLevelCard {

@@ -1,3 +1,4 @@
+import type { HistoricalReference } from './previous-extremes';
 import { detectVisitExhaustion } from './exhaustion';
 import type { BinanceMarketBar } from '../binance/types';
 import type { ClassifiedTradeV1 } from '../orderflow/contracts';
@@ -17,6 +18,7 @@ export interface AmtLevelInput {
     profileSellBtc?: number;
     profileBinSize?: number;
     userSelected?: boolean;
+    historicalReferences?: readonly HistoricalReference[];
     observedAtMs?: number;
     dteBucket?: string;
 }
