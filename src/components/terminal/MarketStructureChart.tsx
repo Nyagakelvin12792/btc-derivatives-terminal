@@ -536,6 +536,10 @@ export default function MarketStructureChart({
     const profileRef = useRef<ReturnType<typeof createDemoVolumeProfile>>([]);
     const barsRef = useRef<DemoMarketBar[]>([]);
     const barTimesRef = useRef<number[]>([]);
+    const committedBarTimesRef = useRef<number[]>([]);
+    const committedTimeframeRef = useRef<ChartTimeframe>(timeframe);
+    const timeframeRef = useRef<ChartTimeframe>(timeframe);
+    timeframeRef.current = timeframe;
     const cvdBarsRef = useRef<FlowCvdPoint[]>([]);
     const deltaBarsRef = useRef<Array<{ time: DemoMarketBar['time']; value: number }>>([]);
     const updateOverlayRef = useRef<() => void>(() => undefined);
@@ -557,6 +561,7 @@ export default function MarketStructureChart({
     const chartGenerationRef = useRef(0);
     const rangeSyncRef = useRef(false);
     const crosshairSyncRef = useRef(false);
+    const lowerPaneHoverActiveRef = useRef(false);
     const lastKnownLogicalRangeRef = useRef<LogicalRange | null>(null);
     const updateCvdResetMarkersRef = useRef<() => void>(() => undefined);
     const [overlayLayout, setOverlayLayout] = useState<OverlayLayout>({
@@ -711,6 +716,20 @@ export default function MarketStructureChart({
     const [rectSettingsOpen, setRectSettingsOpen] = useState(false);
     const [textEditorOpen, setTextEditorOpen] = useState(false);
     const [rightGutterPx, setRightGutterPx] = useState(68);
+    const [pricePlotWidthPx, setPricePlotWidthPx] = useState<number | null>(null);
+    const [chartViewportVersion, setChartViewportVersion] = useState(0);
+    const syncChartPlotMetricsRef = useRef<() => void>(() => {});
+    const readChartPlotWidth = useCallback((chart: IChartApi | null): number | null => {
+        if (!chart) return null;
+        const paneW = chart.paneSize().width;
+        if (Number.isFinite(paneW) && paneW > 40) return paneW;
+        const tsW = chart.timeScale().width();
+        if (Number.isFinite(tsW) && tsW > 40) return tsW;
+        const hostW = chartHostRef.current?.clientWidth ?? 0;
+        const rightW = chart.priceScale('right').width();
+        const fallback = hostW - (Number.isFinite(rightW) ? rightW : 0);
+        return Number.isFinite(fallback) && fallback > 40 ? fallback : null;
+    }, []);
     const activeDragElementRef = useRef<{ el: Element; pointerId: number } | null>(null);
     const [drawingStatus, setDrawingStatus] = useState('');
     const dragOriginRef = useRef<{ logical: number; start: number; end: number } | null>(null);
@@ -1619,6 +1638,7 @@ export default function MarketStructureChart({
             }
         };
         const onHostPointerMove = () => {
+            lowerPaneHoverActiveRef.current = false;
             // Repaints FRVP, Delta, TPO, Sessions & option walls at 60-120 FPS during BOTH X-pan and Y-price-scale drags
             if (isDraggingChartRef.current) {
                 scheduleImperativePaint();
@@ -1731,8 +1751,15 @@ export default function MarketStructureChart({
             if (rangeValue && rangeBoundsRafRef.current === null) {
                 rangeBoundsRafRef.current = requestAnimationFrame(() => {
                     rangeBoundsRafRef.current = null;
-                    const curTimes = barsRef.current.map((b) => Number(b.time));
-                    const curTfSec = TIMEFRAME_SECONDS[timeframe];
+                    syncChartPlotMetricsRef.current();
+                    setChartViewportVersion((v) => v + 1);
+                    const useCommitted = committedBarTimesRef.current.length > 0;
+                    const curTimes = useCommitted
+                        ? committedBarTimesRef.current
+                        : barTimesRef.current.length === barsRef.current.length
+                            ? barTimesRef.current
+                            : barsRef.current.map((b) => Number(b.time));
+                    const curTfSec = TIMEFRAME_SECONDS[useCommitted ? committedTimeframeRef.current : timeframeRef.current];
                     const fromSec = logicalIndexToTime(curTimes, rangeValue.from, curTfSec);
                     const toSec = logicalIndexToTime(curTimes, rangeValue.to, curTfSec);
                     if (fromSec !== null && toSec !== null) {
@@ -1763,13 +1790,16 @@ export default function MarketStructureChart({
                 const p = priceSeriesRef.current.coordinateToPrice(param.point.y);
                 if (p !== null && Number.isFinite(p)) nextPrice = Number(p);
             }
-            if (chartSurfaceRef.current) chartSurfaceRef.current.dataset.crosshairTime = activeTime ? String(activeTime) : '';
-            if (orderFlowPaneRef.current) orderFlowPaneRef.current.dataset.crosshairTime = activeTime ? String(activeTime) : '';
+            if (!lowerPaneHoverActiveRef.current) {
+                if (chartSurfaceRef.current) chartSurfaceRef.current.dataset.crosshairTime = activeTime ? String(activeTime) : '';
+                if (orderFlowPaneRef.current) orderFlowPaneRef.current.dataset.crosshairTime = activeTime ? String(activeTime) : '';
+            }
 
-            if (!crosshairSyncRef.current && lowerCrosshairRafRef.current === null) {
+            if (!crosshairSyncRef.current && !lowerPaneHoverActiveRef.current && lowerCrosshairRafRef.current === null) {
                 const syncedTime = param.time ? Number(param.time) : null;
                 lowerCrosshairRafRef.current = requestAnimationFrame(() => {
                     lowerCrosshairRafRef.current = null;
+                    if (lowerPaneHoverActiveRef.current) return;
                     setCrosshairFromLowerPane(false);
                     setSharedCrosshairTimeSec(syncedTime);
                 });
@@ -1820,14 +1850,24 @@ export default function MarketStructureChart({
         dvolLowerSeriesRef.current = dvolLowerSeries;
         markersPluginRef.current = seriesMarkersPlugin;
         refreshCachedRects();
-        const syncRightGutter = () => {
-            const w = chart.priceScale('right').width();
-            if (Number.isFinite(w) && w > 24) setRightGutterPx(Math.round(w));
+        const syncChartPlotMetrics = () => {
+            const rightW = chart.priceScale('right').width();
+            const plotW = readChartPlotWidth(chart);
+            if (Number.isFinite(rightW) && rightW > 16) {
+                const roundedRight = Math.round(rightW * 100) / 100;
+                setRightGutterPx((prev) => (prev === roundedRight ? prev : roundedRight));
+            }
+            if (plotW !== null && Number.isFinite(plotW) && plotW > 40) {
+                const roundedPlot = Math.round(plotW * 100) / 100;
+                setPricePlotWidthPx((prev) => (prev === roundedPlot ? prev : roundedPlot));
+            }
         };
-        syncRightGutter();
+        syncChartPlotMetricsRef.current = syncChartPlotMetrics;
+        syncChartPlotMetrics();
         const observer = new ResizeObserver(() => {
             refreshCachedRects();
-            syncRightGutter();
+            syncChartPlotMetrics();
+            setChartViewportVersion((v) => v + 1);
             scheduleImperativePaint();
             scheduleOverlayUpdate();
             requestAnimationFrame(() => simPositionsOverlayRef.current?.syncCoords());
@@ -1847,15 +1887,21 @@ export default function MarketStructureChart({
             if (overlayFrameRef.current !== null) cancelAnimationFrame(overlayFrameRef.current);
             if (imperativeRafRef.current !== null) cancelAnimationFrame(imperativeRafRef.current);
             if (pendingHoverRafRef.current !== null) cancelAnimationFrame(pendingHoverRafRef.current);
+            if (lowerCrosshairRafRef.current !== null) {
+                cancelAnimationFrame(lowerCrosshairRafRef.current);
+                lowerCrosshairRafRef.current = null;
+            }
+            lowerPaneHoverActiveRef.current = false;
             if (zoomAnimRafRef.current !== null) {
                 cancelAnimationFrame(zoomAnimRafRef.current);
                 zoomAnimRafRef.current = null;
             }
             if (wheelSettleTimerRef.current !== null) clearTimeout(wheelSettleTimerRef.current);
+            syncChartPlotMetricsRef.current = () => {};
             chart.remove(); priceChartRef.current = null; priceSeriesRef.current = null;
             boundsSeriesRef.current = null; priceLinesRef.current = [];
             prevBoundsRef.current = null; prevAvwapSigRef.current = ''; prevAvwapLenRef.current = 0; previousBarCountRef.current = 0;
-            firstBarTimeRef.current = 0; lastBarTimeRef.current = 0; committedBarsRef.current = []; committedScaleKeyRef.current = '';
+            firstBarTimeRef.current = 0; lastBarTimeRef.current = 0; committedBarsRef.current = []; committedBarTimesRef.current = []; committedTimeframeRef.current = timeframeRef.current; committedScaleKeyRef.current = '';
             avwapSeriesRef.current = null; upperBandSeriesRef.current = null; lowerBandSeriesRef.current = null;
             upperBand2SeriesRef.current = null; lowerBand2SeriesRef.current = null;
             upperBand3SeriesRef.current = null; lowerBand3SeriesRef.current = null;
@@ -2043,6 +2089,8 @@ export default function MarketStructureChart({
             newFirstSec !== prevFirstSec ||
             newLastSec !== prevLastSec;
         committedBarsRef.current = bars;
+        committedBarTimesRef.current = barTimes;
+        committedTimeframeRef.current = timeframe;
         committedScaleKeyRef.current = scaleContextKey;
         committedReplayRef.current = replayActive;
         firstBarTimeRef.current = newFirstSec;
@@ -2050,8 +2098,16 @@ export default function MarketStructureChart({
         previousBarCountRef.current = bars.length;
         paintImperativeRef.current();
         if (barWindowChanged) {
-            requestAnimationFrame(() => updateOverlayRef.current());
+            syncChartPlotMetricsRef.current();
+            setChartViewportVersion((v) => v + 1);
         }
+        requestAnimationFrame(() => {
+            syncChartPlotMetricsRef.current();
+            setChartViewportVersion((v) => v + 1);
+            if (barWindowChanged) {
+                updateOverlayRef.current();
+            }
+        });
     }, [bars, chartContextKey, replayActive, scaleContextKey]);
 
     useEffect(() => {
@@ -2632,7 +2688,12 @@ export default function MarketStructureChart({
             const main = priceChartRef.current;
             const candles = priceSeriesRef.current;
             if (!main || !candles || crosshairSyncRef.current) return;
+            if (lowerCrosshairRafRef.current !== null) {
+                cancelAnimationFrame(lowerCrosshairRafRef.current);
+                lowerCrosshairRafRef.current = null;
+            }
             if (!param.time) {
+                lowerPaneHoverActiveRef.current = false;
                 main.clearCrosshairPosition();
                 setCrosshairFromLowerPane(false);
                 setSharedCrosshairTimeSec(null);
@@ -2641,6 +2702,7 @@ export default function MarketStructureChart({
             const targetSec = Number(param.time);
             const bar = findByTime(barsRef.current, targetSec);
             if (!bar) return;
+            lowerPaneHoverActiveRef.current = true;
             crosshairSyncRef.current = true;
             main.setCrosshairPosition(bar.close, param.time, candles);
             if (chartSurfaceRef.current) chartSurfaceRef.current.dataset.crosshairTime = String(param.time);
@@ -2840,10 +2902,22 @@ export default function MarketStructureChart({
                 priceChartRef.current.timeScale().setVisibleLogicalRange(preservedRange);
                 queueMicrotask(() => { rangeSyncRef.current = false; });
             }
+            syncChartPlotMetricsRef.current();
             updateOverlayRef.current();
         });
         return () => cancelAnimationFrame(frame);
     }, [activeOrderFlowStudy, hasEverHydrated, studyPaneHeight, studyPaneOpen]);
+
+    useEffect(() => {
+        lowerPaneHoverActiveRef.current = false;
+        if (!studyPaneOpen) {
+            if (lowerCrosshairRafRef.current !== null) {
+                cancelAnimationFrame(lowerCrosshairRafRef.current);
+                lowerCrosshairRafRef.current = null;
+            }
+            setCrosshairFromLowerPane(false);
+        }
+    }, [activeOrderFlowStudy, studyPaneOpen]);
 
     useEffect(() => {
         if (!dragTarget || objectLocked) return;
@@ -3983,8 +4057,13 @@ export default function MarketStructureChart({
     const sharedTimeToX = useCallback((timeSec: number): number | null => {
         const chart = priceChartRef.current;
         if (!chart || !barsRef.current.length || !Number.isFinite(timeSec)) return null;
-        const curTimes = barsRef.current.map((b) => Number(b.time));
-        const tfSec = TIMEFRAME_SECONDS[timeframe];
+        const useCommitted = committedBarTimesRef.current.length > 0;
+        const curTimes = useCommitted
+            ? committedBarTimesRef.current
+            : barTimesRef.current.length === barsRef.current.length
+                ? barTimesRef.current
+                : barsRef.current.map((b) => Number(b.time));
+        const tfSec = TIMEFRAME_SECONDS[useCommitted ? committedTimeframeRef.current : timeframeRef.current];
         const logical = timeToLogicalIndex(curTimes, timeSec, tfSec);
         if (logical !== null && Number.isFinite(logical)) {
             const ts = chart.timeScale();
@@ -4013,12 +4092,59 @@ export default function MarketStructureChart({
 
     const sharedXToTimeSec = useCallback((xPx: number): number | null => {
         const chart = priceChartRef.current;
-        if (!chart || !barsRef.current.length || !Number.isFinite(xPx)) return null;
-        const logical = chart.timeScale().coordinateToLogical(xPx as any);
+        if (!chart || !barsRef.current.length || !Number.isFinite(xPx) || xPx < 0) return null;
+        const ts = chart.timeScale();
+        const plotW = readChartPlotWidth(chart);
+        if (plotW !== null && xPx > plotW) return null;
+        const logical = ts.coordinateToLogical(xPx as any);
         if (logical === null || !Number.isFinite(Number(logical))) return null;
-        const curTimes = barsRef.current.map((b) => Number(b.time));
-        return logicalIndexToTime(curTimes, Number(logical), TIMEFRAME_SECONDS[timeframe]);
-    }, [timeframe]);
+        const useCommitted = committedBarTimesRef.current.length > 0;
+        const curTimes = useCommitted
+            ? committedBarTimesRef.current
+            : barTimesRef.current.length === barsRef.current.length
+                ? barTimesRef.current
+                : barsRef.current.map((b) => Number(b.time));
+        const tfSec = TIMEFRAME_SECONDS[useCommitted ? committedTimeframeRef.current : timeframeRef.current];
+        return logicalIndexToTime(curTimes, Number(logical), tfSec);
+    }, [readChartPlotWidth, timeframe]);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const win = window as unknown as {
+            __BTC_PRICE_CHART_TIME_TO_X__?: {
+                timeToX: (timeSec: number) => number | null;
+                xToTimeSec: (xPx: number) => number | null;
+                plotWidthPx: () => number | null;
+                rightGutterPx: () => number | null;
+                visibleTimeBounds: () => { fromSec: number; toSec: number } | null;
+                barTimeRange: () => { firstSec: number; lastSec: number; count: number; timeframe: ChartTimeframe } | null;
+            };
+        };
+        win.__BTC_PRICE_CHART_TIME_TO_X__ = {
+            timeToX: sharedTimeToX,
+            xToTimeSec: sharedXToTimeSec,
+            plotWidthPx: () => readChartPlotWidth(priceChartRef.current),
+            rightGutterPx: () => {
+                const w = priceChartRef.current?.priceScale('right').width();
+                return w !== undefined && Number.isFinite(w) ? Number(w) : null;
+            },
+            visibleTimeBounds: () => visibleTimeBounds,
+            barTimeRange: () => {
+                const useCommitted = committedBarsRef.current.length > 0;
+                const list = useCommitted ? committedBarsRef.current : barsRef.current;
+                if (!list.length) return null;
+                return {
+                    firstSec: Number(list[0].time),
+                    lastSec: Number(list[list.length - 1].time),
+                    count: list.length,
+                    timeframe: useCommitted ? committedTimeframeRef.current : timeframeRef.current,
+                };
+            },
+        };
+        return () => {
+            delete win.__BTC_PRICE_CHART_TIME_TO_X__;
+        };
+    }, [sharedTimeToX, sharedXToTimeSec, timeframe, visibleTimeBounds]);
 
     const priceAtTimeSec = useCallback((timeSec: number): number | null => {
         const bar = findByTime(barsRef.current, Math.floor(timeSec));
@@ -4055,7 +4181,12 @@ export default function MarketStructureChart({
         const main = priceChartRef.current;
         const candles = priceSeriesRef.current;
         if (!main || !candles) return;
+        if (lowerCrosshairRafRef.current !== null) {
+            cancelAnimationFrame(lowerCrosshairRafRef.current);
+            lowerCrosshairRafRef.current = null;
+        }
         if (timeSec === null) {
+            lowerPaneHoverActiveRef.current = false;
             crosshairSyncRef.current = true;
             main.clearCrosshairPosition();
             setCrosshairFromLowerPane(false);
@@ -4065,6 +4196,7 @@ export default function MarketStructureChart({
             queueMicrotask(() => { crosshairSyncRef.current = false; });
             return;
         }
+        lowerPaneHoverActiveRef.current = true;
         const clampedSec = Math.floor(timeSec);
         const nearestBar = findByTime(barsRef.current, clampedSec);
         const nearestPrice = priceAtTimeSec(clampedSec);
@@ -5361,7 +5493,8 @@ export default function MarketStructureChart({
                 </button>
                 {crosshairFromLowerPane && sharedCrosshairTimeSec !== null && (() => {
                     const hx = sharedTimeToX(sharedCrosshairTimeSec);
-                    if (hx === null || hx < 0 || hx > (overlayLayout.width || 1800)) return null;
+                    const maxPlotX = pricePlotWidthPx ?? (overlayLayout.width || 1800);
+                    if (hx === null || hx < 0 || hx > maxPlotX) return null;
                     return (
                         <div
                             data-testid="synced-price-crosshair-line"
@@ -5427,6 +5560,8 @@ export default function MarketStructureChart({
                     xToTimeSec={sharedXToTimeSec}
                     visibleTimeBounds={visibleTimeBounds}
                     rightGutterPx={rightGutterPx}
+                    pricePlotWidthPx={pricePlotWidthPx}
+                    chartViewportVersion={chartViewportVersion}
                     sharedCrosshairTimeSec={sharedCrosshairTimeSec}
                     onHoverTimeSec={handleHoverTimeFromLowerPane}
                     venueLabel={getVenueDisplayLabel(marketVenue)}

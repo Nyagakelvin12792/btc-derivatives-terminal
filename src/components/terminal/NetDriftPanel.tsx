@@ -145,6 +145,34 @@ export function computePriceDriftRelation(
           };
 }
 
+export const NET_DRIFT_MAX_CONTINUOUS_GAP_MS = 5 * 60_000;
+
+/**
+ * Splits projected points into contiguous runs so missing intervals greater than
+ * `maxGapMs` stay blank rather than connected by misleading straight lines.
+ */
+export function buildGapAwareSegments<T extends { timestampMs: number }>(
+    points: ReadonlyArray<{ pt: T; x: number }>,
+    maxGapMs: number = NET_DRIFT_MAX_CONTINUOUS_GAP_MS,
+): Array<Array<{ pt: T; x: number }>> {
+    const segments: Array<Array<{ pt: T; x: number }>> = [];
+    let current: Array<{ pt: T; x: number }> = [];
+    for (const item of points) {
+        if (!Number.isFinite(item.x)) continue;
+        const prev = current[current.length - 1];
+        if (prev && item.pt.timestampMs - prev.pt.timestampMs > maxGapMs) {
+            segments.push(current);
+            current = [item];
+        } else {
+            current.push(item);
+        }
+    }
+    if (current.length > 0) {
+        segments.push(current);
+    }
+    return segments;
+}
+
 export interface NetDriftPanelProps {
     data: NetDriftSummaryV1 | null;
     loading?: boolean;
@@ -154,6 +182,8 @@ export interface NetDriftPanelProps {
     xToTimeSec?: (xPx: number) => number | null;
     visibleTimeBounds?: { fromSec: number; toSec: number } | null;
     rightGutterPx?: number;
+    pricePlotWidthPx?: number | null;
+    chartViewportVersion?: number;
     sharedCrosshairTimeSec?: number | null;
     onHoverTimeSec?: (timeSec: number | null) => void;
     venueLabel?: string;
@@ -259,6 +289,8 @@ export default function NetDriftPanel({
     xToTimeSec,
     visibleTimeBounds = null,
     rightGutterPx = 68,
+    pricePlotWidthPx = null,
+    chartViewportVersion = 0,
     sharedCrosshairTimeSec = null,
     onHoverTimeSec,
     venueLabel = 'Binance Perp',
@@ -275,9 +307,10 @@ export default function NetDriftPanel({
     onToggleCallPutBreakdown,
     onZoomToTimeWindow,
 }: NetDriftPanelProps) {
-    const canvasHostRef = useRef<HTMLDivElement | null>(null);
+    const [hostNode, setHostNode] = useState<HTMLDivElement | null>(null);
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
-    const [size, setSize] = useState<{ w: number; h: number }>({ w: 900, h: 160 });
+    const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+    const [dpr, setDpr] = useState<number>(() => (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1));
     const [fitMode, setFitMode] = useState<'CHART_SYNC' | 'FIT_FLOW'>('CHART_SYNC');
     const [localShowLegs, setLocalShowLegs] = useState(false);
     const [lessonOpen, setLessonOpen] = useState(false);
@@ -297,19 +330,63 @@ export default function NetDriftPanel({
     const showLegs = showCallPutBreakdown ?? localShowLegs;
 
     useEffect(() => {
-        const el = canvasHostRef.current;
-        if (!el || typeof ResizeObserver === 'undefined') return;
-        const update = () => {
-            const rect = el.getBoundingClientRect();
-            if (rect.width > 0 && rect.height > 0) {
-                setSize({ w: Math.floor(rect.width), h: Math.floor(rect.height) });
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+        const mq = window.matchMedia(`(resolution: ${dpr}dppx)`);
+        const onChange = () => {
+            const next = window.devicePixelRatio || 1;
+            setDpr((prev) => (prev === next ? prev : next));
+        };
+        if (typeof mq.addEventListener === 'function') {
+            mq.addEventListener('change', onChange);
+            return () => mq.removeEventListener('change', onChange);
+        }
+        mq.addListener(onChange);
+        return () => mq.removeListener(onChange);
+    }, [dpr]);
+
+    useEffect(() => {
+        if (!hostNode) return;
+        const measure = () => {
+            const rect = hostNode.getBoundingClientRect();
+            const rawW = rect.width > 0 ? rect.width : hostNode.clientWidth;
+            const rawH = rect.height > 0 ? rect.height : hostNode.clientHeight;
+            if (rawW > 0 && rawH > 0) {
+                const nextW = Math.round(rawW);
+                const nextH = Math.round(rawH);
+                setSize((prev) => (prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }));
             }
         };
-        const ro = new ResizeObserver(update);
-        ro.observe(el);
-        update();
-        return () => ro.disconnect();
-    }, []);
+        measure();
+        const rafId = typeof window !== 'undefined' ? window.requestAnimationFrame(measure) : 0;
+        const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+        ro?.observe(hostNode);
+        if (typeof window !== 'undefined') {
+            window.addEventListener('resize', measure);
+        }
+        return () => {
+            if (rafId && typeof window !== 'undefined') window.cancelAnimationFrame(rafId);
+            ro?.disconnect();
+            if (typeof window !== 'undefined') {
+                window.removeEventListener('resize', measure);
+            }
+        };
+    }, [hostNode]);
+
+    useEffect(() => {
+        if (!hostNode || (size.w > 0 && size.h > 0)) return;
+        if (typeof window === 'undefined') return;
+        const rafId = window.requestAnimationFrame(() => {
+            const rect = hostNode.getBoundingClientRect();
+            const rawW = rect.width > 0 ? rect.width : hostNode.clientWidth;
+            const rawH = rect.height > 0 ? rect.height : hostNode.clientHeight;
+            if (rawW > 0 && rawH > 0) {
+                const nextW = Math.round(rawW);
+                const nextH = Math.round(rawH);
+                setSize((prev) => (prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }));
+            }
+        });
+        return () => window.cancelAnimationFrame(rafId);
+    }, [hostNode, data, loading, dataMode, chartViewportVersion, size.h, size.w]);
 
     const permittedSeries = useMemo<NetDriftPoint[]>(() => {
         const raw = data?.series ?? [];
@@ -370,29 +447,35 @@ export default function NetDriftPanel({
 
     useEffect(() => {
         const canvas = canvasRef.current;
-        if (!canvas) return;
-        const w = Math.max(160, size.w);
-        const h = Math.max(96, size.h);
-        const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-        canvas.width = Math.floor(w * dpr);
-        canvas.height = Math.floor(h * dpr);
+        if (!canvas || size.w <= 0 || size.h <= 0) return;
+        const w = size.w;
+        const h = size.h;
+        const activeDpr = Math.max(1, dpr || (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1));
+        const backingW = Math.max(1, Math.round(w * activeDpr));
+        const backingH = Math.max(1, Math.round(h * activeDpr));
+        if (canvas.width !== backingW) canvas.width = backingW;
+        if (canvas.height !== backingH) canvas.height = backingH;
         canvas.style.width = `${w}px`;
         canvas.style.height = `${h}px`;
 
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.setTransform(activeDpr, 0, 0, activeDpr, 0, 0);
         ctx.clearRect(0, 0, w, h);
 
         const isLight = theme === 'light';
         const padLeft = 0;
-        const gutter = Math.max(56, rightGutterPx);
-        const padTop = 66;
-        const axisHeight = 24;
+        const useFitFlow = fitMode === 'FIT_FLOW' && flowSpanSec !== null;
+        const rawGutter =
+            !useFitFlow && pricePlotWidthPx !== null && Number.isFinite(pricePlotWidthPx) && pricePlotWidthPx > 40
+                ? Math.max(0, w - Math.min(w - 40, pricePlotWidthPx))
+                : Math.max(56, rightGutterPx);
+        const gutter = Math.min(w - 40, rawGutter);
+        const padTop = 8;
+        const axisHeight = 22;
         const plotW = Math.max(40, w - padLeft - gutter);
         const plotH = Math.max(24, h - padTop - axisHeight);
 
-        const useFitFlow = fitMode === 'FIT_FLOW' && flowSpanSec !== null;
         const fallbackFromSec = useFitFlow
             ? flowSpanSec.fromSec
             : visibleTimeBounds?.fromSec ??
@@ -417,8 +500,7 @@ export default function NetDriftPanel({
         for (const pt of permittedSeries) {
             const x = mapTimeSecToX(pt.timestampMs / 1000);
             if (x !== null && Number.isFinite(x)) {
-                const prevX = mappedAll.length > 0 ? mappedAll[mappedAll.length - 1].x : -Infinity;
-                mappedAll.push({ pt, x: Math.max(prevX, x) });
+                mappedAll.push({ pt, x });
             }
         }
         let firstVis = mappedAll.findIndex((item) => item.x >= -2);
@@ -546,24 +628,34 @@ export default function NetDriftPanel({
             ctx.rect(0, padTop, plotW, plotH);
             ctx.clip();
 
-            // Primary Net Drift single consistent readable line
-            ctx.beginPath();
-            plottedPts.forEach(({ pt, x }, idx) => {
-                const y = yForVal(pt.netDriftUsd);
-                if (idx === 0) ctx.moveTo(x, y);
-                else ctx.lineTo(x, y);
-            });
+            // Primary Net Drift single consistent readable line (keep missing intervals blank)
+            const driftSegments = buildGapAwareSegments(plottedPts, NET_DRIFT_MAX_CONTINUOUS_GAP_MS);
             ctx.strokeStyle = singleDriftColor;
+            ctx.fillStyle = singleDriftColor;
             ctx.lineWidth = 2;
             ctx.lineJoin = 'round';
             ctx.lineCap = 'round';
-            ctx.stroke();
+            for (const segment of driftSegments) {
+                if (segment.length === 1) {
+                    ctx.beginPath();
+                    ctx.arc(segment[0].x, yForVal(segment[0].pt.netDriftUsd), 2.5, 0, Math.PI * 2);
+                    ctx.fill();
+                    continue;
+                }
+                ctx.beginPath();
+                segment.forEach(({ pt, x }, idx) => {
+                    const y = yForVal(pt.netDriftUsd);
+                    if (idx === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                });
+                ctx.stroke();
+            }
 
             const maxChange = Math.max(1, ...plottedPts.map((p, i) => Math.abs(p.pt.netDriftUsd - (plottedPts[i - 1]?.pt.netDriftUsd ?? p.pt.netDriftUsd))));
             plottedPts.forEach(({ pt, x }, i) => {
                 if (!i) return;
                 const previous = plottedPts[i - 1];
-                if (pt.timestampMs - previous.pt.timestampMs > 5 * 60_000) return;
+                if (pt.timestampMs - previous.pt.timestampMs > NET_DRIFT_MAX_CONTINUOUS_GAP_MS) return;
                 const delta = pt.netDriftUsd - previous.pt.netDriftUsd;
                 ctx.fillStyle = delta >= 0 ? bullStroke : bearStroke;
                 const height = 2 + Math.abs(delta) / maxChange * 12;
@@ -577,13 +669,16 @@ export default function NetDriftPanel({
                     ctx.strokeStyle = col;
                     ctx.lineWidth = 1.2;
                     ctx.setLineDash([4, 3]);
-                    ctx.beginPath();
-                    plottedPts.forEach(({ pt, x }, idx) => {
-                        const y = yForVal(getter(pt));
-                        if (idx === 0) ctx.moveTo(x, y);
-                        else ctx.lineTo(x, y);
-                    });
-                    ctx.stroke();
+                    for (const segment of driftSegments) {
+                        if (segment.length < 2) continue;
+                        ctx.beginPath();
+                        segment.forEach(({ pt, x }, idx) => {
+                            const y = yForVal(getter(pt));
+                            if (idx === 0) ctx.moveTo(x, y);
+                            else ctx.lineTo(x, y);
+                        });
+                        ctx.stroke();
+                    }
                     ctx.restore();
                 };
                 drawThinLeg((p) => p.callDriftUsd, bullStroke);
@@ -604,18 +699,20 @@ export default function NetDriftPanel({
                       ? `No Deribit options prints in ${data?.dteBucket ?? 'selected'} expiry filter (distinct from measured $0)`
                       : covStatus === 'UNAVAILABLE'
                         ? 'Options flow coverage unavailable — feed paused or no recent prints'
-                        : 'No Deribit options prints in visible range — click Fit Flow or switch timeframe';
+                        : !useFitFlow && covStatus === 'MEASURED' && permittedSeries.length > 0 && mappedAll.length === 0
+                          ? 'Syncing with price chart timeline…'
+                          : 'No Deribit options prints in visible range — switch to Flow only or click Zoom both';
             ctx.fillText(emptyMsg, plotW * 0.5, padTop + plotH * 0.5);
             ctx.restore();
         }
 
         // Overlaid BTC Price Line on Left Y-Scale so Price ↔ Drift interaction is crystal clear
         if (showPriceOverlay && normalizedPricePoints.length >= 2) {
-            const mappedPrice: Array<{ x: number; close: number }> = [];
+            const mappedPrice: Array<{ pt: { timestampMs: number; close: number }; x: number }> = [];
             for (const p of normalizedPricePoints) {
                 const x = mapTimeSecToX(p.timeSec);
                 if (x !== null && Number.isFinite(x)) {
-                    mappedPrice.push({ x, close: p.close });
+                    mappedPrice.push({ pt: { timestampMs: p.timeSec * 1000, close: p.close }, x });
                 }
             }
             const firstPVis = mappedPrice.findIndex((p) => p.x >= -4);
@@ -635,8 +732,8 @@ export default function NetDriftPanel({
                 let pMin = Infinity;
                 let pMax = -Infinity;
                 for (const p of visPrices) {
-                    if (p.close < pMin) pMin = p.close;
-                    if (p.close > pMax) pMax = p.close;
+                    if (p.pt.close < pMin) pMin = p.pt.close;
+                    if (p.pt.close > pMax) pMax = p.pt.close;
                 }
                 const pSpan = Math.max(50, pMax - pMin);
                 pMin -= pSpan * 0.1;
@@ -652,13 +749,25 @@ export default function NetDriftPanel({
                 ctx.lineWidth = 1.6;
                 ctx.lineJoin = 'round';
                 ctx.lineCap = 'round';
-                ctx.beginPath();
-                visPrices.forEach((pt, idx) => {
-                    const y = yForPrice(pt.close);
-                    if (idx === 0) ctx.moveTo(pt.x, y);
-                    else ctx.lineTo(pt.x, y);
-                });
-                ctx.stroke();
+                const priceSteps: number[] = [];
+                for (let i = 1; i < visPrices.length; i += 1) {
+                    const dt = visPrices[i].pt.timestampMs - visPrices[i - 1].pt.timestampMs;
+                    if (dt > 0) priceSteps.push(dt);
+                }
+                priceSteps.sort((a, b) => a - b);
+                const medianPriceStepMs =
+                    priceSteps.length > 0 ? priceSteps[Math.floor(priceSteps.length / 2)] : NET_DRIFT_MAX_CONTINUOUS_GAP_MS;
+                const priceGapThresholdMs = Math.max(NET_DRIFT_MAX_CONTINUOUS_GAP_MS, medianPriceStepMs * 2.5);
+                for (const segment of buildGapAwareSegments(visPrices, priceGapThresholdMs)) {
+                    if (segment.length < 2) continue;
+                    ctx.beginPath();
+                    segment.forEach((item, idx) => {
+                        const y = yForPrice(item.pt.close);
+                        if (idx === 0) ctx.moveTo(item.x, y);
+                        else ctx.lineTo(item.x, y);
+                    });
+                    ctx.stroke();
+                }
                 ctx.restore();
 
                 // Left-side compact BTC Price scale labels (positioned below top-left legend)
@@ -705,11 +814,16 @@ export default function NetDriftPanel({
         ctx.font = '500 11px Inter, sans-serif';
         ctx.fillStyle = isLight ? '#475569' : '#848E9C';
         ctx.textBaseline = 'middle';
+        if (useFitFlow) {
+            ctx.textAlign = 'left';
+            ctx.fillText('Flow clock (UTC)', 8, h - axisHeight / 2);
+        }
         ctx.textAlign = 'center';
+        const minTickX = useFitFlow ? 112 : 28;
         for (const frac of [0.1, 0.3, 0.5, 0.7, 0.9]) {
             const tickSec = fallbackFromSec + spanSec * frac;
             const tx = mapTimeSecToX(tickSec);
-            if (tx !== null && tx > 28 && tx < plotW - 28) {
+            if (tx !== null && tx > minTickX && tx < plotW - 28) {
                 ctx.fillText(formatUtcTick(tickSec, spanSec), tx, h - axisHeight / 2);
             }
         }
@@ -751,15 +865,54 @@ export default function NetDriftPanel({
                 }
             }
         }
+
+        if (typeof window !== 'undefined') {
+            const win = window as unknown as {
+                __BTC_NET_DRIFT_SYNC_PROBES__?: {
+                    mode: 'ALIGNED_TO_PRICE' | 'FLOW_ONLY';
+                    hostW: number;
+                    hostH: number;
+                    canvasCssW: number;
+                    canvasCssH: number;
+                    canvasBackingW: number;
+                    canvasBackingH: number;
+                    dpr: number;
+                    plotW: number;
+                    gutterW: number;
+                    plottedCount: number;
+                    mappedPoints: Array<{ timeSec: number; x: number }>;
+                };
+            };
+            win.__BTC_NET_DRIFT_SYNC_PROBES__ = {
+                mode: useFitFlow ? 'FLOW_ONLY' : 'ALIGNED_TO_PRICE',
+                hostW: w,
+                hostH: h,
+                canvasCssW: w,
+                canvasCssH: h,
+                canvasBackingW: backingW,
+                canvasBackingH: backingH,
+                dpr: activeDpr,
+                plotW,
+                gutterW: gutter,
+                plottedCount: plottedPts.length,
+                mappedPoints: mappedAll.map(({ pt, x }) => ({
+                    timeSec: pt.timestampMs / 1000,
+                    x,
+                })),
+            };
+        }
     }, [
+        chartViewportVersion,
         data?.coverageStatus,
         data?.dteBucket,
         downColor,
+        dpr,
         fitMode,
         flowSpanSec,
         netColor,
         normalizedPricePoints,
         permittedSeries,
+        pricePlotWidthPx,
         replayCursorMs,
         resolvedCrosshair.point,
         rightGutterPx,
@@ -774,6 +927,14 @@ export default function NetDriftPanel({
         upColor,
         visibleTimeBounds,
     ]);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        return () => {
+            const win = window as unknown as { __BTC_NET_DRIFT_SYNC_PROBES__?: unknown };
+            delete win.__BTC_NET_DRIFT_SYNC_PROBES__;
+        };
+    }, []);
 
     if (dataMode === 'DEMO') {
         return (
@@ -809,71 +970,87 @@ export default function NetDriftPanel({
             ? `${formatUsdSigned(data.recent15mDriftUsd)} (${data.recent15mTradeCount}tr)`
             : 'N/A';
 
+    const useFitFlowDisplay = fitMode === 'FIT_FLOW' && flowSpanSec !== null;
+    const effectivePlotW =
+        size.w > 0
+            ? !useFitFlowDisplay && pricePlotWidthPx !== null && Number.isFinite(pricePlotWidthPx) && pricePlotWidthPx > 40
+                ? Math.min(Math.max(40, size.w - 40), pricePlotWidthPx)
+                : Math.max(40, size.w - Math.max(56, rightGutterPx))
+            : 0;
+    const effectiveGutterW = size.w > 0 ? Math.max(0, size.w - effectivePlotW) : Math.max(56, rightGutterPx);
+
     return (
         <div
             data-testid="net-drift-panel"
             data-crosshair-time={sharedCrosshairTimeSec ? String(sharedCrosshairTimeSec) : ''}
+            data-sync-mode={useFitFlowDisplay ? 'FLOW_ONLY' : 'ALIGNED_TO_PRICE'}
+            data-coverage-status={covStatus}
+            data-host-width={String(size.w)}
+            data-host-height={String(size.h)}
+            data-canvas-css-width={String(size.w)}
+            data-canvas-css-height={String(size.h)}
+            data-canvas-dpr={String(dpr)}
+            data-plot-width={String(Math.round(effectivePlotW * 100) / 100)}
+            data-right-gutter={String(Math.round(effectiveGutterW * 100) / 100)}
+            data-series-count={String(permittedSeries.length)}
             className="relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-[var(--bg-canvas)] font-sans"
         >
-            <div className="absolute left-3 top-9 right-20 z-20 flex items-center gap-3 text-[11px] tabular-nums" data-testid="drift-change-summary">
-                <span className="text-sky-400">Net {formatUsdSigned(permittedSeries.at(-1)?.netDriftUsd ?? 0)}</span>
-                <label>Change <select aria-label="Drift change window" value={changeWindow} onChange={e => setChangeWindow(Number(e.target.value))} className="bg-[var(--bg-surface)]"><option value={15}>15m</option><option value={60}>60m</option></select></label>
-                <strong className={recentChange === null ? 'text-[var(--text-muted)]' : recentChange >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}>{recentChange === null ? 'Insufficient window coverage' : `${formatUsdSigned(recentChange)} ${recentChange >= 0 ? '↑ Improving' : '↓ Deteriorating'}`}</strong>
-                <span className="text-[var(--text-muted)]">{data?.historyRange === '24h' ? '24h' : 'Today UTC'} · {data?.historyComplete ? 'Range fetched' : 'Partial history'} · Options context, not an entry</span>
-            </div>
-            {/* Compact Top-Right Price-vs-Drift Relation, Telemetry, Controls & Read Net Drift Lesson */}
-            <div className="pointer-events-none absolute left-[296px] right-[76px] top-1.5 z-20 flex flex-wrap items-center justify-end gap-1.5 text-[11px]">
-                <div
-                    data-testid="net-drift-crosshair-readout"
-                    title={relation.detail}
-                    className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 px-2 py-0.5 tabular-nums backdrop-blur-sm"
-                >
-                    <span
-                        data-testid="net-drift-relation-badge"
-                        className={`rounded border px-1.5 py-px text-[10.5px] font-semibold ${relationBadgeClass(relation.kind)}`}
-                    >
-                        {covStatus === 'NO_TRADES_IN_EXPIRY'
-                            ? `No ${dteLabel} Trades`
-                            : covStatus === 'UNAVAILABLE'
-                              ? 'Coverage Unavailable'
-                              : relation.label}
-                    </span>
-                    <span className="text-[10.5px] text-[var(--text-secondary)]">
-                        Expiry: <b className="text-[var(--text-primary)]">{dteLabel}</b>
-                    </span>
-                    <span className="hidden lg:inline text-[10.5px] text-[var(--text-secondary)]" title="Actual options trade timestamp span">
-                        {spanLabel}
-                    </span>
-                    <span
-                        data-testid="net-drift-15m-flow"
-                        className={`text-[10.5px] font-medium ${
-                            (data?.recent15mDriftUsd ?? 0) >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'
+            {/* Controls & telemetry bar kept outside the plot box so canvas never clips or overlaps controls */}
+            <div
+                data-testid="net-drift-controls-bar"
+                className="relative z-20 flex shrink-0 flex-col gap-1 border-b border-[var(--border-subtle)]/60 bg-[var(--bg-canvas)] px-2.5 pt-[40px] pb-1 sm:pt-1.5"
+            >
+                <div className="flex min-h-[30px] items-center justify-between gap-2 overflow-x-auto whitespace-nowrap text-[11px] sm:justify-end sm:pl-[388px]">
+                <div className="flex shrink-0 items-center gap-1.5" data-testid="net-drift-mode-group">
+                    <button
+                        type="button"
+                        data-testid="net-drift-mode-aligned"
+                        aria-pressed={!useFitFlowDisplay}
+                        onClick={() => setFitMode('CHART_SYNC')}
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors ${
+                            !useFitFlowDisplay
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/90 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                         }`}
+                        title="Default: align Net Drift directly to the price chart UTC timeline"
                     >
-                        15m: {flow15mLabel}
-                    </span>
-                    {sharedCrosshairTimeSec !== null && (
-                        <span className="text-[var(--text-secondary)]">
-                            {new Date(sharedCrosshairTimeSec * 1000).toISOString().slice(11, 16)} UTC
-                        </span>
+                        Aligned to price
+                    </button>
+                    <button
+                        type="button"
+                        data-testid="net-drift-fit-toggle"
+                        data-mode="flow"
+                        aria-pressed={useFitFlowDisplay}
+                        onClick={() => setFitMode('FIT_FLOW')}
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors ${
+                            useFitFlowDisplay
+                                ? 'border-[var(--gold)] bg-[var(--gold-soft)] text-[var(--gold)] font-semibold'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/90 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                        title="Independent Flow clock (UTC) across available Deribit flow"
+                    >
+                        <Maximize2 className="size-3" />
+                        <span>Flow only</span>
+                    </button>
+                    {flowSpanSec && onZoomToTimeWindow && (
+                        <button
+                            type="button"
+                            data-testid="net-drift-zoom-chart-btn"
+                            onClick={() => {
+                                setFitMode('CHART_SYNC');
+                                onZoomToTimeWindow(flowSpanSec.fromSec, flowSpanSec.toSec);
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors ${
+                                isNarrowCoverageInChart
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
+                                    : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/90 text-[var(--text-primary)] hover:border-[var(--accent)]/50'
+                            }`}
+                            title="Explicitly zoom both price and Net Drift panes to covered Deribit flow window"
+                        >
+                            <ZoomIn className="size-3" />
+                            <span>Zoom both</span>
+                        </button>
                     )}
-                    {resolvedCrosshair.price !== null && (
-                        <span className="font-medium text-[var(--text-primary)]">
-                            {venueLabel}: ${resolvedCrosshair.price.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
-                        </span>
-                    )}
-                    <span className={`font-semibold ${covStatus !== 'MEASURED' ? 'text-[var(--text-secondary)]' : 'text-[#38BDF8]'}`}>
-                        Net {covStatus === 'MEASURED' && activePt ? formatUsdSigned(activePt.netDriftUsd) : 'Unavailable'}
-                    </span>
-                    {showLegs && activePt && (
-                        <>
-                            <span className="text-[var(--bull)]">Call {formatUsdSigned(activePt.callDriftUsd)}</span>
-                            <span className="text-[var(--bear)]">Put {formatUsdSigned(activePt.putDriftUsd)}</span>
-                        </>
-                    )}
-                    <span className="hidden xl:inline text-[var(--text-secondary)]">
-                        · {formatAgeLabel(resolvedCrosshair.ageMs)}
-                    </span>
                 </div>
 
                 <button
@@ -881,7 +1058,7 @@ export default function NetDriftPanel({
                     data-testid="read-net-drift-btn"
                     aria-expanded={lessonOpen}
                     onClick={() => setLessonOpen(true)}
-                    className={`pointer-events-auto inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors ${
+                    className={`pointer-events-auto inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors ${
                         lessonOpen
                             ? 'border-[#38BDF8] bg-sky-500/20 text-[#38BDF8]'
                             : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/92 text-[var(--text-primary)] hover:border-[#38BDF8]/60'
@@ -996,7 +1173,7 @@ export default function NetDriftPanel({
                         if (onToggleCallPutBreakdown) onToggleCallPutBreakdown();
                         else setLocalShowLegs((v) => !v);
                     }}
-                    className={`pointer-events-auto rounded-md border px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors ${
+                    className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors ${
                         showLegs
                             ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                             : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/90 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1006,41 +1183,12 @@ export default function NetDriftPanel({
                     Calls/Puts
                 </button>
 
-                <button
-                    type="button"
-                    data-testid="net-drift-fit-toggle"
-                    aria-pressed={fitMode === 'FIT_FLOW'}
-                    onClick={() => setFitMode((m) => (m === 'CHART_SYNC' ? 'FIT_FLOW' : 'CHART_SYNC'))}
-                    className={`pointer-events-auto inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium cursor-pointer transition-colors ${
-                        fitMode === 'FIT_FLOW'
-                            ? 'border-[var(--gold)] bg-[var(--gold-soft)] text-[var(--gold)]'
-                            : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/90 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                    title="Switch between exact UTC alignment with the candle chart or expanded Deribit flow window"
-                >
-                    <Maximize2 className="size-3" />
-                    <span>{fitMode === 'FIT_FLOW' ? 'Chart Sync' : 'Fit Flow'}</span>
-                </button>
-
-                {fitMode === 'CHART_SYNC' && isNarrowCoverageInChart && flowSpanSec && onZoomToTimeWindow && (
-                    <button
-                        type="button"
-                        data-testid="net-drift-zoom-chart-btn"
-                        onClick={() => onZoomToTimeWindow(flowSpanSec.fromSec, flowSpanSec.toSec)}
-                        className="pointer-events-auto inline-flex items-center gap-1 rounded-md border border-[var(--accent)]/45 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:opacity-90 cursor-pointer"
-                        title="Zoom candle chart to Deribit options flow window"
-                    >
-                        <ZoomIn className="size-3" />
-                        <span>Zoom Chart</span>
-                    </button>
-                )}
-
                 <Popover.Root>
                     <Popover.Trigger asChild>
                         <button
                             type="button"
                             data-testid="net-drift-walls-popover-btn"
-                            className="pointer-events-auto inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/92 px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)]/50 cursor-pointer"
+                            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/92 px-2 py-0.5 text-[11px] font-medium text-[var(--text-primary)] hover:border-[var(--accent)]/50 cursor-pointer"
                         >
                             <ShieldCheck className="size-3 text-[var(--gold)]" />
                             <span>Walls</span>
@@ -1103,19 +1251,107 @@ export default function NetDriftPanel({
                         </Popover.Content>
                     </Popover.Portal>
                 </Popover.Root>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 overflow-x-auto whitespace-nowrap text-[11px] tabular-nums">
+                    <div
+                        data-testid="net-drift-crosshair-readout"
+                        title={relation.detail}
+                        className="flex shrink-0 items-center gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 px-2 py-0.5 tabular-nums"
+                    >
+                        <span
+                            data-testid="net-drift-relation-badge"
+                            className={`rounded border px-1.5 py-px text-[10.5px] font-semibold ${relationBadgeClass(relation.kind)}`}
+                        >
+                            {covStatus === 'NO_TRADES_IN_EXPIRY'
+                                ? `No ${dteLabel} Trades`
+                                : covStatus === 'UNAVAILABLE'
+                                  ? 'Coverage Unavailable'
+                                  : relation.label}
+                        </span>
+                        <span className="text-[10.5px] text-[var(--text-secondary)]">
+                            Expiry: <b className="text-[var(--text-primary)]">{dteLabel}</b>
+                        </span>
+                        <span className="hidden lg:inline text-[10.5px] text-[var(--text-secondary)]" title="Actual options trade timestamp span">
+                            {spanLabel}
+                        </span>
+                        <span
+                            data-testid="net-drift-15m-flow"
+                            className={`text-[10.5px] font-medium ${
+                                (data?.recent15mDriftUsd ?? 0) >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'
+                            }`}
+                        >
+                            15m: {flow15mLabel}
+                        </span>
+                        {sharedCrosshairTimeSec !== null && (
+                            <span className="text-[var(--text-secondary)]">
+                                {new Date(sharedCrosshairTimeSec * 1000).toISOString().slice(11, 16)} UTC
+                            </span>
+                        )}
+                        {resolvedCrosshair.price !== null && (
+                            <span className="font-medium text-[var(--text-primary)]">
+                                {venueLabel}: ${resolvedCrosshair.price.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                            </span>
+                        )}
+                        <span className={`font-semibold ${covStatus !== 'MEASURED' ? 'text-[var(--text-secondary)]' : 'text-[#38BDF8]'}`}>
+                            Net {covStatus === 'MEASURED' && activePt ? formatUsdSigned(activePt.netDriftUsd) : 'Unavailable'}
+                        </span>
+                        {showLegs && activePt && (
+                            <>
+                                <span className="text-[var(--bull)]">Call {formatUsdSigned(activePt.callDriftUsd)}</span>
+                                <span className="text-[var(--bear)]">Put {formatUsdSigned(activePt.putDriftUsd)}</span>
+                            </>
+                        )}
+                        <span className="hidden xl:inline text-[var(--text-secondary)]">
+                            · {formatAgeLabel(resolvedCrosshair.ageMs)}
+                        </span>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2.5" data-testid="drift-change-summary">
+                        <label className="inline-flex items-center gap-1">
+                            <span>Change</span>
+                            <select
+                                aria-label="Drift change window"
+                                value={changeWindow}
+                                onChange={(e) => setChangeWindow(Number(e.target.value))}
+                                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1 py-px text-[11px]"
+                            >
+                                <option value={15}>15m</option>
+                                <option value={60}>60m</option>
+                            </select>
+                        </label>
+                        <strong className={recentChange === null ? 'text-[var(--text-muted)]' : recentChange >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}>
+                            {recentChange === null
+                                ? 'Insufficient window coverage'
+                                : `${formatUsdSigned(recentChange)} ${recentChange >= 0 ? '↑ Improving' : '↓ Deteriorating'}`}
+                        </strong>
+                        <span className="text-[var(--text-muted)]">
+                            {data?.historyRange === '24h' ? '24h' : 'Today UTC'} · {data?.historyComplete ? 'Range fetched' : 'Partial history'} · Options context, not an entry
+                        </span>
+                    </div>
+                </div>
             </div>
 
-            {/* Full-Width Timestamp-Synced Canvas */}
+            {/* Full-Width Timestamp-Synced Canvas Host (controls sit outside plot bounds) */}
             <div
-                ref={canvasHostRef}
-                className="relative min-h-0 flex-1 w-full"
+                ref={setHostNode}
+                data-testid="net-drift-canvas-host"
+                className="relative min-h-[72px] flex-1 w-full"
                 onPointerMove={(e) => {
                     if (!onHoverTimeSec) return;
                     const rect = e.currentTarget.getBoundingClientRect();
                     const localX = e.clientX - rect.left;
-                    const plotW = Math.max(40, rect.width - Math.max(56, rightGutterPx));
-                    if (fitMode === 'FIT_FLOW' && flowSpanSec) {
-                        const frac = Math.max(0, Math.min(1, localX / plotW));
+                    const hostW = rect.width > 0 ? rect.width : size.w;
+                    const activePlotW =
+                        !useFitFlowDisplay && pricePlotWidthPx !== null && Number.isFinite(pricePlotWidthPx) && pricePlotWidthPx > 40
+                            ? Math.min(Math.max(40, hostW - 40), pricePlotWidthPx)
+                            : Math.max(40, hostW - Math.max(56, rightGutterPx));
+                    if (localX < 0 || localX > activePlotW) {
+                        onHoverTimeSec(null);
+                        return;
+                    }
+                    if (useFitFlowDisplay && flowSpanSec) {
+                        const frac = Math.max(0, Math.min(1, localX / activePlotW));
                         const tSec = Math.round(
                             flowSpanSec.fromSec + frac * (flowSpanSec.toSec - flowSpanSec.fromSec),
                         );
@@ -1129,7 +1365,11 @@ export default function NetDriftPanel({
                     onHoverTimeSec?.(null);
                 }}
             >
-                <canvas ref={canvasRef} className="block size-full" />
+                <canvas
+                    ref={canvasRef}
+                    data-testid="net-drift-canvas"
+                    className="block size-full"
+                />
             </div>
         </div>
     );
