@@ -2,7 +2,7 @@ BTC TERMINAL | IMPLEMENTATION QUEUE | 3 December 2026 | Nairobi
 ChatGPT and Antigravity shared work plan
 
 START HERE
-Task 01 ready for delegation. Awaiting implementation evidence.
+Task 01 READY FOR REVIEW on branch `agent/gemini-task-01-net-drift-sync` (commit `ff4cee8264b54f764fa091735da4446a41bf5168`, Draft PR #6 https://github.com/Nyagakelvin12792/btc-derivatives-terminal/pull/6). Awaiting independent ChatGPT audit and UI polish before merge; Task 02 not started.
 This queue sets the work order. The original checklist follows intact. Reuse existing features after verifying them. Cross-reference overlapping entries instead of building twice.
 Budget is zero additional cost for data, hosting, storage and alerts. Disable paid upgrades and automatic overages. Report gaps and pause optional feeds at limits.
 Evidence labels distinguish observed defects, mathematical checks and proposed trading hypotheses. No tested profitability or verified dealer inventory is implied.
@@ -33,7 +33,8 @@ Commit and push the branch if authorized. Provide the branch or draft PR, base a
 
 P0 | TRUST THE DISPLAY AND PRESERVE EVIDENCE
 
-01 [ ] Repair Net Drift Chart Sync first
+01 [~] Repair Net Drift Chart Sync first
+Status: READY FOR REVIEW (Antigravity implementation complete; Draft PR #6 https://github.com/Nyagakelvin12792/btc-derivatives-terminal/pull/6, commit ff4cee8264b54f764fa091735da4446a41bf5168 from 43b6341; pending ChatGPT independent verification and final UI polish).
 Evidence. The 1,319 by 191 pane retained a 900 by 160 canvas. Switching to CVD and back after loading restored size. Loading can hide the host when the one-time observer attaches.
 [ ] Measure on host attachment, data arrival and resize. Disconnect on unmount. Respect pixel density. Keep controls outside the plot.
 [ ] Use the price chart's actual plot bounds, right scale, time projection and inverse cursor mapping. Align crosshair, candle boundaries and right padding. Never stretch partial data across the chart.
@@ -195,10 +196,16 @@ https://www.cboe.com/data/quotes/options_quotes/options
 Design choices, tolerances and swing rules above are proposals requiring tests.
 
 HANDOFF LOG
-Task ID / status / owner / date
-Starting commit / changed files / resulting commit
-Expected result / actual result / commands / evidence
-Remaining limitations / cost check / rollback / next task
+Template: Task ID / status / owner / date | Starting commit / changed files / resulting commit | Expected result / actual result / commands / evidence | Remaining limitations / cost check / rollback / next task
+
+- Task 01 / READY FOR REVIEW / Antigravity (Gemini) / 2026-12-03
+  - Starting commit: `43b6341da231936bc6ff3a34a1a5bf1e1365e732` (origin/main)
+  - Branch & Draft PR: `agent/gemini-task-01-net-drift-sync` -> https://github.com/Nyagakelvin12792/btc-derivatives-terminal/pull/6
+  - Resulting commit: `ff4cee8264b54f764fa091735da4446a41bf5168`
+  - Changed files: `src/components/terminal/NetDriftPanel.tsx`, `src/components/terminal/MarketStructureChart.tsx`, `src/components/terminal/LowerStudyPane.tsx`, `src/components/terminal/__tests__/net-drift-sync.test.ts`, `src/components/terminal/__tests__/NetDriftPanel.sync.test.tsx`, `.agents/handoffs/gemini.md`
+  - Actual result & evidence: Reproduced cold delayed-load `900x160` canvas bug on `43b6341`; fixed callback ref attachment (`setHostNode`), `{w:0,h:0}` init, `ResizeObserver`/RAF/DPR backing scaling, `chart.paneSize().width` plot-width/gutter sync, atomic `committedBarTimesRef` + `committedTimeframeRef`, `lowerPaneHoverActiveRef` crosshair race guard, `> 5m` gap blanking + adaptive price-overlay gap threshold, non-overlapping `net-drift-controls-bar` + single-line legend, and `Aligned to price` / `Flow only` / `Zoom both` controls.
+  - Commands verified on final commit: `npx tsc --noEmit` (exit 0); `npx vitest run` (113 test files passed, 615 tests passed); `npm run build` (exit 0); Playwright `verify-task01-net-drift-sync.mjs` (`TASK01_VERIFICATION_PASS`, 0px max offset & 0px plot-width delta across 1m/5m/15m/1H/4H desktop `1440x900` and mobile `390x844`, DPR=2 `2792x242`, crosshair delta `0.108px`, right-gutter clear, Replay 0 future prints, 0 console/page errors); `npx playwright test --config=playwright.jev.config.ts` (1 passed). Supplementary read-only Codex MCP review Round 2 (`cwd` workspace read) -> `PASS`. Detailed logs in `docs/ai-coordination/VERIFICATION_LOG.md` and `docs/ai-coordination/ANTIGRAVITY_HANDOFF.md`.
+  - Remaining limitations / cost check / rollback / next task: `jsdom` is not installed (`renderToStaticMarkup` used in Vitest; live DOM/ResizeObserver/DPR verified in headless Chromium); Replay in Jan 2025 intentionally shows 0 prints until historical backfill (Task 03). Cost check: `$0.00`. Rollback: `git revert ff4cee8264b54f764fa091735da4446a41bf5168`. Next task: ChatGPT independent review & UI polish of PR #6 before marking Task 01 `[x]` or starting Task 02.
 
 ORIGINAL CHECKLIST | Preserved from version 2
 Where older priorities conflict, follow the queue above and the zero-cost requirement.
@@ -289,6 +296,7 @@ NET DRIFT REPAIR — 3 DECEMBER 2026
     Unknown trade sides are excluded. No inferred institutional intent or automatic entry signal is claimed.
 
 COMPLETED IN THIS CHAT
+[x] JEV level watch unification merged through PR #3 into main, merge commit 795ee5f854b637091e35b0c0b5f27308465f1578 (https://github.com/Nyagakelvin12792/btc-derivatives-terminal/pull/3).
 [x] Binance migration fixes merged through PR #4 into main, merge commit 8ef04af42996c6ba937c90928633140d1bcc01b3.
 [x] Production deployment verified at https://beatcoin-terminal.vercel.app/ with live candles, depth and a growing trade tape.
 [x] Selected-level JEV card observed WATCHING after feed recovery.
@@ -297,6 +305,7 @@ COMPLETED IN THIS CHAT
 [x] Inspected PR #4: JEV-related changes were diagnostic/explanatory, with existing entry thresholds retained.
 [x] Established that the current JEV card and server adapter use local deterministic rules and do not call the external TypeSafe model.
 [x] Researched Net Drift and created a full workspace design, level-visit design and lower-panel design with synthetic example data.
+[~] Task 01 Net Drift Chart Sync implemented on `agent/gemini-task-01-net-drift-sync` (commit `ff4cee8264b54f764fa091735da4446a41bf5168`, Draft PR #6 https://github.com/Nyagakelvin12792/btc-derivatives-terminal/pull/6) and verified (`113` test files / `615` tests passed, Playwright `0px` offset across `1m`–`4H` desktop & mobile) — status `READY FOR REVIEW`.
 
 PR #5: https://github.com/Nyagakelvin12792/btc-derivatives-terminal/pull/5
 
