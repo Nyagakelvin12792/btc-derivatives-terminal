@@ -1,0 +1,311 @@
+BTC TERMINAL | IMPLEMENTATION QUEUE | 3 December 2026 | Nairobi
+ChatGPT and Antigravity shared work plan
+
+START HERE
+Task 01 ready for delegation. Awaiting implementation evidence.
+This queue sets the work order. The original checklist follows intact. Reuse existing features after verifying them. Cross-reference overlapping entries instead of building twice.
+Budget is zero additional cost for data, hosting, storage and alerts. Disable paid upgrades and automatic overages. Report gaps and pause optional feeds at limits.
+Evidence labels distinguish observed defects, mathematical checks and proposed trading hypotheses. No tested profitability or verified dealer inventory is implied.
+
+WORK AGREEMENT
+[ ] Pick one numbered task. Record owner, branch, starting commit, dependencies and expected result here. Avoid simultaneous edits to the same files.
+Antigravity owns engineering across all 20 tasks, including data, models, storage, functional chart wiring, automated tests and defect fixes.
+ChatGPT owns independent review of each exact commit, mathematical checks, browser verification, UI design and polish. ChatGPT leads visual work on 05, 14 and 17 and reviews every affected screen for clarity, responsiveness, accessibility and consistent interaction.
+Work sequentially on shared files. Antigravity hands off a fixed commit. ChatGPT reviews the diff, records findings with severity and reproduction steps, then polishes the reviewed revision. Return engineering defects to Antigravity. Recheck the final combined revision.
+Track queued, implementing, ready for review, changes requested, UI polish, verified and deployed separately. Never infer deployment from a passing preview. Use repository progress notes for cross-tool handoffs. ChatGPT reconciles this checklist when reviewing.
+First assignment follows. No automatic communication between tools is assumed.
+
+ANTIGRAVITY | BTC DERIVATIVES TERMINAL | TASK 01
+
+Act as lead implementation engineer for Nyagakelvin12792/btc-derivatives-terminal. ChatGPT owns independent inspection and final UI polish. Work on Task 01 only. Use existing free tools. Preserve unrelated work, settings, drawings and simulator state.
+
+Read repository instructions and progress notes. Start from current main on a dedicated branch. Record the base SHA. Reproduce Net Drift Chart Sync on a cold load with delayed data. The December audit saw a 900 x 160 canvas inside a 1319 x 191 pane. Switching to CVD and back restored sizing. Verify the current cause before editing.
+
+Inspect NetDriftPanel, LowerStudyPane and MarketStructureChart. Fix host attachment, measurement, resize cleanup, pixel density, shared time projection, inverse cursor mapping, gutter alignment and clipping. Keep missing intervals blank. Preserve independent Fit Flow and explicit Zoom Chart behavior. Expose active mode and coverage for UI review. Limit styling to functional necessities. Leave visual design to ChatGPT. Do not change flow accounting, gamma, history storage or trade logic.
+
+Add regression tests for delayed mount and remount, resize, zoom, pan, replay, gaps and timeframe changes. Compare common timestamps at left, middle and right within one CSS pixel across 1m, 5m, 15m, 1H and 4H, phone and desktop. Check CVD and Delta for regressions. Run relevant tests, type checks and build. Report unavailable checks honestly.
+
+Commit and push the branch if authorized. Provide the branch or draft PR, base and head SHA, preview URL if available, changed files, root cause, commands and results, before/after screenshots, measured offsets, outstanding risks and rollback. Record evidence in repository progress notes. Mark READY FOR REVIEW or BLOCKED. Leave merge and production deployment pending review. Stop before Task 02.
+
+[ ] Recheck current production against the December audit before editing. Preserve existing drawings, settings, simulator orders and historical records. Use reversible migrations, feature flags and a rollback plan.
+[ ] For each task attach before/after evidence, fixtures, commands, failures, commit and preview. Verify the deployed version separately. Mark complete only after acceptance passes. Leave unresolved items open.
+[ ] Update this file and repository progress notes after each step. Handoff template below.
+
+P0 | TRUST THE DISPLAY AND PRESERVE EVIDENCE
+
+01 [ ] Repair Net Drift Chart Sync first
+Evidence. The 1,319 by 191 pane retained a 900 by 160 canvas. Switching to CVD and back after loading restored size. Loading can hide the host when the one-time observer attaches.
+[ ] Measure on host attachment, data arrival and resize. Disconnect on unmount. Respect pixel density. Keep controls outside the plot.
+[ ] Use the price chart's actual plot bounds, right scale, time projection and inverse cursor mapping. Align crosshair, candle boundaries and right padding. Never stretch partial data across the chart.
+[ ] Highlight current mode. Aligned to price is default. Flow only uses an independent labelled clock. Zoom both moves both panes explicitly.
+Pass. Cold load with delayed response, resize, collapse, reopen, switch studies, pan, zoom and replay. Verify first, middle and last common timestamps within one CSS pixel on phone and desktop at 1m, 5m, 15m, 1H and 4H. No clipping or false empty message.
+
+02 [ ] Make clocks, sources and missing data explicit
+[ ] Store UTC. Offer EAT display. Separate execution, source effective time, first receipt, revision and last successful refresh. Label estimated times.
+[ ] Show Deribit public OI delayed 8h beside walls, GEX and Setup Card. Recheck exchange policy periodically. Current marks do not refresh the OI clock.
+[ ] Distinguish live, delayed, partial, stale, unavailable, measured zero, demo and reconstructed data. Never substitute demo levels or latest values in earlier gaps.
+[ ] Propagate venue, symbol, actual expiry IDs, DTE, model version and replay cutoff through chart, flow, history and JEV. Label nearest-expiry fallback and rollover. A pinned Friday must stay pinned.
+Pass. Disconnect feeds independently. Identify affected metrics and suppress dependent signals only. Restore without duplicate events.
+
+03 [ ] Begin continuous collection before relying on history
+[ ] Forecast daily requests, bytes, database writes and retention against existing free limits. Reuse one collector across sessions. If necessary use an existing local machine with explicit offline gaps.
+[ ] Collect public option prints incrementally, deduplicate by venue and trade ID, paginate equal timestamps safely, retry with backoff and reconcile overlapping history for late block prints. Track completeness per interval.
+[ ] Collect chain changes while the browser is closed. Trial 30-second sampling only if fresh data and quotas permit. Store heartbeat, raw changes and periodic full checkpoints. Report actual cadence and blind intervals.
+[ ] Proposed retention subject to measured capacity. Seven days of detailed changes, 90 days of minute aggregates, compact migration events and original plans retained longer. Publish oldest reliable timestamp per series. Never invent missing history.
+Pass. Restart collector, simulate outages, duplicates, late trades and quota exhaustion. Rebuild the same result twice. Preserve as-observed and revised views separately.
+
+04 [ ] Stabilize Net Drift accounting
+Evidence. A 24h request returned about 105 minutes under the eight-page and time limits. Across 96 completed minutes, totals shifted roughly $315,028 as the start moved.
+[ ] For inverse BTC prints use amount BTC times premium BTC per BTC times trade index USD. Add aggressive call buys and put sells. Subtract call sells and put buys. Normalize other contracts separately. Flag spreads, blocks, unknown sides and revisions.
+[ ] Default fixed 00:00 UTC session anchor, optional user anchor. Separate rolling window change from cumulative total. Label partial starts and never silently reset on pan, zoom or refresh.
+[ ] Sum signed prints per candle. Use closed data through the cursor only. Mark forming intervals. Show requested versus available history, trade count and gap reasons. Never connect missing stretches as continuous.
+Pass. Reconcile raw trades to candle bars, cumulative line, 15m and 60m changes. Refresh and timeframe changes preserve identical totals at matched cutoffs. Explain every correction.
+
+05 [ ] Simplify the lower panel
+[ ] One blue cumulative USD line. Separate signed bars around zero. Same time axis as BTC. Optional call and put breakdown and optional labelled price overlay with independent units. Hide extra lines by default.
+[ ] Header shows total since anchor, selected change, actual coverage and freshness. Hover shows interval, trade count, source and component contributions. Collapse controls on mobile.
+[ ] Match divergence comparison to selected Binance price or explicitly select Deribit index throughout. Use identical start and end times. Explain conflicting horizons. Avoid inferred trader intent.
+Pass. Reproduce the audit example of negative total, improving hour and weakening last 15 minutes simultaneously. Clearly distinguish unavailable from neutral.
+
+P1 | WALL HISTORY AND MODEL INTEGRITY
+
+06 [ ] Separate level definitions and units
+[ ] Rename ranked levels Put GEX wall and Call GEX wall. Separate largest put/call OI, expected move bands, VWAP deviations and estimated DVOL corridors. Explain each on hover.
+[ ] Record normal ranking, spot eligibility, tie handling and any fallback. Normally choose most negative net exposure at/below reference for puts and most positive at/above for calls. Document reference index versus execution venue.
+[ ] Store put and call OI separately in BTC, gross and signed GEX separately in USD per 1% move. Correct legacy fields carrying OI under GEX names. Preserve originals with provenance. Never infer missing splits.
+[ ] Reconcile the full summary with the ten-expiry display cap. Show covered versus omitted exposure and actual selected expiries.
+Pass. Unit checks and strike totals reconcile to the same universe. Missing eligible walls have an explicit status.
+
+07 [ ] Track original positions and competing strikes
+[ ] Pin both sides at session start, manual selection, setup creation and simulated order placement. Save time, expiry set, model, spot, rank, strength, original level and order ID. Keep plan history immutable.
+[ ] Display live leader, runners-up two and three, previous leader, rank change, time held, price distance, separate OI and changes since plan, prior reading, 15m, 1h and session. Include OI reference age.
+[ ] Lead percentage = 100 times difference in comparable magnitudes divided by leader magnitude. Handle zero, ties and fallback rankings explicitly. Plot narrowing or widening lead. No probability label.
+[ ] Alert once on a close contest, switch, disappearance, return or scope change. Configurable persistence and cooldown apply to notifications only. Preserve every observed switch. Never move orders automatically.
+Pass. December example. Front expiry $52k and all expiries $50k coexist. Front lead narrowed from 3.6% to 2.2% with unchanged published put OI. A scope switch must never register as migration.
+
+08 [ ] Explain and anticipate migrations
+[ ] Compare identical scopes. Check expiry rolls, filters, eligibility crossings, data loss and model changes first.
+[ ] Reprice old OI at new spot, forward, IV and time. Separately apply new published OI to old pricing. Attribute changes in the gap between both contenders. Report interaction, mixed or unknown causes. Never infer fresh institutional orders from delayed OI.
+[ ] Optional scenario view. Shock spot both ways, vary IV and advance time. Show where rankings switch under stated assumptions. Label sensitivity and expiry. Keep scenarios outside observed history.
+Pass. Test fixed OI, OI-only changes, expiry removal, tie, missing chain and spot crossing a strike.
+
+09 [ ] Rebuild historical walls without hindsight
+[ ] Dashed amber original, stepped live line from first observation, prior leaders on demand. Mirror calls and puts. Show gaps and exact timestamps. Offer compact migration log and cursor replay.
+[ ] Replace hourly truncation for new records. Preserve A to B to A within one candle. Zoomed summaries retain event counts and drill-down. Keep legacy hourly history labelled coarse.
+[ ] Record first eligible visit only after observation. Separate approach, touch, sweep, reclaim, hold, break and later outcome times. If ordering within a candle is unknown say so.
+[ ] Existing hourly reactions consult a close two bars later. Show confirmation only when available. Separate synthetic DVOL history and exclude from observed hold statistics.
+Pass. Replay before the $52k low must hide any wall first seen afterwards. Show unknown when evidence is missing. Verify reload and cross-device persistence.
+
+10 [ ] Audit pricing and inputs
+[ ] Retain independent Black-76 fixtures. Prior 360 cases checked delta, gamma, vanna and charm mathematically. Extend to option price, vega, near expiry, extreme IV, inverse settlement and exchange-specific delta conventions.
+[ ] Reconcile matched live contracts against exchange marks, forwards, timestamps and units. Record deviations, tolerances and coverage. Flag missing IV, clipping, substituted forward, rate assumptions and 15-minute time floor.
+[ ] Document signed GEX = assumed sign × forward gamma × BTC OI × forward × spot × 0.01. Distinguish exposure from opposite neutralizing hedge. Show vanna per IV point and charm per calendar day.
+[ ] Add full delta repricing for up/down shocks and joint IV/time moves. Handle expiry inside shock horizon. Compare linear approximation, especially 0DTE.
+Pass. Publish reproducible test inputs and errors. No claim of dealer accuracy from mathematical tests alone.
+
+11 [ ] Correct regime and gamma flip
+[ ] Label current call-positive/put-negative convention as a scenario. Long vanilla calls and puts both have positive gamma. Public OI does not identify dealer side.
+[ ] Display gross, signed, local within ±2.5%, expiry contributions and reversed assumptions. Include neutral/unknown and sensitivity warnings. Separate model sign from directional forecast.
+[ ] Calculate actual sign in each price interval. Refine near strikes, retain every genuine crossing, label nearest and tested range. Reject numerical tails, tangencies and empty books. No forced flip at minimum absolute exposure.
+[ ] Replace deterministic pin, expansion and mean-reversion labels with conditional descriptions. Expose the charm and local thresholds and validate before scoring.
+Pass. Test positive below and negative above, multiple crossings, no crossing, near-zero and empty chain. Reconcile current spot sign with curve and chart.
+
+12 [ ] Improve IV, skew and realized volatility
+[ ] Show same-expiry ATM, call and put IV, quote quality, term structure, DTE and exact time remaining. Interpolate matched 25-delta wings. Define skew as call IV minus put IV in volatility points. Suppress inadequate quotes.
+[ ] Label expected move anchor, horizon and annualization. Separate frozen session bands and live repricing. Show comparable realized volatility with return sampling and window. Compare prior IV to subsequent realized outcomes only after completion.
+Pass. Test expiry rollover, missing wings and sign convention. Avoid treating high IV, widening skew or IV minus RV as proof of reversal.
+
+P2 | LOCATION, SWING MARKERS AND SETUP CARD
+
+13 [ ] Preserve structural anchors
+[ ] Freeze prior swing profile with its original endpoints, rows, value percentage, POC, VAH and VAL. Keep a developing profile and AVWAP from the last confirmed lower high causing a downside break. Mirror from higher low on upside breaks.
+[ ] Optional tactical VWAP from the new extreme. Keep provisional until balance develops. Show anchor timestamp, price source, volume venue, bands and reason. Allow manual override, lock and restore.
+[ ] Retain exact anchor across timeframe changes. Distinguish true quote/base VWAP from typical-price approximations. Save when an automatic pivot became knowable.
+Pass. Replay 3 December Binance perpetual. Preserve user VAL $58,563. Compare 05:00 EAT high $59,618.10 and 12:54 low $52,058.10. Never silently replace user anchors.
+
+14 [ ] Small chart markers for potential swings
+[ ] Monitor original/live walls, competing strikes, flip, expected moves, profile levels, HVN/LVN, delta POC, VWAP bands, prior day/week extremes and confirmed structure. Group nearby levels with configurable tick and volatility tolerance. Explain included levels.
+[ ] Default small hollow dot at approach, ring at observed visit, directional outline on developing rejection, filled triangle on closed confirmation. Muted cross for invalidation on demand. Use shape plus color, accessible labels, spacing and visibility controls. No permanent text clutter.
+[ ] Distinguish candidate time, pivot time and confirmation time. Draw actionable marker only when known. Never backpaint a confirmed signal onto an earlier extreme. Preserve failed candidates for review.
+[ ] Suggested workflow. H4 context, H1 location, M15 confirmation, M5 optional refinement. User-selectable. Use completed higher candles only.
+Pass. Replay bar by bar and compare to live event log. No duplicate markers on reload or zoom. Tap opens the corresponding Setup Card.
+
+15 [ ] Define evidence for each visit
+[ ] Start a visit on observed entry into the zone. Record side, penetration, time spent, traded volume, aggressive delta since entry, CVD change, price progress, retest count and departure. Separate visits after a documented exit and re-entry.
+[ ] Possible buy absorption. Unusually strong aggressive selling with little further decline. Seek repeated bid replenishment, higher retest low and reclaim. Mirror for sell absorption. Without depth evidence label inference only.
+[ ] Exhaustion. Aggressive participation fades as price stalls. Rejection. Price probes a zone then closes back through the boundary and moves away. Acceptance. Sustained trade beyond the level with volume or POC developing there. Consolidation. Repeated two-way trade around stable value.
+[ ] Distinguish price lower low with CVD higher low from CVD lower low with resilient price. Track spot and perpetual separately. Flag disagreement and liquidation-driven moves where measured.
+[ ] Predefine thresholds by instrument, timeframe and trailing activity using past data only. Log configuration, confirmation, timeout and invalidation. Start as research rules. No invented win percentages.
+Pass. Test bullish and bearish cases, false breaks, thin volume, gaps, simultaneous levels, stale feeds and contradictory flow.
+
+16 [ ] Show liquidity with unambiguous units
+[ ] Separate visible order-book depth, executed volume delta, options premium drift, estimated liquidation concentrations and macro net liquidity. Never combine these into an unexplained number.
+[ ] For local depth show venue, timestamp, distance band, bid and ask USD, bid minus ask USD and normalized imbalance (bid minus ask)/(bid plus ask). Missing or zero denominator gives unavailable. Separate resting, added, cancelled, executed and replenished size where supported.
+[ ] Detect sequence gaps and resync depth. Track persistence. Resting orders can disappear. No claims about hidden orders or intent. Show macro liquidity separately with source, frequency and release lag.
+Pass. Verify known synthetic books and feed outages. Missing depth never becomes zero liquidity.
+
+17 [ ] Link markers, JEV and Setup Card
+[ ] Compact default card. Level and distance, visit state, strongest evidence, contradiction, next condition and invalidation. Expand for original/current wall, expiry, OI age, local depth, CVD, footprint, Net Drift changes, IV skew, gamma assumptions and source times.
+[ ] Example wording. Near $52k front put wall. All-expiry wall $50k. Selling increased while the low held. Possible absorption. Depth unavailable. Await reclaim and retest. Invalidate on acceptance below the zone.
+[ ] Separate context, observed evidence and trigger. Show why a condition passed or failed. Never double-count correlated wall/IV labels. Keep targets as nearby reference levels. No automatic trade placement.
+[ ] Replace generic insufficient data with missing feed, affected condition, last valid time and recovery state. Candle estimates cannot substitute for measured tape confirmation. Let unaffected components remain visible.
+[ ] Optional one-shot alerts for approach, migration, rejection, confirmation and failure. Include timestamp, venue, timeframe and expiry. Allow mute and cooldown.
+Pass. Chart, hover, card, alert and replay must show the same event ID, evidence and availability time.
+
+P3 | FREE DATA ONLY
+
+18 [ ] Build a coverage and permissions register before adding feeds
+[ ] Record provider, instrument, endpoint, delay, history, rate limits, storage/display rights, attribution, account requirements and last verification. Public viewing alone does not authorize ingestion.
+[ ] Keep Deribit inverse BTC as baseline. Evaluate Deribit linear, OKX, Bybit, Binance and CME individually. Enable only verified zero-cost permitted sources. Preserve standalone operation if extras fail.
+[?] IBIT. Cboe offers a public delayed dashboard but prohibits automated extraction. Keep an external viewing link. Investigate permitted free OCC reports or broker APIs, checking actual strike detail, freshness and rights. No verified free continuous redistributable chain yet. Skip if unresolved. No scraping, trials requiring payment or paid fallback.
+[ ] If permitted daily OI exists, label as prior-session context. If licensed intraday quotes are absent, withhold live ETF GEX. Separate US sessions, holidays, DST, contract adjustments, exercise style, multiplier and ETF share-to-BTC conversion with timestamped basis uncertainty.
+[ ] Normalize contract units, settlement, currencies and expiries. Prevent double counting. Keep exchange-specific views. Display included and omitted markets, stale contributions and matched-time denominator. Separate OI share from volume share. Never extrapolate worldwide dealer inventory by market share.
+Pass. Disable every optional feed. Core terminal remains usable at zero additional cost.
+
+P4 | EVIDENCE AND RELEASE
+
+19 [ ] Validate trading usefulness
+[ ] Register rules before testing. Compare baseline price, profile, VWAP and CVD against adding walls, migration, drift, skew, GEX and depth separately. Include all eligible visits, failed cases and missing coverage.
+[ ] Walk forward chronologically. Reserve unseen periods. Separate expiry days, volatility, trend, balance, sessions and venue. Avoid overlapping-event leakage. Report available dates honestly. Collect prospectively when history lacks first-seen times.
+[ ] Report sample size, coverage, false positives, missed swings, confirmation delay, adverse/favorable excursions, hold and break rates, expectancy after fees and slippage, drawdown and uncertainty. Compare to matched ordinary levels. Simulate realistic fills and missed limits.
+[ ] Use descriptive evidence until calibrated out of sample. Retain weak results. Retire indicators adding no repeatable value. No institutional-grade claim without independent reconciliation and operational evidence.
+
+20 [ ] Release and maintain
+[ ] Automated unit, integration, replay, browser and visual tests. Simulate disconnection, late prints, clock drift, expiry turnover, narrow screens and long sessions. Monitor latency, storage, coverage and costs.
+[ ] Keep UI minimal with expandable Tips explaining formulas, source, units, timing, limitations and a worked example. Separate research features behind toggles.
+[ ] Verify preview, migrate with backup, smoke-test production, verify rollback and record unresolved risks. No silent changes to execution or risk settings.
+
+EVIDENCE REGISTER
+December audit of revision 43b6341. Recheck current code before work.
+https://github.com/Nyagakelvin12792/btc-derivatives-terminal/tree/43b6341da231936bc6ff3a34a1a5bf1e1365e732
+Start with NetDriftPanel.tsx, LowerStudyPane.tsx, MarketStructureChart.tsx, CalmMarketTerminal.tsx, options/net-drift.ts, options/iv-walls.ts, deribit/client.server.ts, terrain/engine.ts, quant/engine.ts, supabase/client.server.ts and vercel.json.
+Deribit OI delay and delayed prints
+https://support.deribit.com/hc/en-us/articles/40275495462301-10-November-2026
+https://docs.deribit.com/api-reference/market-data/public-get_book_summary_by_currency
+https://docs.deribit.com/api-reference/market-data/public-get_last_trades_by_currency_and_time
+Gamma signs and participant classification
+https://www.optionseducation.org/advancedconcepts/gamma
+https://www.cboe.com/insights/posts/volatility-insights-evaluating-the-market-impact-of-spx-0-dte-options
+Market scope. Coinperps five venues on 3 Dec showed roughly 75% Deribit. FalconX September comparison included IBIT. Different dates and denominators.
+https://www.coinperps.com/options
+https://www.falconx.io/newsroom/3q26-crypto-market-review
+IBIT manual reference and Cboe extraction restriction
+https://www.cboe.com/data/quotes/ibit/options
+https://www.cboe.com/data/quotes/options_quotes/options
+Design choices, tolerances and swing rules above are proposals requiring tests.
+
+HANDOFF LOG
+Task ID / status / owner / date
+Starting commit / changed files / resulting commit
+Expected result / actual result / commands / evidence
+Remaining limitations / cost check / rollback / next task
+
+ORIGINAL CHECKLIST | Preserved from version 2
+Where older priorities conflict, follow the queue above and the zero-cost requirement.
+
+BTC TERMINAL — RUNNING TO-DO LIST
+Last updated: 3 December 2026, Africa/Nairobi
+Source: decisions and requests discussed in this chat.
+
+STATUS KEY
+[ ] Pending
+[~] In progress
+[x] Completed with recorded evidence
+[?] Decision or verification needed
+
+PRIORITY 1 — NET DRIFT DATA CORRECTNESS
+[x] Replace the rolling latest-2,500-trades sample with explicit time-range retrieval.
+[ ] Keep the cumulative baseline stable across refreshes and chart zoom changes.
+[x] Filter the underlying option trades by the selected expiry/DTE, not only the options chain.
+[x] Align price and drift causally on the same timeline. Never use later prices for an earlier observation.
+[ ] Show exact covered start/end, freshness, missing periods and baseline/reset convention.
+[x] Replace unsupported “confirmed” and inferred institutional-intent labels with evidence-based wording.
+[ ] Preserve valid trade-side classification and distinguish unknown/ambiguous flow.
+
+PRIORITY 2 — REVISED NET DRIFT LOWER PANEL
+[~] Implement the revised Net Drift lower panel. Core repair implemented in PR #5. Additional design acceptance criteria below remain open.
+    Scope: clearly distinguish cumulative level from positive/negative recent change, synchronized BTC price comparison, change histogram, shared crosshair, and coverage-aware history.
+    Reference: Net_Drift_Lower_Panel.png. The three whole-terminal variations are exploratory and do not authorize a platform redesign.
+[ ] Draw one blue cumulative Net Drift line and a thin white BTC price line, with clearly labeled separate scales.
+[x] Add interval-change bars: green for increases, red for decreases, regardless of the cumulative sign.
+[ ] Display cumulative level, recent drift change and BTC price change over the SAME selected comparison period.
+[x] Explicitly handle the example: −200 to −130 equals +70 improvement, while the total remains negative.
+[ ] Add a shared crosshair showing price, cumulative drift and interval change at one timestamp.
+[ ] Offer comparison windows such as 15 minutes, 60 minutes and since selected-level visit.
+[ ] Keep calls, puts and individual-print decomposition available under Details.
+[ ] Explain that crossings between price and premium lines have no signal meaning because their scales differ.
+[ ] Add a short readout describing price/flow alignment, disagreement or inconclusive evidence.
+
+PRIORITY 3 — LONGER HISTORY
+[ ] Test how much historical Deribit trade data is available and complete before promising durations.
+[ ] Build bounded historical backfill with pagination, overlap, deduplication and rate-limit handling.
+[x] Avoid losing trades sharing timestamps at page boundaries.
+[ ] Store raw prints durably and aggregate them into reusable time buckets.
+[ ] Preserve event time, first receipt time and delayed-publication metadata where available.
+[ ] Offer Today UTC and 24h first. Enable 7d, 30d or custom ranges only where verified coverage supports them.
+[ ] Display partial coverage and gaps honestly. Do not manufacture missing historical flow.
+
+PRIORITY 4 — LEVEL REACTIONS AND ENTRY CONTEXT
+[ ] Refine the local rule engine around location, reaction, executed flow, confirmation and trade structure.
+[ ] Use the trader's anchored VWAP/profile levels consistently. Keep the 1H study and 15m confirmation basis explicit.
+[ ] Freeze a level's zone at the start of an observed visit so later wall/band movement never creates past signals.
+[ ] Use recent drift changes as context, rather than interpreting only the sign of the cumulative total.
+[ ] Describe options context as supportive, conflicting or inconclusive, with a short explanation.
+[ ] Separate options-premium disagreement from actual BTC absorption/exhaustion evidence.
+[ ] Require price reaction and valid executed-trade evidence for setup confirmation.
+[ ] Keep invalidation, targets, fees, position sizing and risk limits in deterministic code.
+[ ] Treat near- and longer-dated flow separately in research. Do not assume an optimal expiry bucket without testing.
+[ ] Examine persistence, sample size, large-print concentration and identifiable multi-leg/block structures.
+[ ] Keep Net Drift as an annotation initially. Make it a hard entry filter only if testing supports the change.
+[ ] Optionally add the focused Level Visit Inspector after the lower panel works well.
+
+PRIORITY 5 — VALIDATION
+[ ] Test mathematical signs, resets, expiry filters, history pagination and synchronized price comparisons.
+[ ] Replay the rules without future leakage or retrospective level shifting.
+[ ] Compare the same strategy with and without Net Drift context using chronological testing and forward observation.
+[ ] Measure returns after costs, false positives, missed winners, drawdown and observation-to-entry timing.
+[ ] Verify the interface with live feeds, timeframe changes, reconnects and historical gaps.
+[x] Run relevant tests, TypeScript and production build before release.
+[x] Record commit/PR, deployment and live verification for implemented changes.
+
+DESIGN SCOPE DECISION — 3 DECEMBER 2026
+Platform-wide visual redesign is on hold. The user authorized the focused Net Drift repair on 3 December 2026. PR #5 implements the core panel and bounded-history changes. Remaining design and research items stay open.
+
+DECISIONS STILL OPEN
+[?] Whether to add the external TypeSafe Jev API later. A local rule engine is sufficient for the proposed workflow, but no final API-integration decision has been recorded.
+[?] Exact upstream Jev repository, if external integration is pursued. jarrodwatts/jev-trader was identified as a likely match, not explicitly confirmed by the user.
+[?] Where the previously configured API key resides. The inspected active Vercel project's variable list did not contain a Jev/TypeSafe key. Earlier projects/accounts were not established.
+[?] Durable storage provider and historical data availability/costs for longer Net Drift history.
+
+NET DRIFT REPAIR — 3 DECEMBER 2026
+[x] PR #5 merged to main: 43b6341da231936bc6ff3a34a1a5bf1e1365e732.
+[x] Production verified at https://beatcoin-terminal.vercel.app/. Deployment dpl_6YW3h2mU6CQ6psajdr7662ic3hGU. Live panel showed -$2.68M cumulative, +$206.1K over 60m, and matching +$92.5K readings over 15m. 1439 minutes of observed flow displayed. Candles, options and tape were live. No production error/fatal logs appeared during the smoke check.
+[x] 112 test files / 609 tests passed, TypeScript and production build passed.
+[x] Added 15m/60m raw-print change readings, causal index-price overlay and interval-change bars.
+[x] Added explicit rolling 24h retrieval, bounded pagination, overlap/deduplication, partial-history labeling and expiry-request race protection.
+[ ] Remaining: durable storage, verified 7d/30d ranges, explicit gap visualization, selected-level-visit comparison and full design acceptance.
+    Baseline convention: cumulative flow starts at the first fetched print inside the requested rolling 24h range. The rolling start changes over time. No fixed-session baseline or durable archive is claimed.
+    Page budget: at most eight pages with a soft 12-second retrieval budget. Busy ranges may remain partial.
+    Unknown trade sides are excluded. No inferred institutional intent or automatic entry signal is claimed.
+
+COMPLETED IN THIS CHAT
+[x] Binance migration fixes merged through PR #4 into main, merge commit 8ef04af42996c6ba937c90928633140d1bcc01b3.
+[x] Production deployment verified at https://beatcoin-terminal.vercel.app/ with live candles, depth and a growing trade tape.
+[x] Selected-level JEV card observed WATCHING after feed recovery.
+[x] Completed 1H candle matched Binance REST exactly for OHLC and volume in the recorded production check.
+[x] Migration validation: 107 test files, 596 tests passed, TypeScript and production build passed.
+[x] Inspected PR #4: JEV-related changes were diagnostic/explanatory, with existing entry thresholds retained.
+[x] Established that the current JEV card and server adapter use local deterministic rules and do not call the external TypeSafe model.
+[x] Researched Net Drift and created a full workspace design, level-visit design and lower-panel design with synthetic example data.
+
+PR #5: https://github.com/Nyagakelvin12792/btc-derivatives-terminal/pull/5
+
+REFERENCE FILES
+Net_Drift_Lower_Panel.png — preferred lower-panel concept.
+01-options-flow-workspace.png — expanded workspace concept.
+02-level-visit-inspector.png — focused reaction concept.
+Net_Drift_Design_Brief.txt — detailed research, source findings and implementation acceptance criteria.
+PR #4: https://github.com/Nyagakelvin12792/btc-derivatives-terminal/pull/4
+
+MAINTENANCE
+Add new discussion items as pending. Record explicit decisions. Mark work completed only after implementation and verification. Keep completed items for traceability. Do not treat a proposed design or a research result as a deployed feature.
