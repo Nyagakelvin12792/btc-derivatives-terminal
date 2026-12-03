@@ -185,6 +185,8 @@ export interface LowerStudyPaneProps {
     xToTimeSec?: (xPx: number) => number | null;
     visibleTimeBounds?: { fromSec: number; toSec: number } | null;
     rightGutterPx?: number;
+    pricePlotWidthPx?: number | null;
+    chartViewportVersion?: number;
     sharedCrosshairTimeSec?: number | null;
     onHoverTimeSec?: (timeSec: number | null) => void;
     venueLabel?: string;
@@ -231,6 +233,8 @@ export default function LowerStudyPane({
     xToTimeSec,
     visibleTimeBounds,
     rightGutterPx = 68,
+    pricePlotWidthPx = null,
+    chartViewportVersion = 0,
     sharedCrosshairTimeSec = null,
     onHoverTimeSec,
     venueLabel = 'Binance Perp',
@@ -342,13 +346,13 @@ export default function LowerStudyPane({
             <div className="relative min-h-0 flex-1 overflow-hidden">
                 {/* Inside-pane floating study legend & hover/focus/tap controls */}
                 <div
-                    className="pointer-events-none absolute left-2.5 top-2 z-30 flex max-w-[calc(100%-84px)] flex-wrap items-center gap-1.5"
+                    className="pointer-events-none absolute left-2.5 top-1.5 z-30 flex max-w-[calc(100%-16px)] flex-nowrap items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:max-w-[calc(100%-84px)]"
                     data-testid="study-pane-inner-legend"
                 >
                     <button
                         type="button"
                         onClick={() => setControlsOpenOnTap((v) => !v)}
-                        className="pointer-events-auto flex items-center gap-2 rounded-md border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/88 px-2.5 py-1 text-left backdrop-blur-sm transition-colors hover:border-[var(--border-strong)] cursor-pointer"
+                        className="pointer-events-auto flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/88 px-2.5 py-1 text-left backdrop-blur-sm transition-colors hover:border-[var(--border-strong)] cursor-pointer"
                     >
                         <span className="text-[13px] font-medium text-[var(--text-primary)]">{studyTitle}</span>
                         {(activeStudy === 'CVD' || activeStudy === 'DELTA' || activeStudy === 'NET_DRIFT') && (
@@ -371,10 +375,10 @@ export default function LowerStudyPane({
 
                     <div
                         className={cn(
-                            'pointer-events-auto flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 px-1 py-0.5 shadow-sm backdrop-blur-sm transition-opacity duration-150',
+                            'pointer-events-auto shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 px-1 py-0.5 shadow-sm backdrop-blur-sm transition-opacity duration-150',
                             controlsOpenOnTap || settingsOpen
-                                ? 'opacity-100'
-                                : 'opacity-0 group-hover/study:opacity-100 group-focus-within/study:opacity-100',
+                                ? 'flex opacity-100'
+                                : 'hidden sm:flex opacity-0 group-hover/study:opacity-100 group-focus-within/study:opacity-100',
                         )}
                         data-testid="study-pane-hover-controls"
                     >
@@ -750,6 +754,8 @@ export default function LowerStudyPane({
                             xToTimeSec={xToTimeSec}
                             visibleTimeBounds={visibleTimeBounds}
                             rightGutterPx={rightGutterPx}
+                            pricePlotWidthPx={pricePlotWidthPx}
+                            chartViewportVersion={chartViewportVersion}
                             sharedCrosshairTimeSec={sharedCrosshairTimeSec}
                             onHoverTimeSec={onHoverTimeSec}
                             venueLabel={venueLabel}

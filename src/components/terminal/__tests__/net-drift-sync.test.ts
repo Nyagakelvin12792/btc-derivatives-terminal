@@ -3,7 +3,12 @@ import {
     projectUtcTimestampToX,
     resolvePermittedDriftAtTime,
 } from '../study-pane-settings';
-import { computePriceDriftRelation } from '../NetDriftPanel';
+import {
+    buildGapAwareSegments,
+    computePriceDriftRelation,
+    NET_DRIFT_MAX_CONTINUOUS_GAP_MS,
+} from '../NetDriftPanel';
+import { logicalIndexToTime, timeToLogicalIndex } from '../drawing-model';
 import type { NetDriftPoint } from '../../../lib/options/net-drift';
 
 function makeDriftPoint(timestampMs: number, callDriftUsd: number, putDriftUsd: number): NetDriftPoint {
@@ -97,5 +102,59 @@ describe('Timestamp-positioned Net Drift & Crosshair Synchronization', () => {
             { timeSec: (base + 3_600_000) / 1000, close: 59_700 },
         ]);
         expect(confirmedBear.kind).toBe('CONFIRMED_BEAR');
+    });
+
+    it('breaks continuous path segments on missing gaps > 5 minutes and ignores non-finite coordinates', () => {
+        const baseMs = Date.UTC(2025, 0, 15, 12, 0, 0);
+        expect(NET_DRIFT_MAX_CONTINUOUS_GAP_MS).toBe(5 * 60_000);
+
+        const points = [
+            { pt: makeDriftPoint(baseMs, 10_000, 0), x: 10 },
+            { pt: makeDriftPoint(baseMs + 3 * 60_000, 20_000, 0), x: 40 },
+            { pt: makeDriftPoint(baseMs + 8 * 60_000, 30_000, 0), x: 90 }, // exact 5m gap from +3m -> still contiguous
+            { pt: makeDriftPoint(baseMs + 9 * 60_000, 35_000, 0), x: Number.NaN }, // skipped non-finite
+            { pt: makeDriftPoint(baseMs + 15 * 60_000, 40_000, 0), x: 170 }, // +7m gap from +8m -> split!
+            { pt: makeDriftPoint(baseMs + 25 * 60_000, 50_000, 0), x: 270 }, // +10m gap -> isolated single point
+            { pt: makeDriftPoint(baseMs + 32 * 60_000, 60_000, 0), x: 340 }, // +7m gap -> new single/start segment
+            { pt: makeDriftPoint(baseMs + 34 * 60_000, 70_000, 0), x: 360 }, // +2m gap -> contiguous
+        ];
+
+        const segments = buildGapAwareSegments(points);
+        expect(segments).toHaveLength(4);
+        expect(segments[0].map((item) => item.x)).toEqual([10, 40, 90]);
+        expect(segments[1].map((item) => item.x)).toEqual([170]);
+        expect(segments[2].map((item) => item.x)).toEqual([270]);
+        expect(segments[3].map((item) => item.x)).toEqual([340, 360]);
+    });
+
+    it('maps first, middle, right-edge, and intra-bar timestamps across 1m, 5m, 15m, 1H, and 4H bars', () => {
+        const tfSeconds = [60, 300, 900, 3600, 14400] as const;
+        const t0 = Date.UTC(2025, 0, 15, 0, 0, 0) / 1000;
+
+        for (const stepSec of tfSeconds) {
+            const barTimes = Array.from({ length: 40 }, (_, idx) => t0 + idx * stepSec);
+            const sampleIndices = [0, 19, 39];
+
+            for (const idx of sampleIndices) {
+                const timeSec = barTimes[idx];
+                const logical = timeToLogicalIndex(barTimes, timeSec, stepSec);
+                expect(logical).not.toBeNull();
+                expect(logical!).toBeCloseTo(idx, 6);
+                expect(logicalIndexToTime(barTimes, logical!, stepSec)).toBe(timeSec);
+            }
+
+            // Intra-bar timestamps and fractional indices inside 1m/5m/15m/1H/4H bars
+            const intraTime = barTimes[12] + Math.round(stepSec * 0.4);
+            const intraLogical = timeToLogicalIndex(barTimes, intraTime, stepSec);
+            expect(intraLogical).not.toBeNull();
+            expect(intraLogical!).toBeCloseTo(12.4, 5);
+            expect(logicalIndexToTime(barTimes, intraLogical!, stepSec)).toBe(intraTime);
+
+            // Extrapolation past right edge preserves exact timeframe cadence
+            const futureTime = barTimes[barTimes.length - 1] + stepSec * 2;
+            const futureLogical = timeToLogicalIndex(barTimes, futureTime, stepSec);
+            expect(futureLogical).toBeCloseTo(41, 6);
+            expect(logicalIndexToTime(barTimes, futureLogical!, stepSec)).toBe(futureTime);
+        }
     });
 });
