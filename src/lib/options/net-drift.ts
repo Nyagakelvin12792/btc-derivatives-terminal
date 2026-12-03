@@ -45,10 +45,7 @@ export function filterDeribitOptionTradesByDte(
   now: Date,
   allowedExpiries?: ReadonlySet<string>,
 ): DeribitOptionTrade[] {
-  if (dteFilter === 'ALL') {
-    if (!allowedExpiries || allowedExpiries.size === 0) return [...trades];
-    return trades.filter((t) => allowedExpiries.has(t.expiryStr.toUpperCase()));
-  }
+  if (dteFilter === 'ALL') return [...trades];
 
   if (allowedExpiries && allowedExpiries.size > 0) {
     const normalizedAllowed = new Set(Array.from(allowedExpiries, (s) => s.toUpperCase()));
@@ -141,6 +138,10 @@ export interface NetDriftRecentPrint {
 }
 
 export interface NetDriftSummaryV1 {
+  requestedStartMs?: number;
+  requestedEndMs?: number;
+  historyComplete?: boolean;
+  historyRange?: string;
   dteBucket: string;
   fetchedAt: string;
   spotPrice: number;

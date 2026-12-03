@@ -1,5 +1,6 @@
 'use client';
 
+import { driftChange } from '../../lib/options/drift-change';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as Popover from '@radix-ui/react-popover';
@@ -43,11 +44,9 @@ function closestPriceAtSec(
         if (sortedPricePts[mid].timeSec < targetSec) lo = mid + 1;
         else hi = mid - 1;
     }
-    const candA = sortedPricePts[Math.max(0, Math.min(sortedPricePts.length - 1, lo))];
-    const candB = sortedPricePts[Math.max(0, Math.min(sortedPricePts.length - 1, hi))];
-    const chosen =
-        Math.abs(candA.timeSec - targetSec) <= Math.abs(candB.timeSec - targetSec) ? candA : candB;
-    return chosen.close > 0 ? chosen.close : fallbackPrice;
+    // Only prices observed at or before the requested instant are eligible.
+    const previous = sortedPricePts[hi];
+    return previous?.close > 0 ? previous.close : fallbackPrice;
 }
 
 /**
@@ -96,7 +95,7 @@ export function computePriceDriftRelation(
     if (priceUp && driftChangeUsd > 0) {
         return {
             kind: 'CONFIRMED_BULL',
-            label: 'Price ↑ Confirmed',
+            label: 'Price / flow aligned ↑',
             detail: 'BTC rising alongside positive Call − Put options drift (calls bought / puts sold).',
             priceChangePct,
             driftChangeUsd,
@@ -105,7 +104,7 @@ export function computePriceDriftRelation(
     if (priceDown && driftChangeUsd < 0) {
         return {
             kind: 'CONFIRMED_BEAR',
-            label: 'Price ↓ Confirmed',
+            label: 'Price / flow aligned ↓',
             detail: 'BTC falling alongside negative Call − Put options drift (puts bought / calls overwritten).',
             priceChangePct,
             driftChangeUsd,
@@ -319,19 +318,16 @@ export default function NetDriftPanel({
     }, [data?.series, replayCursorMs]);
 
     const normalizedPricePoints = useMemo<Array<{ timeSec: number; close: number }>>(() => {
-        if (priceBars.length > 0) {
-            return priceBars
-                .filter((b) => Number.isFinite(b.time) && Number.isFinite(b.close) && b.close > 0)
-                .map((b) => ({ timeSec: b.time, close: b.close }));
-        }
         return permittedSeries
             .filter((pt) => pt.spotPrice > 0)
             .map((pt) => ({ timeSec: Math.floor(pt.timestampMs / 1000), close: pt.spotPrice }));
-    }, [permittedSeries, priceBars]);
+    }, [permittedSeries]);
 
+    const [changeWindow, setChangeWindow] = useState(60);
+    const recentChange = driftChange(permittedSeries, changeWindow, replayCursorMs ?? (data ? Date.parse(data.fetchedAt) : undefined));
     const relation = useMemo(
-        () => computePriceDriftRelation(permittedSeries, normalizedPricePoints),
-        [normalizedPricePoints, permittedSeries],
+        () => computePriceDriftRelation(permittedSeries.filter(p => p.timestampMs >= (permittedSeries.at(-1)?.timestampMs ?? 0) - changeWindow * 60_000), normalizedPricePoints),
+        [normalizedPricePoints, permittedSeries, changeWindow],
     );
 
     const flowSpanSec = useMemo(() => {
@@ -390,7 +386,7 @@ export default function NetDriftPanel({
         const isLight = theme === 'light';
         const padLeft = 0;
         const gutter = Math.max(56, rightGutterPx);
-        const padTop = 36;
+        const padTop = 66;
         const axisHeight = 24;
         const plotW = Math.max(40, w - padLeft - gutter);
         const plotH = Math.max(24, h - padTop - axisHeight);
@@ -561,6 +557,17 @@ export default function NetDriftPanel({
             ctx.lineJoin = 'round';
             ctx.lineCap = 'round';
             ctx.stroke();
+
+            const maxChange = Math.max(1, ...plottedPts.map((p, i) => Math.abs(p.pt.netDriftUsd - (plottedPts[i - 1]?.pt.netDriftUsd ?? p.pt.netDriftUsd))));
+            plottedPts.forEach(({ pt, x }, i) => {
+                if (!i) return;
+                const previous = plottedPts[i - 1];
+                if (pt.timestampMs - previous.pt.timestampMs > 5 * 60_000) return;
+                const delta = pt.netDriftUsd - previous.pt.netDriftUsd;
+                ctx.fillStyle = delta >= 0 ? bullStroke : bearStroke;
+                const height = 2 + Math.abs(delta) / maxChange * 12;
+                ctx.fillRect(x - 2, padTop + plotH - height, 3, height);
+            });
 
             // Optional Call / Put breakdown lines ONLY when explicitly enabled in settings
             if (showLegs) {
@@ -807,6 +814,12 @@ export default function NetDriftPanel({
             data-crosshair-time={sharedCrosshairTimeSec ? String(sharedCrosshairTimeSec) : ''}
             className="relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-[var(--bg-canvas)] font-sans"
         >
+            <div className="absolute left-3 top-9 right-20 z-20 flex items-center gap-3 text-[11px] tabular-nums" data-testid="drift-change-summary">
+                <span className="text-sky-400">Net {formatUsdSigned(permittedSeries.at(-1)?.netDriftUsd ?? 0)}</span>
+                <label>Change <select aria-label="Drift change window" value={changeWindow} onChange={e => setChangeWindow(Number(e.target.value))} className="bg-[var(--bg-surface)]"><option value={15}>15m</option><option value={60}>60m</option></select></label>
+                <strong className={recentChange === null ? 'text-[var(--text-muted)]' : recentChange >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}>{recentChange === null ? 'Insufficient window coverage' : `${formatUsdSigned(recentChange)} ${recentChange >= 0 ? '↑ Improving' : '↓ Deteriorating'}`}</strong>
+                <span className="text-[var(--text-muted)]">{data?.historyRange === '24h' ? '24h' : 'Today UTC'} · {data?.historyComplete ? 'Range fetched' : 'Partial history'} · Options context, not an entry</span>
+            </div>
             {/* Compact Top-Right Price-vs-Drift Relation, Telemetry, Controls & Read Net Drift Lesson */}
             <div className="pointer-events-none absolute left-[296px] right-[76px] top-1.5 z-20 flex flex-wrap items-center justify-end gap-1.5 text-[11px]">
                 <div
