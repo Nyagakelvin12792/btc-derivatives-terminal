@@ -324,7 +324,8 @@ export default function NetDriftPanel({
     }, [permittedSeries]);
 
     const [changeWindow, setChangeWindow] = useState(60);
-    const recentChange = driftChange(permittedSeries, changeWindow, replayCursorMs ?? (data ? Date.parse(data.fetchedAt) : undefined));
+    const sampledChange = driftChange(permittedSeries, changeWindow, replayCursorMs ?? (data ? Date.parse(data.fetchedAt) : undefined));
+    const recentChange = sampledChange === null ? null : replayCursorMs !== null ? sampledChange : (changeWindow === 15 ? data?.recent15mDriftUsd : data?.recent60mDriftUsd) ?? sampledChange;
     const relation = useMemo(
         () => computePriceDriftRelation(permittedSeries.filter(p => p.timestampMs >= (permittedSeries.at(-1)?.timestampMs ?? 0) - changeWindow * 60_000), normalizedPricePoints),
         [normalizedPricePoints, permittedSeries, changeWindow],

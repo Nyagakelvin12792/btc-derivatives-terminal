@@ -152,6 +152,7 @@ export interface NetDriftSummaryV1 {
   sampleEndMs: number | null;
   recent15mDriftUsd: number | null;
   recent15mTradeCount: number;
+  recent60mDriftUsd?: number | null;
   callDriftUsd: number;
   putDriftUsd: number;
   netDriftUsd: number;
@@ -465,6 +466,7 @@ export function computeNetDrift(
     sampleEndMs: sorted.length > 0 ? sorted[sorted.length - 1].timestampMs : null,
     recent15mDriftUsd: coverageStatus === 'MEASURED' ? Number(recent15mDriftSum.toFixed(2)) : null,
     recent15mTradeCount,
+    recent60mDriftUsd: coverageStatus === 'MEASURED' ? sorted.filter(t => t.timestampMs > anchorEndMs - 60 * 60_000 && t.timestampMs <= anchorEndMs).reduce((sum,t) => sum + (t.direction === 'buy' ? 1 : -1) * (t.optionType === 'call' ? 1 : -1) * t.premiumUsd, 0) : null,
     callDriftUsd: Number(callDriftUsd.toFixed(2)),
     putDriftUsd: Number(putDriftUsd.toFixed(2)),
     netDriftUsd: Number(netDriftUsd.toFixed(2)),

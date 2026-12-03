@@ -74,6 +74,7 @@ export async function GET(request: NextRequest) {
     {
       tradesUnavailable: history === null || rawTrades.length === 0,
       unfilteredTradeCount: rawTrades.length,
+      anchorEndMs: now.getTime(),
     },
   );
 
