@@ -1,11 +1,22 @@
 # PROJECT STATE LEDGER (`main`)
 
-## Current Initiative: `UX21 — BEATCOIN INSTITUTIONAL TERMINAL OVERHAUL` (`COMPLETE & VERIFIED`)
-
-- **Integration Branch**: `main`
+## Authoritative Implementation Queue & Responsibilities
+- **Authoritative Task Register**: [`docs/ai-coordination/MASTER_TASKS.txt`](./docs/ai-coordination/MASTER_TASKS.txt) (single source of truth for Tasks 01–20; do not maintain duplicate task lists elsewhere)
+- **Verification & Handoff Logs**: [`docs/ai-coordination/VERIFICATION_LOG.md`](./docs/ai-coordination/VERIFICATION_LOG.md), [`docs/ai-coordination/ANTIGRAVITY_HANDOFF.md`](./docs/ai-coordination/ANTIGRAVITY_HANDOFF.md), and [`.agents/handoffs/gemini.md`](./.agents/handoffs/gemini.md)
+- **Agent Roles**:
+  - **Antigravity (Gemini)**: Primary implementation engineer across Tasks 01–20 (implementation, wiring, automated tests, browser/build verification, draft PRs)
+  - **ChatGPT**: Independent technical auditor, quantitative verifier, and UI/UX lead (commit review, math/browser checks, UI polish on 05/14/17 and affected panes, release sign-off)
+  - **Codex MCP**: Supplementary read-only code reviewer
+- **Current `origin/main` Baseline**: `43b6341da231936bc6ff3a34a1a5bf1e1365e732` (reconciled merged PRs: PR #3 JEV level watch `795ee5f854b637091e35b0c0b5f27308465f1578`, PR #4 Binance stream migration `8ef04af42996c6ba937c90928633140d1bcc01b3`, PR #5 Net Drift bounded history/change `43b6341da231936bc6ff3a34a1a5bf1e1365e732`)
+- **Active Pending Reviews (Unmerged Draft PRs)**:
+  - **Task 01 (Net Drift Chart Sync)**: **`READY FOR REVIEW`** — branch `agent/gemini-task-01-net-drift-sync`, commit `ff4cee8264b54f764fa091735da4446a41bf5168`, Draft PR #6 (`https://github.com/Nyagakelvin12792/btc-derivatives-terminal/pull/6`). Not merged or deployed; Task 02 not started.
 - **Authorized Spend**: `$0.00` incremental external spend
 - **Execution Mode**: `100% PAPER / SIMULATED ONLY` (`NO LIVE EXECUTION`)
 - **Jev Auto-Paper Policy**: `LOCKED OFF` (Analysis & Watch-Zone Assistant only)
+
+## Historical Baseline: `UX21 — BEATCOIN INSTITUTIONAL TERMINAL OVERHAUL` (`MERGED TO main`)
+
+- **Integration Branch**: `main`
 - **Active Documentation Map**: [`docs/README.md`](./docs/README.md) (Unified `architecture/`, `math-and-indicators/`, `strategy/`, `operations/` + [`docs/archive/ux15-ux20/`](./docs/archive/ux15-ux20/README.md))
 
 ### UX21 Delivered Scope

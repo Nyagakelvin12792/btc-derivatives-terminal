@@ -1,23 +1,14 @@
-# GEMINI HANDOFF REVIEW — UX16.1 VISUAL ACCEPTANCE
+# GEMINI HANDOFF — TASK 01 & SHARED COORDINATION STATUS
 
->>> COMPLETED BY: Gemini
+>>> COMPLETED BY: Gemini (Antigravity)
 >>> STATUS: REVIEW REQUIRED
->>> BRANCH: agent/gemini-ux16.1-acceptance
->>> COMMIT: 6dee031be47c5bab7c546e65c0db47b84889fba5
->>> TESTS: Original report superseded — architectural review found no-op mobile cases, non-enforcing READY/LOADING assertions, incomplete malformed-response coverage, and click-only keyboard coverage
->>> NEXT AGENT: Codex
->>> ACTION REQUIRED: Use the corrective acceptance result recorded in `.agents/handoffs/codex.md`; do not merge the original Gemini acceptance commit by itself
->>> TARGET: Original UX16.1 visual/browser acceptance package
+>>> BRANCH: agent/gemini-task-01-net-drift-sync
+>>> COMMIT: ff4cee8264b54f764fa091735da4446a41bf5168
+>>> DRAFT PR: https://github.com/Nyagakelvin12792/btc-derivatives-terminal/pull/6
+>>> BASELINE: 43b6341da231936bc6ff3a34a1a5bf1e1365e732 (origin/main)
+>>> AUTHORITATIVE REGISTER: docs/ai-coordination/MASTER_TASKS.txt
+>>> TESTS: npx tsc --noEmit (exit 0); npx vitest run (113 test files passed, 615 tests passed); npm run build (exit 0); live Playwright verification script (TASK01_VERIFICATION_PASS, 0 console/page errors); npx playwright test --config=playwright.jev.config.ts (1 passed)
+>>> NEXT AGENT: ChatGPT
+>>> ACTION REQUIRED: Independent verification and UI polish of PR #6 before merging or marking Task 01 complete; do not start Task 02 before review
 
-## Review disposition
-
-The original branch preserved capture-engine ownership boundaries and added useful
-accessibility selectors and acceptance documentation. Its reported browser result
-was not accepted because the test count overstated executed coverage and the
-enabled lane could pass without proving `SPOT TAPE READY` or a positive accepted
-trade count.
-
-The corrective Codex branch replaces the browser lane with deterministic worker
-protocol evidence, runs every aggregate-trade scenario on desktop and mobile,
-uses explicit skips for desktop-only screenshot suites, and records its verified
-results in the Codex handoff.
+See [`docs/ai-coordination/MASTER_TASKS.txt`](../../docs/ai-coordination/MASTER_TASKS.txt), [`docs/ai-coordination/ANTIGRAVITY_HANDOFF.md`](../../docs/ai-coordination/ANTIGRAVITY_HANDOFF.md), and [`docs/ai-coordination/VERIFICATION_LOG.md`](../../docs/ai-coordination/VERIFICATION_LOG.md) for the complete reconciled status, before/after metrics, supplementary Codex MCP review summary, remaining limitations, and rollback commands.

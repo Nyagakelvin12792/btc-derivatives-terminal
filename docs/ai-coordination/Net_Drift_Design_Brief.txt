@@ -1,0 +1,61 @@
+NET DRIFT REDESIGN: RESEARCH AND IMPLEMENTATION BRIEF
+2 December 2026. Proposed design, not implemented or deployed.
+The two companion PNGs use explicitly synthetic data. They illustrate the interface, not model performance or a current setup.
+
+RECOMMENDATION
+Use a full-width Options Flow workspace with three aligned tracks: BTC price, one cumulative net-premium line, and interval flow bars. Open a Level Visit Inspector when examining a selected anchored level. Keep calls, puts, print details and expiry breakdown behind one Details control. Do not add another default indicator or a composite confidence score.
+
+WHY THE EXISTING HISTORY IS SHORT
+The browser hook requests count=2500. The server accepts at most 3000 and retrieves a latest-trades page plus at most two bounded older pages, then slices the result to the count. This is a trade-count window, not a promised time interval. The cumulative sum starts again from the oldest returned trade on each fetch. On a busy tape its beginning moves forward rapidly. The in-memory cache is not durable history.
+
+Additional source findings:
+- The API filters the options chain by the DTE selection but passes the unfiltered trade list into computeNetDrift. The returned dteBucket label therefore does not establish trade-expiry filtering.
+- Price/flow relation labels use a whole-window endpoint comparison with fixed $15,000 and 0.08% thresholds. "Confirmed" here is not a tested reversal confirmation.
+- closestPriceAtSec selects the nearest price observation, including potentially a later observation. Replace this with causal, completed-bar joins and explicit staleness bounds.
+- Broad strike neighborhoods, max($1,000, 3.2% of strike), overlap. Their wall verdicts do not prove actual price rejection, dealer inventory, overwriting or hedging intent. Rename them observed flow context and require a recorded price visit.
+- Mixed-expiry signed premium is not delta exposure. Large premium trades, spreads, rolls and delayed blocks require separate treatment.
+
+GETTING MORE HISTORY
+Deribit's public get_last_trades_by_currency_and_time supports bounded time requests, count, sorting and has_more. This supports a time-based backfill design but does not prove complete access to a particular 7-day or 30-day interval. Test availability, publication delays, page boundaries and limits first.
+
+Implement an ingestion process outside the browser request lifecycle. Store raw prints durably by venue plus trade ID. Preserve trade timestamp, first received timestamp, any delayed-publication timestamp, instrument, expiry, strike, call/put, taker side, quantity, premium and block/combo metadata. Poll with overlap, deduplicate, repair gaps and explicitly verify page completeness. Timestamp-only page stepping must not silently skip trades sharing the same millisecond.
+
+Support Today UTC, 24h, 7d and 30d only when stored coverage supports them. Offer partial ranges with exact covered start/end and gaps rather than silently stretching the chart. A recent-only view remains valid when clearly labeled. Separate session baseline, since-visit baseline and selected display range. A zoom must not silently reset the cumulative calculation. For BTC, a 00:00 UTC session is a stated convention, not an exchange open. Deribit 08:00 UTC expiry is a separate event.
+
+CALCULATIONS
+For BTC-denominated Deribit option prints:
+premiumUSD = quantityBTC * optionPriceBTC * indexUSD_at_trade.
+CallFlow = call taker-buy premium minus call taker-sell premium.
+PutFlow = put taker-buy premium minus put taker-sell premium.
+NetPremium = CallFlow - PutFlow.
+A positive change can result from call buying, put selling, or both. Always expose the decomposition on request. Do not describe this as a measured dealer hedge or confirmed opening position.
+
+For recent pressure, calculate interval net flow over completed 5/15/60-minute windows. A possible bounded descriptor is interval net premium / gross classified premium in the same window, with sample size and excluded/unknown share. This describes imbalance, not probability of winning. Compare intensity to a robust historical baseline within the same expiry grouping only after sufficient coverage exists. Avoid arbitrary confidence percentages.
+
+PRICE AND FLOW INTERPRETATION
+At support, a new price low with improving recent net premium highlights disagreement worth watching. Require an actual visit, valid contemporaneous flow and consistent time/expiry coverage. A later closed-bar reclaim supplies price evidence for rejection. BTC executed trades/CVD supply separate order-flow evidence. Reverse the pattern at resistance. Same-direction movement is alignment, not proof of continuation. Price acceptance beyond the frozen level invalidates the rejection idea. Thin, gapped, delayed or concentrated flow produces an inconclusive state.
+
+Freeze the level zone and evidence at visit time. Record watch, disagreement, price reaction, invalidation and expiry with separate timestamps. Never move an old observation because an IV band or wall changes later. Historical backfill is available for research but is not evidence the platform observed a live signal at that time. Delayed prints must become available at their publication/receipt time during replay.
+
+DISPLAY
+Screen 1: shared time axis, price on top, net premium below, interval bars at the bottom. Crosshair reads all tracks at the same timestamp. Header shows exact coverage, session reset, selected expiry and gaps. One small card describes the selected level, observed relationship and the next evidence required.
+Screen 2: a focused visit window, frozen level zone, recorded and confirmation timestamps, and a short evidence explanation. Use "Rejection observed" for price evidence, never imply an entry when executed flow or risk structure is missing. Keep structural stop/target and minimum reward/risk checks in the rule engine.
+The design previews include a full path for explanation. A live decision uses only the portion available at its timestamp.
+
+RESEARCH REFERENCES
+LuxAlgo/whale-options: https://github.com/LuxAlgo/whale-options
+The closest presentation reference found. It separates cumulative calls/puts, interval premium and delta-related analysis, with explicit data-quality handling. The inspected repository showed 40 stars, so it is relevant but not a popularity-based endorsement. Equity NBBO classification and 100-share contract assumptions must not be transplanted to Deribit BTC options.
+zzulanas/quantdata-mcp: https://github.com/zzulanas/quantdata-mcp
+Reference for aggregation, strike and moneyness filters. An archived API wrapper, not a ready-to-use BTC signal engine or independent dataset.
+SC4RECOIN/FlowAlgo-Options-Trader: https://github.com/SC4RECOIN/FlowAlgo-Options-Trader
+A more-starred adjacent options-flow automation example. Execution is outside this design's scope. Stars do not establish a trading edge.
+Deribit API: https://docs.deribit.com/api-reference/market-data/public-get_last_trades_by_currency_and_time
+Primary contract for time-bounded trades, taker direction and delayed-publication metadata.
+
+DELIVERY ORDER AND ACCEPTANCE
+1. Fix trade-expiry filtering, side validation, baseline stability, causal price joins and source provenance. Replace unsupported confirmation/intent wording.
+2. Build durable ingestion, bounded time backfills and coverage-aware aggregation. Verify complete ranges before enabling long history.
+3. Deliver the workspace and visit inspector with existing anchored levels and no extra default chart clutter.
+4. Replay prospective rules without future leakage, then forward-observe. Compare price-only reactions with price-plus-flow context, including costs and false positives. No profitability claim until tested.
+
+No repository or production changes were made during this design review.

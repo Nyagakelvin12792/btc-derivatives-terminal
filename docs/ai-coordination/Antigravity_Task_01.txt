@@ -1,0 +1,11 @@
+ANTIGRAVITY | BTC DERIVATIVES TERMINAL | TASK 01
+
+Act as lead implementation engineer for Nyagakelvin12792/btc-derivatives-terminal. ChatGPT owns independent inspection and final UI polish. Work on Task 01 only. Use existing free tools. Preserve unrelated work, settings, drawings and simulator state.
+
+Read repository instructions and progress notes. Start from current main on a dedicated branch. Record the base SHA. Reproduce Net Drift Chart Sync on a cold load with delayed data. The December audit saw a 900 x 160 canvas inside a 1319 x 191 pane. Switching to CVD and back restored sizing. Verify the current cause before editing.
+
+Inspect NetDriftPanel, LowerStudyPane and MarketStructureChart. Fix host attachment, measurement, resize cleanup, pixel density, shared time projection, inverse cursor mapping, gutter alignment and clipping. Keep missing intervals blank. Preserve independent Fit Flow and explicit Zoom Chart behavior. Expose active mode and coverage for UI review. Limit styling to functional necessities. Leave visual design to ChatGPT. Do not change flow accounting, gamma, history storage or trade logic.
+
+Add regression tests for delayed mount and remount, resize, zoom, pan, replay, gaps and timeframe changes. Compare common timestamps at left, middle and right within one CSS pixel across 1m, 5m, 15m, 1H and 4H, phone and desktop. Check CVD and Delta for regressions. Run relevant tests, type checks and build. Report unavailable checks honestly.
+
+Commit and push the branch if authorized. Provide the branch or draft PR, base and head SHA, preview URL if available, changed files, root cause, commands and results, before/after screenshots, measured offsets, outstanding risks and rollback. Record evidence in repository progress notes. Mark READY FOR REVIEW or BLOCKED. Leave merge and production deployment pending review. Stop before Task 02.
