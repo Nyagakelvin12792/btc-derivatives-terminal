@@ -259,7 +259,65 @@ export async function fetchDeribitOptionTrades(
 
     const firstPageCount = Math.min(1000, safeCount);
     const url = `${DERIBIT_BASE_URL}/get_last_trades_by_currency?currency=BTC&kind=option&count=${firstPageCount}`;
-    const parseTrades = (payload: { result?: { trades?: unknown[] } } | null): DeribitOptionTrade[] => {
+
+    const byId = new Map<string, DeribitOptionTrade>();
+    let firstPageTrades: DeribitOptionTrade[] = [];
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            const payload = (await fetchJson(url)) as { result?: { trades?: unknown[] } } | null;
+            firstPageTrades = parseOptionTradePage(payload);
+            if (firstPageTrades.length > 0) break;
+        } catch {
+            // Transient upstream error; single retry
+        }
+        if (attempt === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 450));
+        }
+    }
+    for (const tr of firstPageTrades) byId.set(tr.tradeId, tr);
+
+    let pagesLeft = firstPageTrades.length >= 500 ? Math.min(2, Math.ceil((safeCount - firstPageCount) / 1000)) : 0;
+    let oldestTs = firstPageTrades.length > 0 ? firstPageTrades[0].timestampMs : 0;
+    while (pagesLeft > 0 && oldestTs > 0 && byId.size < safeCount) {
+        pagesLeft -= 1;
+        const startTs = Math.max(0, oldestTs - 12 * 3_600_000);
+        const endTs = oldestTs - 1;
+        if (endTs <= startTs) break;
+        try {
+            const pageUrl = `${DERIBIT_BASE_URL}/get_last_trades_by_currency_and_time?currency=BTC&kind=option&count=1000&start_timestamp=${startTs}&end_timestamp=${endTs}`;
+            const pagePayload = (await fetchJson(pageUrl)) as { result?: { trades?: unknown[] } } | null;
+            const olderTrades = parseOptionTradePage(pagePayload);
+            if (olderTrades.length === 0) break;
+            for (const tr of olderTrades) byId.set(tr.tradeId, tr);
+            const nextOldest = olderTrades[0].timestampMs;
+            if (nextOldest >= oldestTs) break;
+            oldestTs = nextOldest;
+        } catch {
+            break;
+        }
+    }
+
+    const trades = Array.from(byId.values())
+        .sort((a, b) => a.timestampMs - b.timestampMs)
+        .slice(-safeCount);
+
+    if (trades.length > 0) {
+        optionTradesCache.set(safeCount, {
+            expiresAtMs: nowMs + OPTION_TRADES_CACHE_TTL_MS,
+            trades,
+        });
+    }
+    return trades;
+}
+
+export function clearDeribitOptionChainCacheForTests(): void {
+    chainCache = null;
+    inFlightChain = null;
+    dvolHistoryCache.clear();
+    optionTradesCache.clear();
+}
+
+const parseOptionTradePage = (payload: { result?: { trades?: unknown[] } } | null): DeribitOptionTrade[] => {
         const rawTrades = Array.isArray(payload?.result?.trades) ? payload.result.trades : [];
         const parsed: DeribitOptionTrade[] = [];
         for (const item of rawTrades) {
@@ -272,7 +330,8 @@ export async function fetchDeribitOptionTrades(
             const strike = Number(match[2]);
             const optionType: 'call' | 'put' = match[3].toUpperCase() === 'C' ? 'call' : 'put';
             const timestampMs = Number(t.timestamp);
-            const direction: 'buy' | 'sell' = t.direction === 'sell' ? 'sell' : 'buy';
+            if (t.direction !== 'buy' && t.direction !== 'sell') continue;
+            const direction = t.direction;
             const amountBtc = Number(t.amount);
             const priceBtc = Number(t.price);
             const indexPriceUsd = Number(t.index_price);
@@ -309,59 +368,23 @@ export async function fetchDeribitOptionTrades(
         return parsed;
     };
 
+
+/** Bounded explicit history. Partial coverage is reported, never silently called complete. */
+export async function fetchDeribitOptionTradeHistory(startMs: number, endMs: number) {
     const byId = new Map<string, DeribitOptionTrade>();
-    let firstPageTrades: DeribitOptionTrade[] = [];
-    for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-            const payload = (await fetchJson(url)) as { result?: { trades?: unknown[] } } | null;
-            firstPageTrades = parseTrades(payload);
-            if (firstPageTrades.length > 0) break;
-        } catch {
-            // Transient upstream error; single retry
-        }
-        if (attempt === 0) {
-            await new Promise((resolve) => setTimeout(resolve, 450));
-        }
+    let cursor = endMs;
+    let complete = false;
+    const deadline = Date.now() + 12_000;
+    for (let page = 0; page < 8 && Date.now() < deadline; page++) {
+        const url = `${DERIBIT_BASE_URL}/get_last_trades_by_currency_and_time?currency=BTC&kind=option&sorting=desc&count=1000&start_timestamp=${startMs}&end_timestamp=${cursor}`;
+        const payload = await fetchJson(url) as { result?: { trades?: unknown[]; has_more?: boolean } };
+        const trades = parseOptionTradePage(payload);
+        for (const trade of trades) if (trade.timestampMs >= startMs && trade.timestampMs <= endMs) byId.set(trade.tradeId, trade);
+        if (payload.result?.has_more === false) { complete = true; break; }
+        const oldest = trades[0]?.timestampMs;
+        // Inclusive boundary avoids dropping other prints at the same millisecond.
+        if (oldest === undefined || oldest >= cursor) break;
+        cursor = oldest;
     }
-    for (const tr of firstPageTrades) byId.set(tr.tradeId, tr);
-
-    let pagesLeft = firstPageTrades.length >= 500 ? Math.min(2, Math.ceil((safeCount - firstPageCount) / 1000)) : 0;
-    let oldestTs = firstPageTrades.length > 0 ? firstPageTrades[0].timestampMs : 0;
-    while (pagesLeft > 0 && oldestTs > 0 && byId.size < safeCount) {
-        pagesLeft -= 1;
-        const startTs = Math.max(0, oldestTs - 12 * 3_600_000);
-        const endTs = oldestTs - 1;
-        if (endTs <= startTs) break;
-        try {
-            const pageUrl = `${DERIBIT_BASE_URL}/get_last_trades_by_currency_and_time?currency=BTC&kind=option&count=1000&start_timestamp=${startTs}&end_timestamp=${endTs}`;
-            const pagePayload = (await fetchJson(pageUrl)) as { result?: { trades?: unknown[] } } | null;
-            const olderTrades = parseTrades(pagePayload);
-            if (olderTrades.length === 0) break;
-            for (const tr of olderTrades) byId.set(tr.tradeId, tr);
-            const nextOldest = olderTrades[0].timestampMs;
-            if (nextOldest >= oldestTs) break;
-            oldestTs = nextOldest;
-        } catch {
-            break;
-        }
-    }
-
-    const trades = Array.from(byId.values())
-        .sort((a, b) => a.timestampMs - b.timestampMs)
-        .slice(-safeCount);
-
-    if (trades.length > 0) {
-        optionTradesCache.set(safeCount, {
-            expiresAtMs: nowMs + OPTION_TRADES_CACHE_TTL_MS,
-            trades,
-        });
-    }
-    return trades;
-}
-
-export function clearDeribitOptionChainCacheForTests(): void {
-    chainCache = null;
-    inFlightChain = null;
-    dvolHistoryCache.clear();
-    optionTradesCache.clear();
+    return { trades: [...byId.values()].sort((a,b) => a.timestampMs-b.timestampMs), complete };
 }

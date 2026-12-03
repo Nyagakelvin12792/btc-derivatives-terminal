@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   FALLBACK_SPOT_PRICE,
   fetchDeribitOptionChain,
-  fetchDeribitOptionTrades,
+  fetchDeribitOptionTradeHistory,
 } from '../../../../lib/deribit/client.server';
 import {
   filterDeribitOptionsByDte,
@@ -16,6 +16,8 @@ import {
   buildTerrainDataContract,
 } from '../../../../lib/terrain/engine';
 
+export const maxDuration = 30;
+
 const CACHE_CONTROL = 'public, max-age=8, s-maxage=15, stale-while-revalidate=30';
 
 export async function GET(request: NextRequest) {
@@ -25,18 +27,15 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Unsupported DTE bucket filter' }, { status: 400 });
   }
 
-  const rawCount = Number(request.nextUrl.searchParams.get('count') ?? '2500');
-  const count = Number.isInteger(rawCount) && rawCount >= 20 && rawCount <= 3000 ? rawCount : 2500;
-
-  let tradesFetchFailed = false;
-  const [rawTrades, chainResult] = await Promise.all([
-    fetchDeribitOptionTrades(count, now.getTime()).catch(() => {
-      tradesFetchFailed = true;
-      return [];
-    }),
+  const range = request.nextUrl.searchParams.get('range') ?? 'today';
+  if (range !== 'today' && range !== '24h') return NextResponse.json({ error: 'Unsupported history range' }, { status: 400 });
+  const startMs = range === 'today' ? Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) : now.getTime() - 86_400_000;
+  const [history, chainResult] = await Promise.all([
+    fetchDeribitOptionTradeHistory(startMs, now.getTime()).catch(() => null),
     fetchDeribitOptionChain(now).catch(() => null),
   ]);
 
+  const rawTrades = history?.trades ?? [];
   let snapshot;
   let allowedExpiries: Set<string> | undefined;
   if (chainResult) {
@@ -63,7 +62,7 @@ export async function GET(request: NextRequest) {
   const summary = computeNetDrift(
     trades,
     {
-      spotPrice: snapshot.spotPrice,
+      spotPrice: chainResult ? snapshot.spotPrice : rawTrades.at(-1)?.indexPriceUsd ?? 0,
       callWall: snapshot.callIvWall,
       putWall: snapshot.putIvWall,
       gammaFlip: snapshot.gammaFlip,
@@ -73,12 +72,13 @@ export async function GET(request: NextRequest) {
     dteParam,
     now.toISOString(),
     {
-      tradesUnavailable: tradesFetchFailed || rawTrades.length === 0,
+      tradesUnavailable: history === null || rawTrades.length === 0,
       unfilteredTradeCount: rawTrades.length,
+      anchorEndMs: now.getTime(),
     },
   );
 
-  return NextResponse.json(summary, {
+  return NextResponse.json({ ...summary, requestedStartMs: startMs, requestedEndMs: now.getTime(), historyComplete: history?.complete ?? false, historyRange: range, wallLevels: chainResult ? summary.wallLevels : [] }, {
     headers: { 'Cache-Control': CACHE_CONTROL },
   });
 }
