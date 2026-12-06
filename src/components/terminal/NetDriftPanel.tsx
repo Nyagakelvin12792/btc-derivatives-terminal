@@ -1,5 +1,6 @@
 'use client';
 
+import { availableSnapshot, driftPoint, intervalMs } from './drift-view';
 import { driftChange } from '../../lib/options/drift-change';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -12,7 +13,7 @@ import type {
 } from '../../lib/options/net-drift';
 import {
     projectUtcTimestampToX,
-    resolvePermittedDriftAtTime,
+
 } from './study-pane-settings';
 
 export type PriceDriftRelationKind =
@@ -280,8 +281,9 @@ function formatUtcTick(sec: number, spanSec: number): string {
     return `${hh}:${mm}`;
 }
 
+
 export default function NetDriftPanel({
-    data,
+    data: feed,
     loading = false,
     dataMode = 'LIVE',
     theme = 'dark',
@@ -307,11 +309,13 @@ export default function NetDriftPanel({
     onToggleCallPutBreakdown,
     onZoomToTimeWindow,
 }: NetDriftPanelProps) {
+    const data = availableSnapshot(feed, replayCursorMs);
+    const cadence = intervalMs(data);
     const [hostNode, setHostNode] = useState<HTMLDivElement | null>(null);
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
     const [dpr, setDpr] = useState<number>(() => (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1));
-    const [fitMode, setFitMode] = useState<'CHART_SYNC' | 'FIT_FLOW'>('CHART_SYNC');
+    const [choice, setFitMode] = useState<'CHART_SYNC' | 'FIT_FLOW' | 'AUTO'>('AUTO');
     const [localShowLegs, setLocalShowLegs] = useState(false);
     const [lessonOpen, setLessonOpen] = useState(false);
 
@@ -423,6 +427,9 @@ export default function NetDriftPanel({
         return covSpan / visibleSpan < 0.18;
     }, [flowSpanSec, visibleTimeBounds]);
 
+    // Preserve the main chart viewport. Give short samples an explicitly independent axis.
+    const fitMode = choice === 'AUTO' ? (isNarrowCoverageInChart ? 'FIT_FLOW' : 'CHART_SYNC') : choice;
+
     const resolvedCrosshair = useMemo(() => {
         if (sharedCrosshairTimeSec === null) {
             const latest = permittedSeries[permittedSeries.length - 1] ?? null;
@@ -433,17 +440,14 @@ export default function NetDriftPanel({
                 price: priceAtTimeSec && latest ? priceAtTimeSec(Math.floor(latest.timestampMs / 1000)) : latest?.spotPrice ?? null,
             };
         }
-        const resolved = resolvePermittedDriftAtTime(permittedSeries, sharedCrosshairTimeSec * 1000);
+        const point = driftPoint(data, sharedCrosshairTimeSec);
         return {
-            point: resolved.point,
-            ageMs: resolved.ageMs,
-            isSparse: resolved.isSparse,
-            price:
-                (priceAtTimeSec ? priceAtTimeSec(sharedCrosshairTimeSec) : null) ??
-                resolved.point?.spotPrice ??
-                null,
+            point,
+            ageMs: point ? sharedCrosshairTimeSec * 1000 - point.timestampMs : null,
+            isSparse: !point,
+            price: point ? priceAtTimeSec?.(sharedCrosshairTimeSec) ?? point.spotPrice : null,
         };
-    }, [permittedSeries, priceAtTimeSec, replayCursorMs, sharedCrosshairTimeSec]);
+    }, [data, permittedSeries, priceAtTimeSec, replayCursorMs, sharedCrosshairTimeSec]);
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -474,7 +478,8 @@ export default function NetDriftPanel({
         const padTop = 8;
         const axisHeight = 22;
         const plotW = Math.max(40, w - padLeft - gutter);
-        const plotH = Math.max(24, h - padTop - axisHeight);
+        const strip = Math.min(30, Math.max(0, (h - padTop - axisHeight) * 0.3));
+        const plotH = Math.max(16, h - padTop - axisHeight - strip);
 
         const fallbackFromSec = useFitFlow
             ? flowSpanSec.fromSec
@@ -577,7 +582,7 @@ export default function NetDriftPanel({
             for (let i = 1; i < plottedPts.length; i++) {
                 const prev = plottedPts[i - 1];
                 const curr = plottedPts[i];
-                if (curr.pt.timestampMs - prev.pt.timestampMs > 5 * 60_000) {
+                if (curr.pt.timestampMs - prev.pt.timestampMs > cadence) {
                     const xStart = Math.max(0, prev.x);
                     const xEnd = Math.min(plotW, curr.x);
                     if (xEnd > xStart + 1) {
@@ -625,11 +630,11 @@ export default function NetDriftPanel({
         if (plottedPts.length >= 1 && covStatus === 'MEASURED') {
             ctx.save();
             ctx.beginPath();
-            ctx.rect(0, padTop, plotW, plotH);
+            ctx.rect(0, padTop, plotW, plotH + strip);
             ctx.clip();
 
             // Primary Net Drift single consistent readable line (keep missing intervals blank)
-            const driftSegments = buildGapAwareSegments(plottedPts, NET_DRIFT_MAX_CONTINUOUS_GAP_MS);
+            const driftSegments = buildGapAwareSegments(plottedPts, cadence);
             ctx.strokeStyle = singleDriftColor;
             ctx.fillStyle = singleDriftColor;
             ctx.lineWidth = 2;
@@ -651,16 +656,20 @@ export default function NetDriftPanel({
                 ctx.stroke();
             }
 
-            const maxChange = Math.max(1, ...plottedPts.map((p, i) => Math.abs(p.pt.netDriftUsd - (plottedPts[i - 1]?.pt.netDriftUsd ?? p.pt.netDriftUsd))));
-            plottedPts.forEach(({ pt, x }, i) => {
-                if (!i) return;
-                const previous = plottedPts[i - 1];
-                if (pt.timestampMs - previous.pt.timestampMs > NET_DRIFT_MAX_CONTINUOUS_GAP_MS) return;
-                const delta = pt.netDriftUsd - previous.pt.netDriftUsd;
-                ctx.fillStyle = delta >= 0 ? bullStroke : bearStroke;
-                const height = 2 + Math.abs(delta) / maxChange * 12;
-                ctx.fillRect(x - 2, padTop + plotH - height, 3, height);
+            const changes = plottedPts.slice(1).flatMap(({pt, x}, i) => {
+                const prev = plottedPts[i];
+                return pt.timestampMs - prev.pt.timestampMs > cadence ? [] :
+                    [{x, delta: pt.netDriftUsd - prev.pt.netDriftUsd, width: Math.min(9, Math.max(1, (x-prev.x)*0.7))}];
             });
+            const peak = Math.max(1, ...changes.map(v => Math.abs(v.delta)));
+            const baseline = padTop + plotH + strip / 2;
+            ctx.fillStyle = 'rgba(135,155,175,.4)';
+            ctx.fillRect(0, baseline, plotW, 1);
+            for (const {x,delta,width} of changes) {
+                if (!delta) continue;
+                ctx.fillStyle = delta > 0 ? bullStroke : bearStroke;
+                ctx.fillRect(x-width/2, baseline, width, -Math.sign(delta)*Math.max(1,Math.abs(delta)/peak*(strip/2-1)));
+            }
 
             // Optional Call / Put breakdown lines ONLY when explicitly enabled in settings
             if (showLegs) {
@@ -749,15 +758,7 @@ export default function NetDriftPanel({
                 ctx.lineWidth = 1.6;
                 ctx.lineJoin = 'round';
                 ctx.lineCap = 'round';
-                const priceSteps: number[] = [];
-                for (let i = 1; i < visPrices.length; i += 1) {
-                    const dt = visPrices[i].pt.timestampMs - visPrices[i - 1].pt.timestampMs;
-                    if (dt > 0) priceSteps.push(dt);
-                }
-                priceSteps.sort((a, b) => a - b);
-                const medianPriceStepMs =
-                    priceSteps.length > 0 ? priceSteps[Math.floor(priceSteps.length / 2)] : NET_DRIFT_MAX_CONTINUOUS_GAP_MS;
-                const priceGapThresholdMs = Math.max(NET_DRIFT_MAX_CONTINUOUS_GAP_MS, medianPriceStepMs * 2.5);
+                const priceGapThresholdMs = cadence;
                 for (const segment of buildGapAwareSegments(visPrices, priceGapThresholdMs)) {
                     if (segment.length < 2) continue;
                     ctx.beginPath();
@@ -795,7 +796,7 @@ export default function NetDriftPanel({
         }
         ctx.fillText(formatUsdSigned(minVal), plotW + 8, bottomLabelY);
 
-        const latestPt = plottedPts[plottedPts.length - 1]?.pt ?? permittedSeries[permittedSeries.length - 1] ?? null;
+        const latestPt = plottedPts.filter(p => p.x >= 0 && p.x <= plotW).at(-1)?.pt ?? null;
         if (latestPt && covStatus === 'MEASURED') {
             const ly = Math.max(padTop + 10, Math.min(padTop + plotH - 10, yForVal(latestPt.netDriftUsd)));
             ctx.fillStyle = singleDriftColor;
@@ -903,6 +904,7 @@ export default function NetDriftPanel({
         }
     }, [
         chartViewportVersion,
+        cadence,
         data?.coverageStatus,
         data?.dteBucket,
         downColor,
@@ -936,6 +938,11 @@ export default function NetDriftPanel({
         };
     }, []);
 
+    if (replayCursorMs !== null && !data) {
+        return <div data-testid="net-drift-panel" data-series-count="0" className="grid h-full place-items-center px-4 text-xs text-[var(--text-secondary)]">
+            Replay · No verified options snapshot available at this time
+        </div>;
+    }
     if (dataMode === 'DEMO') {
         return (
             <div
@@ -1000,7 +1007,7 @@ export default function NetDriftPanel({
                 data-testid="net-drift-controls-bar"
                 className="relative z-20 flex shrink-0 flex-col gap-1 border-b border-[var(--border-subtle)]/60 bg-[var(--bg-canvas)] px-2.5 pt-[40px] pb-1 sm:pt-1.5"
             >
-                <div className="flex min-h-[30px] items-center justify-between gap-2 overflow-x-auto whitespace-nowrap text-[11px] sm:justify-end sm:pl-[388px]">
+                <div className="flex min-h-[30px] items-center justify-between gap-2 overflow-x-auto whitespace-nowrap text-[11px] sm:pl-[388px]">
                 <div className="flex shrink-0 items-center gap-1.5" data-testid="net-drift-mode-group">
                     <button
                         type="button"
@@ -1012,7 +1019,7 @@ export default function NetDriftPanel({
                                 ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
                                 : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]/90 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                         }`}
-                        title="Default: align Net Drift directly to the price chart UTC timeline"
+                        title="Align Net Drift directly to the price chart UTC timeline"
                     >
                         Aligned to price
                     </button>
@@ -1030,7 +1037,7 @@ export default function NetDriftPanel({
                         title="Independent Flow clock (UTC) across available Deribit flow"
                     >
                         <Maximize2 className="size-3" />
-                        <span>Flow only</span>
+                        <span>{useFitFlowDisplay ? 'Expanded · independent time' : 'Expand flow'}</span>
                     </button>
                     {flowSpanSec && onZoomToTimeWindow && (
                         <button
@@ -1253,7 +1260,7 @@ export default function NetDriftPanel({
                 </Popover.Root>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 overflow-x-auto whitespace-nowrap text-[11px] tabular-nums">
+                <div className="flex flex-row-reverse items-center justify-between gap-2 overflow-x-auto whitespace-nowrap text-[11px] tabular-nums">
                     <div
                         data-testid="net-drift-crosshair-readout"
                         title={relation.detail}
@@ -1271,17 +1278,6 @@ export default function NetDriftPanel({
                         </span>
                         <span className="text-[10.5px] text-[var(--text-secondary)]">
                             Expiry: <b className="text-[var(--text-primary)]">{dteLabel}</b>
-                        </span>
-                        <span className="hidden lg:inline text-[10.5px] text-[var(--text-secondary)]" title="Actual options trade timestamp span">
-                            {spanLabel}
-                        </span>
-                        <span
-                            data-testid="net-drift-15m-flow"
-                            className={`text-[10.5px] font-medium ${
-                                (data?.recent15mDriftUsd ?? 0) >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'
-                            }`}
-                        >
-                            15m: {flow15mLabel}
                         </span>
                         {sharedCrosshairTimeSec !== null && (
                             <span className="text-[var(--text-secondary)]">
@@ -1323,10 +1319,10 @@ export default function NetDriftPanel({
                         <strong className={recentChange === null ? 'text-[var(--text-muted)]' : recentChange >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]'}>
                             {recentChange === null
                                 ? 'Insufficient window coverage'
-                                : `${formatUsdSigned(recentChange)} ${recentChange >= 0 ? '↑ Improving' : '↓ Deteriorating'}`}
+                                : `${formatUsdSigned(recentChange)} ${recentChange >= 0 ? '↑' : '↓'}`}
                         </strong>
                         <span className="text-[var(--text-muted)]">
-                            {data?.historyRange === '24h' ? '24h' : 'Today UTC'} · {data?.historyComplete ? 'Range fetched' : 'Partial history'} · Options context, not an entry
+                            {spanLabel} · {data?.historyComplete ? 'Range fetched' : 'Partial history'} · {cadence / 60000}m bars
                         </span>
                     </div>
                 </div>
