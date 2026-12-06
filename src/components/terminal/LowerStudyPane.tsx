@@ -7,6 +7,7 @@ import type { CvdAnchor, LiquidityLevel } from '../../lib/binance/analytics';
 import type { BinanceMarketFeed } from '../../lib/binance/use-market-feed';
 import { cn } from '../../lib/ui/cn';
 import LiquidityPanel, { formatCompactUsd } from './LiquidityPanel';
+import { availableSnapshot, driftPoint } from './drift-view';
 import NetDriftPanel from './NetDriftPanel';
 import type { OrderFlowStudy } from './LowerStudyDock';
 import type { NetDriftSummaryV1 } from '../../lib/options/net-drift';
@@ -14,7 +15,7 @@ import type { TrueFlowSnapshotV1 } from '../../lib/orderflow/true-flow-contracts
 import type { ChartTimeframe } from './types';
 import {
     DEFAULT_LOWER_STUDY_SETTINGS,
-    resolvePermittedDriftAtTime,
+
     type LowerStudySettings,
     type StudySettingsTab,
 } from './study-pane-settings';
@@ -296,11 +297,7 @@ export default function LowerStudyPane({
     const showingCapturedCvd = activeStudy === 'CVD' && Boolean(trueFlowSnapshot) && cvdSourceMode === 'CAPTURED';
     const timeframeVisible = studySettings.visibility[timeframe] !== false;
 
-    const latestNetDrift = netDrift?.series?.at(-1)?.netDriftUsd ?? netDrift?.netDriftUsd ?? 0;
-    const hoveredNetDrift =
-        activeStudy === 'NET_DRIFT' && sharedCrosshairTimeSec !== null && netDrift?.series
-            ? resolvePermittedDriftAtTime(netDrift.series, sharedCrosshairTimeSec * 1000).point?.netDriftUsd ?? latestNetDrift
-            : latestNetDrift;
+    const hoveredNetDrift = driftPoint(availableSnapshot(netDrift, replayCursorMs), sharedCrosshairTimeSec)?.netDriftUsd ?? null;
 
     const displayValue =
         activeStudy === 'CVD'
@@ -359,11 +356,11 @@ export default function LowerStudyPane({
                             <span
                                 className={cn(
                                     'text-[13px] font-semibold tabular-nums',
-                                    displayValue >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]',
+                                    displayValue === null ? '' : displayValue >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]',
                                 )}
                             >
-                                {displayValue >= 0 ? '+' : ''}
-                                {formatCompactUsd(displayValue)}
+                                {displayValue === null ? '' : displayValue >= 0 ? '+' : ''}
+                                {displayValue === null ? 'N/A' : formatCompactUsd(displayValue)}
                             </span>
                         )}
                         {activeStudy === 'CVD' && !showingCapturedCvd && (
