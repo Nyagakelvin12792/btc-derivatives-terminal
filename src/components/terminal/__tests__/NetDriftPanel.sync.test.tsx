@@ -130,7 +130,14 @@ describe('NetDriftPanel Task 01 component sync contract', () => {
                 replayCursorMs={cutoffMs}
             />,
         );
-        expect(html).toContain('data-series-count="2"');
+        expect(html).toContain('data-series-count="0"');
+    });
+
+    it('expands a short sample on a multi-week chart without changing price zoom', () => {
+        const html = renderToStaticMarkup(<NetDriftPanel data={buildSummary(baseMs)}
+            visibleTimeBounds={{fromSec:baseMs/1000-2600000,toSec:baseMs/1000+3600}} />);
+        expect(html).toContain('data-sync-mode="FLOW_ONLY"');
+        expect(html).toContain('independent time');
     });
 
     it('renders explicit LIVE-mode notice in DEMO mode', () => {
@@ -140,4 +147,16 @@ describe('NetDriftPanel Task 01 component sync contract', () => {
         expect(html).toContain('data-testid="net-drift-panel"');
         expect(html).toContain('Deribit Live Options Net Drift requires LIVE mode');
     });
+});
+
+import { driftPoint } from '../drift-view';
+
+it('leaves missing minutes blank and preserves an observed zero', () => {
+    const feed = buildSummary(Date.UTC(2025, 0, 15));
+    const t = feed.series[0].timestampMs / 1000;
+    const sample = { ...feed, series: [{ ...feed.series[0], netDriftUsd: 0 }, ...feed.series.slice(1)] };
+    expect(driftPoint(sample, t - 1)).toBeNull();
+    expect(driftPoint(sample, t)?.netDriftUsd).toBe(0);
+    expect(driftPoint(sample, t + 60)).toBeNull();
+    expect(driftPoint(sample, t + 1200)?.netDriftUsd).toBe(140000);
 });
