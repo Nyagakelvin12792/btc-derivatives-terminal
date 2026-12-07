@@ -20,3 +20,20 @@ export function driftPoint(feed: NetDriftSummaryV1 | null, seconds: number | nul
     const point = resolvePermittedDriftAtTime(feed.series, ms).point;
     return point && ms - point.timestampMs < intervalMs(feed) ? point : null;
 }
+
+// A live proximity observation against today's snapshot. Never backfill historical touches.
+export function wallWatch(feed: NetDriftSummaryV1 | null, now: number) {
+    if (!feed || feed.coverageStatus !== 'MEASURED') return null;
+    const last = feed.series.at(-1), prev = feed.series.at(-2);
+    const age = now - Date.parse(feed.fetchedAt);
+    const step = intervalMs(feed);
+    if (!last || !prev || !(age >= 0 && age <= 120000) ||
+        now - last.timestampMs > step + 120000 || now < last.timestampMs ||
+        last.timestampMs - prev.timestampMs !== step) return null;
+    const delta = last.netDriftUsd - prev.netDriftUsd;
+    if (!(delta > 0)) return null;
+    const near = (price: number, strike: number) => strike > 0 && Math.abs(price / strike - 1) <= 0.001 + Number.EPSILON;
+    const level = (feed.wallLevels ?? []).filter(w => near(last.spotPrice,w.strike) && near(prev.spotPrice,w.strike) && near(feed.spotPrice,w.strike))
+        .sort((a,b)=>Math.abs(a.strike-feed.spotPrice)-Math.abs(b.strike-feed.spotPrice))[0];
+    return level ? {level,delta} : null;
+}
