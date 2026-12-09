@@ -709,6 +709,7 @@ export default function MarketStructureChart({
         }
     });
     const [history, setHistory] = useState<DrawingHistory>(EMPTY_HISTORY);
+    const repaintDrawings = useRef<()=>void>(()=>{});
     const [drawingViews, setDrawingViews] = useState<DrawingView[]>([]);
     const [drawingDraft, setDrawingDraft] = useState<DrawingObject | null>(null);
     const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
@@ -1144,10 +1145,18 @@ export default function MarketStructureChart({
         return findNearestBarIndexByTime(studyBars, activeAnchorTime);
     }, [studyBars, activeAnchorTime, avwapSettings.anchorMode]);
 
+    useEffect(() => {
+        if (replayActive || !chartLayers.avwap || rawAnchorTime || avwapSettings.anchorMode !== 'MANUAL' || studyBars.length < 2) return;
+        const t = Number(studyBars[studyAnchorIndex]?.time);
+        if (!(t > 0)) return;
+        savePersistedAvwapAnchor(t);
+        setAvwapConfig(prev=>({...prev,anchorTime:t,isManual:true}));
+    },[replayActive,chartLayers.avwap,rawAnchorTime,avwapSettings.anchorMode,studyBars,studyAnchorIndex]);
+
     // O(N) precomputed prefix sums table + O(1) per bar evaluation
     const avwapPrefixSums = useMemo(() => buildAvwapPrefixSums(studyBars, avwapSettings.priceSource), [studyBars, avwapSettings.priceSource]);
     const multiBandAvwap = useMemo(() => {
-        if (avwapSettings.anchorMode === 'MANUAL' && !hasAnchoredCoverage(studyBars, rawAnchorTime)) {
+        if (rawAnchorTime > 0 && avwapSettings.anchorMode === 'MANUAL' && !hasAnchoredCoverage(studyBars, rawAnchorTime)) {
             return { center: [], band1Upper: [], band1Lower: [], band2Upper: [], band2Lower: [], band3Upper: [], band3Lower: [] };
         }
         return computeMultiBandAvwapFromPrefixSums(
@@ -1453,6 +1462,7 @@ export default function MarketStructureChart({
     }, [hasChartData, hasEverHydrated]);
 
     const persistCurrentChartScale = useCallback(() => {
+        if (document.documentElement.dataset.restoringLayout) return;
         if (committedReplayRef.current) return;
         const chart = priceChartRef.current;
         const currentBars = committedBarsRef.current;
@@ -1570,9 +1580,9 @@ export default function MarketStructureChart({
                 return;
             }
             if (basisBars.length < 2) return;
-            const firstSec = Number(basisBars[0].time);
-            const isOutOfBounds = !current || current.endTime < firstSec || current.startTime > nowSec;
-            if (isOutOfBounds || (current.startTime === current.endTime && basisBars.length >= 24)) {
+            // A shorter initial history page must never replace a saved anchor.
+            if (current && current.startTime > nowSec) return;
+            if (!current) {
                 const end = basisBars.length - 1;
                 const start = Math.max(0, end - defaultBarsBack);
                 const nextStart = Number(basisBars[start].time);
@@ -1613,6 +1623,7 @@ export default function MarketStructureChart({
             imperativeRafRef.current = requestAnimationFrame(() => {
                 imperativeRafRef.current = null;
                 paintImperativeRef.current();
+                if (isDraggingChartRef.current) repaintDrawings.current();
             });
         };
         const scheduleOverlayUpdate = () => {
@@ -2642,7 +2653,7 @@ export default function MarketStructureChart({
         };
     }, [anchorIndex, barCount, barTimes, callWall, chartLayers.footprint, chartLayers.liquidityHeatmap, chartLayers.tradeVolumeProfile, deltaEndIndex, deltaStartIndex, drawingDraft, drawings, firstBarTime, gammaFlip, lastBarTime, liquidityDensityMode, liquidityFeed.frames, maxPain, paintImperativeOverlays, profile, profileEndIndex, profileLevels, profileStartIndex, putWall, secondaryLevels, timeframe, tpoEndIndex, tpoStartIndex, trueFlowSnapshot]);
 
-    useEffect(() => {
+    const refreshDrawings = useCallback(() => {
         if (drawings.length === 0 && !drawingDraft) {
             setDrawingViews((prev) => (prev.length === 0 ? prev : []));
             return;
@@ -2679,6 +2690,11 @@ export default function MarketStructureChart({
             return view ? [view] : [];
         }));
     }, [barCount, barTimes, drawingDraft, drawings, firstBarTime, lastBarTime, overlayLayout.height, overlayLayout.width, timeframe, visibleLogicalRangeState]);
+    useEffect(() => {
+        repaintDrawings.current = refreshDrawings;
+        refreshDrawings();
+    }, [refreshDrawings]);
+
 
     useEffect(() => {
         if (!studyPaneOpen) return;
@@ -3053,7 +3069,8 @@ export default function MarketStructureChart({
         setSelectedObject('AVWAP');
         setSelectedDrawingId(null);
         if (objectLocked || !bars.length) return;
-        const currentAnchorTime = activeAnchorTime !== 0 ? activeAnchorTime : Number(bars[anchorIndex].time);
+        const currentAnchorTime = Number(studyBars[studyAnchorIndex]?.time ?? bars[anchorIndex].time);
+        useUx21Store.getState().setAvwapSettings({...avwapSettings, anchorMode:'MANUAL'});
         setAvwapConfig((prev) => ({
             ...prev,
             anchorTime: currentAnchorTime,
@@ -4825,7 +4842,7 @@ export default function MarketStructureChart({
                                             type="button"
                                             onClick={() => {
                                                 setAvwapSettings(DEFAULT_AVWAP_SETTINGS);
-                                                savePersistedAvwapSettings(DEFAULT_AVWAP_SETTINGS);
+                                                useUx21Store.getState().setAvwapSettings(DEFAULT_AVWAP_SETTINGS);
                                             }}
                                             className="text-[9px] text-cyan-400 hover:underline"
                                         >
@@ -4848,7 +4865,7 @@ export default function MarketStructureChart({
                                                     onClick={() => {
                                                         const next = { ...avwapSettings, anchorMode: opt.id as AvwapAnchorMode };
                                                         setAvwapSettings(next);
-                                                        savePersistedAvwapSettings(next);
+                                                        useUx21Store.getState().setAvwapSettings(next);
                                                     }}
                                                     className={`rounded border px-1 py-1 text-center font-medium transition-colors ${
                                                         avwapSettings.anchorMode === opt.id
@@ -4869,7 +4886,7 @@ export default function MarketStructureChart({
                                             onChange={(e) => {
                                                 const next = { ...avwapSettings, priceSource: e.target.value as AvwapPriceSource };
                                                 setAvwapSettings(next);
-                                                savePersistedAvwapSettings(next);
+                                                useUx21Store.getState().setAvwapSettings(next);
                                             }}
                                             className="h-8 rounded border border-[#33445a] bg-[#080d14] px-2 text-zinc-200"
                                         >
@@ -4889,7 +4906,7 @@ export default function MarketStructureChart({
                                                 onChange={(e) => {
                                                     const next = { ...avwapSettings, bandsEnabled: e.target.checked };
                                                     setAvwapSettings(next);
-                                                    savePersistedAvwapSettings(next);
+                                                    useUx21Store.getState().setAvwapSettings(next);
                                                     setShowAvwapBands(e.target.checked);
                                                 }}
                                                 className="size-4 accent-cyan-400"
@@ -4909,7 +4926,7 @@ export default function MarketStructureChart({
                                                             const val = parseFloat(e.target.value) || 1.0;
                                                             const next = { ...avwapSettings, band1: { ...avwapSettings.band1, multiplier: val } };
                                                             setAvwapSettings(next);
-                                                            savePersistedAvwapSettings(next);
+                                                            useUx21Store.getState().setAvwapSettings(next);
                                                         }}
                                                         className="w-16 rounded border border-[#33445a] bg-[#080d14] px-1.5 py-0.5 font-mono text-zinc-200"
                                                     />
@@ -4926,7 +4943,7 @@ export default function MarketStructureChart({
                                                             const val = parseFloat(e.target.value) || 2.0;
                                                             const next = { ...avwapSettings, band2: { ...avwapSettings.band2, multiplier: val } };
                                                             setAvwapSettings(next);
-                                                            savePersistedAvwapSettings(next);
+                                                            useUx21Store.getState().setAvwapSettings(next);
                                                         }}
                                                         className="w-16 rounded border border-[#33445a] bg-[#080d14] px-1.5 py-0.5 font-mono text-zinc-200"
                                                     />
