@@ -1089,6 +1089,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                         </span>
                     </div>
 
+                    <NewYorkClock />
                     {/* Right: Grouped Workspace Switcher, Sim Trade, Theme & Command Search */}
                     <div className="flex shrink-0 items-center gap-2">
                         <Popover.Root open={workspaceMenuOpen} onOpenChange={setWorkspaceMenuOpen}>
@@ -1991,5 +1992,27 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                 </div>
             </div>
         </Tooltip.Provider>
+    );
+}
+
+const nyTime = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', hourCycle: 'h23',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
+});
+
+function NewYorkClock() {
+    const [clock, setClock] = useState('--:--:-- ET');
+    useEffect(() => {
+        const tick = () => setClock(nyTime.format(new Date()));
+        tick();
+        const timer = window.setInterval(tick, 1000);
+        return () => window.clearInterval(timer);
+    }, []);
+    return (
+        <time data-testid="new-york-clock" title="Current New York time, including during replay"
+            className="shrink-0 whitespace-nowrap text-[11px] font-medium tabular-nums sm:text-xs">
+            <span className="text-[var(--gold)]">N<span className="hidden md:inline">ew </span>Y<span className="hidden md:inline">ork</span></span>{' '}
+            {clock.slice(0,5)}<span className="hidden sm:inline">{clock.slice(5)}</span>
+        </time>
     );
 }

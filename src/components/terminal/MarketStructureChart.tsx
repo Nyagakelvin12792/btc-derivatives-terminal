@@ -1,4 +1,5 @@
 'use client';
+import {PriorLabels} from './Momentum';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
@@ -5499,6 +5500,7 @@ export default function MarketStructureChart({
                     <JumpToLatestIcon className="size-3.5" />
                     {isAwayFromLatest && <span>Latest</span>}
                 </button>
+                {!hideChartTools && !ivWallsOnlyMode && dataMode !== 'DEMO' && <PriorLabels venue={marketVenue} asOf={replayActive ? replayCursorMs ?? 0 : Date.now()} height={overlayLayout.height} y={p=>priceSeriesRef.current?.priceToCoordinate(p)}/>}
                 {crosshairFromLowerPane && sharedCrosshairTimeSec !== null && (() => {
                     const hx = sharedTimeToX(sharedCrosshairTimeSec);
                     const maxPlotX = pricePlotWidthPx ?? (overlayLayout.width || 1800);
