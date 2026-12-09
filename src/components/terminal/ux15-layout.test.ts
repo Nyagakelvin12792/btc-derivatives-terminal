@@ -30,7 +30,7 @@ describe('UX15.0 lower study dock and pane helpers', () => {
     });
 
     it('exposes the streamlined active studies without DOM Book or Liquidity panels', () => {
-        expect(ORDER_FLOW_STUDIES).toEqual(['CVD', 'DELTA', 'NET_DRIFT']);
+        expect(ORDER_FLOW_STUDIES).toEqual(['CVD', 'DELTA', 'NET_DRIFT', 'TDI']);
         expect(resolveStudyTabClick('DELTA', 'CVD', true)).toEqual({
             nextStudy: 'DELTA',
             nextOpen: true,
