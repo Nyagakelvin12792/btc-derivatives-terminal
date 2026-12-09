@@ -1,4 +1,5 @@
 'use client';
+import {Momentum} from './Momentum';
 
 import React, { useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
@@ -292,7 +293,7 @@ export default function LowerStudyPane({
                 ? 'Deribit Options Net Drift'
                 : activeStudy === 'BOOK'
                   ? 'BTCUSDT Order Book'
-                  : 'Observed Liquidity';
+                  : activeStudy === 'TDI' ? 'TDI' : 'Observed Liquidity';
 
     const showingCapturedCvd = activeStudy === 'CVD' && Boolean(trueFlowSnapshot) && cvdSourceMode === 'CAPTURED';
     const timeframeVisible = studySettings.visibility[timeframe] !== false;
@@ -780,6 +781,7 @@ export default function LowerStudyPane({
                             hideInternalHeader={true}
                         />
                     )}
+                    {activeStudy === 'TDI' && <Momentum bars={priceBars} x={timeToX} inverse={xToTimeSec} hover={onHoverTimeSec} time={sharedCrosshairTimeSec} width={pricePlotWidthPx}/>}
                     {activeStudy === 'BOOK' && <BookPanel marketFeed={marketFeed} dataMode={dataMode} />}
                     {activeStudy === 'LIQUIDITY' && (
                         <LiquidityPanel marketFeed={marketFeed} levels={liquidityLevels} dataMode={dataMode} />
