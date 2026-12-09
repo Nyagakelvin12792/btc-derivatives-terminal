@@ -586,7 +586,7 @@ export default function NetDriftPanel({
         // Sparse coverage shading across internal gaps > 5 minutes
         if (showGapShading && plottedPts.length >= 2) {
             ctx.save();
-            ctx.fillStyle = isLight ? 'rgba(100, 116, 139, 0.08)' : 'rgba(148, 163, 184, 0.08)';
+            ctx.fillStyle = isLight ? 'rgba(100, 116, 139, 0.025)' : 'rgba(148, 163, 184, 0.025)';
             for (let i = 1; i < plottedPts.length; i++) {
                 const prev = plottedPts[i - 1];
                 const curr = plottedPts[i];
@@ -648,6 +648,17 @@ export default function NetDriftPanel({
             ctx.lineWidth = 2;
             ctx.lineJoin = 'round';
             ctx.lineCap = 'round';
+            // Join nearby observations visually only. Never synthesize flow or cursor values.
+            ctx.save();
+            ctx.globalAlpha=0.65;
+            ctx.setLineDash([5,4]);
+            for(let i=1;i<driftSegments.length;i++){
+                const a=driftSegments[i-1].at(-1)!, b=driftSegments[i][0];
+                if(b.pt.timestampMs-a.pt.timestampMs>6*cadence) continue;
+                ctx.beginPath();ctx.moveTo(a.x,yForVal(a.pt.netDriftUsd));
+                ctx.lineTo(b.x,yForVal(b.pt.netDriftUsd));ctx.stroke();
+            }
+            ctx.restore();
             for (const segment of driftSegments) {
                 if (segment.length === 1) {
                     ctx.beginPath();
@@ -1039,7 +1050,7 @@ export default function NetDriftPanel({
                 {watch && <strong role="status" className="rounded bg-amber-400/10 px-2 py-1 text-amber-400" title="Live observation. Two consecutive Deribit index samples within 0.1% of the current wall, with rising net premium. No reversal confirmation.">Watch · {watch.level.label} {watch.level.strike.toLocaleString()} · {formatUsdSigned(watch.delta)} / {cadence/60000}m</strong>}
                 <span style={{color:recentChange===null?undefined:recentChange>0?'var(--bull)':recentChange<0?'var(--bear)':undefined}}>Latest {changeWindow}m {recentChange===null?'N/A':formatUsdSigned(recentChange)}</span>
                 <span title="Deribit BTC index sampled with options trades">BTC {changeWindow}m {btcChange===null?'N/A':btcChange.toFixed(2)+'%'}</span>
-                <span className="text-slate-400">{useFitFlowDisplay?'Separate UTC axis':'Synced'} · {cadence/60000}m bars · {data?.historyComplete?'':'Partial '}{spanLabel}</span>
+                <span className="text-slate-400">{useFitFlowDisplay?'Separate UTC axis':'Synced'} · {cadence/60000}m bars · Dashed = missing samples · {data?.historyComplete?'':'Partial '}{spanLabel}</span>
                 {useFitFlowDisplay && flowSpanSec && onZoomToTimeWindow && <button className="text-sky-400" onClick={()=>{setFitMode('CHART_SYNC');onZoomToTimeWindow(flowSpanSec.fromSec,flowSpanSec.toSec)}}>Zoom both</button>}
             </div>
             <div hidden={!toolsOpen} data-testid="net-drift-controls-bar"
