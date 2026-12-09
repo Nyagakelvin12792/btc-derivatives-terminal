@@ -37,7 +37,7 @@ export const AvwapBandConfigSchema = z.object({
 export type AvwapBandConfig = z.infer<typeof AvwapBandConfigSchema>;
 
 export const AvwapSettingsSchema = z.object({
-    anchorMode: AvwapAnchorModeSchema.default('SWING_LOW'),
+    anchorMode: AvwapAnchorModeSchema.default('MANUAL'),
     anchorTime: z.number().nonnegative().default(0), // UTC timestamp in seconds
     priceSource: AvwapPriceSourceSchema.default('HLC3'),
     lineColor: z.string().default('#32aef4'),

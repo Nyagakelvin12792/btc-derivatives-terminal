@@ -360,6 +360,7 @@ export const useUx21Store = create<Ux21StoreState>()(
             name: 'btc-terminal-ux21-v1',
             version: 6,
             partialize: (state) => ({
+                vpRange: state.vpRange, deltaRange: state.deltaRange, tpoRange: state.tpoRange,
                 theme: state.theme,
                 topWorkspace: state.topWorkspace,
                 ivWallsOnlyMode: state.ivWallsOnlyMode,

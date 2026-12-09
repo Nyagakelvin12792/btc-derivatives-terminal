@@ -39,24 +39,87 @@ export function Momentum({
   const points = rows
     .map((p) => ({ ...p, x: x?.(p.time) ?? NaN }))
     .filter((p) => p.x >= -100 && p.x <= (width ?? 2000) + 100);
+  const values = points.flatMap((p) => p.v.filter(Number.isFinite));
+  const low = Math.min(32, ...values) - 5,
+    high = Math.max(68, ...values) + 5;
+  const key = "btc-terminal-tdi-scale-v1";
+  type Scale = { center: number; span: number };
+  const [manual, setManual] = useState<Scale | null>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(key) || "null");
+      return Number.isFinite(v?.center) && v.span >= 5 && v.span <= 300
+        ? v
+        : null;
+    } catch {
+      return null;
+    }
+  });
+  const scale = manual ?? { center: (high + low) / 2, span: high - low };
+  const drag = React.useRef<(Scale & { y: number; zoom: boolean }) | null>(
+    null,
+  );
+  const change = (v: Scale | null) => {
+    setManual(v);
+    try {
+      if (v) localStorage.setItem(key, JSON.stringify(v));
+      else localStorage.removeItem(key);
+    } catch {}
+  };
+  const y = (v: number) => 50 + (100 * (scale.center - v)) / scale.span;
+  const ticks = manual
+    ? Array.from(
+        { length: 5 },
+        (_, i) => +(scale.center + ((2 - i) * scale.span) / 5).toFixed(1),
+      )
+    : [32, 50, 68];
   const active =
     time === null ? rows.at(-1) : rows.findLast((p) => p.time <= time);
   const colors = ["#24cf99", "#fa6679", "#e7bc58", "#629be9", "#629be9"];
   const cursor = time === null ? null : x?.(time);
   return (
     <div
-      className="relative h-full cursor-crosshair"
+      className="relative h-full cursor-crosshair touch-none select-none"
       style={{ width: width ?? "100%" }}
-      onPointerMove={(e) =>
-        hover?.(
-          inverse?.(e.clientX - e.currentTarget.getBoundingClientRect().left) ??
-            null,
+      onPointerDown={(e) => {
+        if (
+          e.button !== 0 ||
+          e.clientY - e.currentTarget.getBoundingClientRect().top < 32
         )
-      }
+          return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = {
+          ...scale,
+          y: e.clientY,
+          zoom: e.clientX >= e.currentTarget.getBoundingClientRect().right - 44,
+        };
+      }}
+      onLostPointerCapture={() => {
+        drag.current = null;
+      }}
+      onDoubleClick={() => change(null)}
+      onPointerMove={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect(),
+          d = drag.current;
+        if (d) {
+          const dy = e.clientY - d.y;
+          change(
+            d.zoom
+              ? {
+                  center: d.center,
+                  span: Math.max(5, Math.min(300, d.span * Math.exp(dy / 100))),
+                }
+              : {
+                  center:
+                    d.center + (dy * d.span) / Math.max(1, rect.height - 32),
+                  span: d.span,
+                },
+          );
+        } else hover?.(inverse?.(e.clientX - rect.left) ?? null);
+      }}
       onPointerLeave={() => hover?.(null)}
     >
       <div
-        className="absolute top-2 right-2 text-xs"
+        className="absolute top-2 right-12 text-xs"
         title="Wilder RSI 13 · simple averages 2, 7 and 34 · bands ±1.618 population standard deviations"
       >
         {["Fast", "Signal", "Base"].map((l, i) => (
@@ -66,21 +129,27 @@ export function Momentum({
         ))}
       </div>
       <svg
-        className="absolute top-9 overflow-hidden"
+        className="absolute top-8 overflow-hidden"
         width="100%"
-        height="calc(100% - 38px)"
+        height="calc(100% - 32px)"
         aria-label="Traders Dynamic Index"
       >
-        {[32, 50, 68].map((n) => (
+        {ticks.map((n) => (
           <g key={n}>
             <line
               x2="100%"
-              y1={100 - n + "%"}
-              y2={100 - n + "%"}
+              y1={y(n) + "%"}
+              y2={y(n) + "%"}
               stroke="#607389"
               strokeDasharray="4 5"
             />
-            <text x="98%" y={100 - n + "%"} fill="#93a5bf" fontSize="10">
+            <text
+              textAnchor="end"
+              x="99%"
+              y={y(n) + "%"}
+              fill="#93a5bf"
+              fontSize="10"
+            >
               {n}
             </text>
           </g>
@@ -96,11 +165,13 @@ export function Momentum({
               key={c + i}
               points={points
                 .filter((p) => Number.isFinite(p.v[i]))
-                .map((p) => p.x + "," + (100 - p.v[i]))
+                .map((p) => p.x + "," + y(p.v[i]))
                 .join(" ")}
               fill="none"
               stroke={c}
-              strokeWidth={i < 2 ? 1.9 : 1}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              strokeWidth={i < 2 ? 2 : 1.4}
               vectorEffect="non-scaling-stroke"
             />
           ))}
@@ -115,6 +186,17 @@ export function Momentum({
           />
         )}
       </svg>
+      <div
+        className="absolute bottom-0 right-0 top-8 w-11 cursor-ns-resize"
+        title="Drag up to magnify, down to shrink. Double-click to fit."
+      />
+      <button
+        className="absolute right-1 top-0 text-[10px]"
+        onClick={() => change(null)}
+        title="Reset vertical scale"
+      >
+        {manual ? "Fit" : "Auto"}
+      </button>
     </div>
   );
 }

@@ -121,3 +121,18 @@ describe('UX21 Store Single-Source Profile Ranges', () => {
         expect(useUx21Store.getState().amtDeltaSettings.scope).toBe('WEEKLY');
     });
 });
+
+it('includes all manual profile coordinates in the persisted workspace', async () => {
+    vi.stubGlobal('localStorage', {getItem:()=>null,setItem:vi.fn(),removeItem:vi.fn()});
+    vi.stubGlobal('window',{localStorage:globalThis.localStorage});
+    vi.resetModules();
+    const {useUx21Store}=await import('./ux21-store');
+    vi.unstubAllGlobals();
+    const saved = {startTime:1700000000,endTime:1700086400};
+    const ranges = {vpRange:saved,deltaRange:saved,tpoRange:saved};
+    const {partialize,merge} = useUx21Store.persist.getOptions();
+    const state = useUx21Store.getState();
+    const stored = JSON.parse(JSON.stringify(partialize!({...state,...ranges})));
+    expect(stored).toMatchObject(ranges);
+    expect(merge!(stored,{...state,vpRange:null,deltaRange:null,tpoRange:null})).toMatchObject(ranges);
+});
