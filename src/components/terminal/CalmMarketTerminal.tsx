@@ -1,4 +1,5 @@
 'use client';
+import LayoutFile from './LayoutFile';
 
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -1090,6 +1091,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                     </div>
 
                     <NewYorkClock />
+                    <LayoutFile />
                     {/* Right: Grouped Workspace Switcher, Sim Trade, Theme & Command Search */}
                     <div className="flex shrink-0 items-center gap-2">
                         <Popover.Root open={workspaceMenuOpen} onOpenChange={setWorkspaceMenuOpen}>
