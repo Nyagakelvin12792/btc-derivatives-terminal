@@ -348,6 +348,7 @@ export default function LowerStudyPane({
                 >
                     <button
                         type="button"
+                        style={activeStudy === "NET_DRIFT" ? {display:"none"} : undefined}
                         onClick={() => setControlsOpenOnTap((v) => !v)}
                         className="pointer-events-auto flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md border border-[var(--border-subtle)]/80 bg-[var(--bg-surface)]/88 px-2.5 py-1 text-left backdrop-blur-sm transition-colors hover:border-[var(--border-strong)] cursor-pointer"
                     >
@@ -373,7 +374,7 @@ export default function LowerStudyPane({
                     <div
                         className={cn(
                             'pointer-events-auto shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 px-1 py-0.5 shadow-sm backdrop-blur-sm transition-opacity duration-150',
-                            controlsOpenOnTap || settingsOpen
+                            activeStudy === "NET_DRIFT" || controlsOpenOnTap || settingsOpen
                                 ? 'flex opacity-100'
                                 : 'hidden sm:flex opacity-0 group-hover/study:opacity-100 group-focus-within/study:opacity-100',
                         )}

@@ -160,3 +160,20 @@ it('leaves missing minutes blank and preserves an observed zero', () => {
     expect(driftPoint(sample, t + 60)).toBeNull();
     expect(driftPoint(sample, t + 1200)?.netDriftUsd).toBe(140000);
 });
+
+import { wallWatch } from '../drift-view';
+
+it('requires fresh consecutive rising samples near the same current wall', () => {
+    const now = Date.UTC(2026, 0, 1, 12);
+    const feed = buildSummary(now - 3600000);
+    feed.wallLevels = [{strike:97500,label:'Put wall'} as NetDriftSummaryV1['wallLevels'][number]];
+    feed.series = [0,1].map(i=>({...feed.series[0],timestampMs:now-(1-i)*60000,spotPrice:97500,netDriftUsd:-500+i*50}));
+    expect(wallWatch(feed,now)?.delta).toBe(50);
+    expect(wallWatch(feed,now+121000)).toBeNull();
+    expect(wallWatch({...feed,spotPrice:98000},now)).toBeNull();
+    feed.series[0].timestampMs-=60000;
+    expect(wallWatch(feed,now)).toBeNull();
+    feed.series[0].timestampMs+=60000;
+    feed.series[0].netDriftUsd=0;
+    expect(wallWatch(feed,now)).toBeNull();
+});

@@ -36,7 +36,7 @@ export const DEFAULT_LOWER_STUDY_SETTINGS: LowerStudySettings = {
         opacityPct: 90,
         showZeroLine: true,
         showGapShading: true,
-        showPriceOverlay: false,
+        showPriceOverlay: true,
         showCallPutBreakdown: false,
     },
     visibility: {

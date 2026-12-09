@@ -588,6 +588,7 @@ export default function MarketStructureChart({
     const [onChartFlowOpacity, setOnChartFlowOpacity] = useState(85);
     const [syncedHoverPrice, setSyncedHoverPrice] = useState<number | null>(null);
     const [syncedHoverTime, setSyncedHoverTime] = useState<number | null>(null);
+    const driftPointerTime = useRef<((x:number)=>number|null) | null>(null);
     const [sharedCrosshairTimeSec, setSharedCrosshairTimeSec] = useState<number | null>(null);
     const [crosshairFromLowerPane, setCrosshairFromLowerPane] = useState<boolean>(false);
     const [visibleTimeBounds, setVisibleTimeBounds] = useState<{ fromSec: number; toSec: number } | null>(null);
@@ -1795,8 +1796,11 @@ export default function MarketStructureChart({
                 if (orderFlowPaneRef.current) orderFlowPaneRef.current.dataset.crosshairTime = activeTime ? String(activeTime) : '';
             }
 
-            if (!crosshairSyncRef.current && !lowerPaneHoverActiveRef.current && lowerCrosshairRafRef.current === null) {
-                const syncedTime = param.time ? Number(param.time) : null;
+            if (!crosshairSyncRef.current && !lowerPaneHoverActiveRef.current) {
+                if (lowerCrosshairRafRef.current !== null) cancelAnimationFrame(lowerCrosshairRafRef.current);
+                const syncedTime = param.point && driftPointerTime.current
+                    ? driftPointerTime.current(param.point.x)
+                    : param.time ? Number(param.time) : null;
                 lowerCrosshairRafRef.current = requestAnimationFrame(() => {
                     lowerCrosshairRafRef.current = null;
                     if (lowerPaneHoverActiveRef.current) return;
@@ -4105,8 +4109,17 @@ export default function MarketStructureChart({
                 ? barTimesRef.current
                 : barsRef.current.map((b) => Number(b.time));
         const tfSec = TIMEFRAME_SECONDS[useCommitted ? committedTimeframeRef.current : timeframeRef.current];
-        return logicalIndexToTime(curTimes, Number(logical), tfSec);
+        // coordinateToLogical rounds to a bar. Invert the same fractional scale
+        // used by sharedTimeToX so intrabar movement remains continuous.
+        const a = ts.logicalToCoordinate(0 as any);
+        const b = ts.logicalToCoordinate(1 as any);
+        const index = a !== null && b !== null && b > a ? (xPx-a)/(b-a) : Number(logical);
+        return logicalIndexToTime(curTimes, index, tfSec);
     }, [readChartPlotWidth, timeframe]);
+
+    useEffect(() => {
+        driftPointerTime.current = activeOrderFlowStudy === 'NET_DRIFT' ? sharedXToTimeSec : null;
+    }, [activeOrderFlowStudy, sharedXToTimeSec]);
 
     useEffect(() => {
         if (typeof window === 'undefined') return;
@@ -4198,15 +4211,10 @@ export default function MarketStructureChart({
         }
         lowerPaneHoverActiveRef.current = true;
         const clampedSec = Math.floor(timeSec);
-        const nearestBar = findByTime(barsRef.current, clampedSec);
-        const nearestPrice = priceAtTimeSec(clampedSec);
+        // The continuous UTC overlay below is exact between candles. A native
+        // series crosshair would snap to a second, different timestamp.
         crosshairSyncRef.current = true;
-        if (nearestBar) {
-            main.setCrosshairPosition(nearestBar.close, nearestBar.time as any, candles);
-        } else if (nearestPrice !== null) {
-            const fallbackBar = barsRef.current.at(-1);
-            if (fallbackBar) main.setCrosshairPosition(nearestPrice, fallbackBar.time as any, candles);
-        }
+        main.clearCrosshairPosition();
         if (chartSurfaceRef.current) chartSurfaceRef.current.dataset.crosshairTime = String(clampedSec);
         if (orderFlowPaneRef.current) orderFlowPaneRef.current.dataset.crosshairTime = String(clampedSec);
         setCrosshairFromLowerPane(true);
