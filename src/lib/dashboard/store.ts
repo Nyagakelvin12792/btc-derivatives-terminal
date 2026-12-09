@@ -76,8 +76,8 @@ export interface TerminalState {
     setInspectorTab: (tab: 'OPTIONS' | 'DECISION' | 'RISK' | 'DATA') => void;
     studyPaneOpen: boolean;
     setStudyPaneOpen: (open: boolean) => void;
-    activeOrderFlowStudy: 'CVD' | 'DELTA' | 'NET_DRIFT' | 'BOOK' | 'LIQUIDITY';
-    setActiveOrderFlowStudy: (study: 'CVD' | 'DELTA' | 'NET_DRIFT' | 'BOOK' | 'LIQUIDITY') => void;
+    activeOrderFlowStudy: 'CVD' | 'DELTA' | 'NET_DRIFT' | 'TDI' | 'BOOK' | 'LIQUIDITY';
+    setActiveOrderFlowStudy: (study: 'CVD' | 'DELTA' | 'NET_DRIFT' | 'TDI' | 'BOOK' | 'LIQUIDITY') => void;
     dteFilter: DeribitDteFilter;
     setDteFilter: (filter: DeribitDteFilter) => void;
     selectedExpiryFilter: string | null;
