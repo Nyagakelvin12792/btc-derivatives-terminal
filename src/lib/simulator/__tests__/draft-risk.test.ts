@@ -50,3 +50,33 @@ for (const side of ['LONG','SHORT'] as const) {
         expect(next.openPositions[0].quantityBtc).toBe(q.recommendedQuantityBtc);
     });
 }
+
+import {estimateDraftEconomics,draftMargin,updateOpenPositionBrackets} from '../prop-firm-engine';
+
+it('prices both target and stop with distinct fees and adverse market slippage',()=>{
+    const q=estimateDraftEconomics(50000,49500,51000,'LONG','MARKET',1);
+    expect(q.fill).toBeCloseTo(50007.5);
+    expect(q.reward).toBeCloseTo(51000-50007.5-50007.5*.0005-51000*.0002);
+    expect(q.loss).toBeCloseTo(50007.5*1.0005-49500*.99975*.9995);
+    expect(q.ratio).toBeCloseTo(q.reward!/q.loss);
+    expect(estimateDraftEconomics(50000,50500,null,'SHORT','LIMIT',1).ratio).toBeNull();
+});
+
+it('blocks insufficient margin without changing risk size and preserves original R after a stop edit',()=>{
+    const q=size({...base,stopPrice:49900});
+    const order={side:'LONG' as const,orderType:'MARKET' as const,marketPrice:50000,stopPrice:49900,
+        requestedRiskPct:1,quantityBtc:q.recommendedQuantityBtc,plannedRiskUsd:q.plannedLossUsd};
+    for(const leverage of [0,1,101,NaN]) expect(placeSimulatorOrder(root,{...order,leverage}).receipt.status).toBe('REJECTED');
+    const filled=placeSimulatorOrder(root,{...order,leverage:5}).state;
+    const pos=filled.activeEvaluation.openPositions[0];
+    expect(pos.quantityBtc).toBe(q.recommendedQuantityBtc);
+    expect(draftMargin(filled.activeEvaluation,50000,50000,.5,5,0).allowed).toBe(false);
+    const amended=updateOpenPositionBrackets(filled,{positionId:pos.id,stopPrice:49950});
+    expect(amended.activeEvaluation.openPositions[0].plannedRiskUsd).toBe(q.plannedLossUsd);
+});
+
+it('rejects targets inside estimated costs',()=>{
+    const q=size({...base,stopPrice:49900});
+    expect(placeSimulatorOrder(root,{side:'LONG',orderType:'MARKET',marketPrice:50000,stopPrice:49900,targetPrice:50010,
+        requestedRiskPct:1,quantityBtc:q.recommendedQuantityBtc,plannedRiskUsd:q.plannedLossUsd}).receipt.status).toBe('REJECTED');
+});

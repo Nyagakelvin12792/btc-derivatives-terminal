@@ -2,7 +2,7 @@
 
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
-    computeUnrealizedPnlUsd,
+    computeUnrealizedPnlUsd, estimateDraftEconomics, draftMargin, computeAvailableRiskAndSize, PROP_FIRM_PRESET_10K,
     type SimulatorOrder,
     type SimulatorPosition,
 } from '../../lib/simulator/prop-firm-engine';
@@ -41,6 +41,21 @@ type DragTarget =
           field: 'limitOrStopPrice' | 'targetPrice' | 'stopPrice';
           previewPrice: number;
       };
+
+function netAtLevel(pos:SimulatorPosition, level:number, stop:boolean) {
+    const sign=pos.side==='LONG'?1:-1;
+    const costs=PROP_FIRM_PRESET_10K.executionModel;
+    const exit=level*(1-sign*(stop?costs.stopSlippageBps:0)/10000);
+    const fee=stop?costs.takerFeeBps:costs.makerFeeBps;
+    return pos.quantityBtc*(sign*(exit-pos.entryPrice)-exit*fee/10000)-pos.remainingEntryFeeUsd;
+}
+
+function confirmAttachment(pos:SimulatorPosition,stop:boolean,price:number|null) {
+    const old=stop?pos.stopPrice:pos.targetPrice;
+    const describe=(v:number|null)=>v===null?'None':('$'+v.toFixed(1)+' (estimated net '+formatSignedUsd(netAtLevel(pos,v,stop))+')');
+    return window.confirm((stop?'Stop loss':'Take profit')+' · '+pos.quantityBtc+' BTC\n'+describe(old)+' → '+describe(price)
+        +(stop && price===null?'\nThis removes stop protection.':''));
+}
 
 function roundPrice(p: number): number {
     return Math.round(p * 10) / 10;
@@ -187,13 +202,8 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                 if (!pos) return null;
                 const oldPrice = target.field === 'targetPrice' ? pos.targetPrice : pos.stopPrice;
                 if (oldPrice === null || !Number.isFinite(oldPrice)) return null;
-                const estPnl = computeUnrealizedPnlUsd(pos, finalPrice);
-                const estPct =
-                    pos.entryPrice > 0
-                        ? ((pos.side === 'LONG' ? finalPrice - pos.entryPrice : pos.entryPrice - finalPrice) /
-                              pos.entryPrice) *
-                          100
-                        : null;
+                const estPnl = netAtLevel(pos,finalPrice,target.field==='stopPrice');
+                const estPct = pos.entryPrice*pos.quantityBtc>0 ? 100*estPnl/(pos.entryPrice*pos.quantityBtc) : null;
                 return {
                     kind: 'POSITION',
                     id: pos.id,
@@ -203,6 +213,7 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                     quantityBtc: pos.quantityBtc,
                     oldPrice,
                     proposedPrice: finalPrice,
+                    riskChange:'Previous estimated net '+formatSignedUsd(netAtLevel(pos,oldPrice,target.field==='stopPrice'))+' · Quantity stays fixed',
                     estimatedPnlUsd: estPnl,
                     estimatedPnlPct: estPct,
                     executionMode: pos.executionMode ?? 'LIVE_PAPER',
@@ -220,10 +231,11 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
             if (oldPrice === null || !Number.isFinite(oldPrice)) return null;
             const refEntry =
                 target.field === 'limitOrStopPrice' ? finalPrice : ord.limitOrStopPrice;
-            const estPnl =
-                target.field === 'limitOrStopPrice'
-                    ? null
-                    : (ord.side === 'LONG' ? finalPrice - refEntry : refEntry - finalPrice) * ord.quantityBtc;
+            const stop=target.field==='stopPrice'?finalPrice:ord.stopPrice;
+            const tp=target.field==='targetPrice'?finalPrice:ord.targetPrice;
+            const prior=estimateDraftEconomics(ord.limitOrStopPrice,ord.stopPrice ?? 0,ord.targetPrice,ord.side,ord.orderType,ord.quantityBtc);
+            const next=estimateDraftEconomics(refEntry,stop ?? 0,tp,ord.side,ord.orderType,ord.quantityBtc);
+            const estPnl=target.field==='targetPrice'?next.reward:stop===null?null:-next.loss;
             return {
                 kind: 'ORDER',
                 id: ord.id,
@@ -234,10 +246,8 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                 oldPrice,
                 proposedPrice: finalPrice,
                 estimatedPnlUsd: estPnl,
-                estimatedPnlPct:
-                    estPnl !== null && refEntry > 0
-                        ? ((ord.side === 'LONG' ? finalPrice - refEntry : refEntry - finalPrice) / refEntry) * 100
-                        : null,
+                riskChange:stop===null?'No protective stop':('Estimated stop loss $'+prior.loss.toFixed(2)+' → $'+next.loss.toFixed(2)+' · Quantity stays fixed'),
+                estimatedPnlPct:null,
                 executionMode: ord.executionMode ?? 'LIVE_PAPER',
             };
         };
@@ -247,6 +257,7 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
             const state = usePropSimulatorStore.getState();
             const evalState = state.activeEvaluation;
 
+            const dismiss=(reason:string)=>{setStaleNotice(reason);setPendingProposal(null);};
             if (pendingProposal.kind === 'POSITION') {
                 const livePos =
                     evalState.status === 'ACTIVE'
@@ -264,6 +275,12 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                     setPendingProposal(null);
                     return;
                 }
+                const field=pendingProposal.field;
+                if(field==='limitOrStopPrice' || livePos[field]!==pendingProposal.oldPrice || livePos.quantityBtc!==pendingProposal.quantityBtc)
+                    return dismiss('Position changed. Review the new levels.');
+                const direction=(livePos.side==='LONG'?1:-1)*(field==='stopPrice'?-1:1);
+                if(!(pendingProposal.proposedPrice>0 && markPrice>0 && direction*(pendingProposal.proposedPrice-markPrice)>0))
+                    return dismiss('Proposed level is on the wrong side of the current mark.');
                 updatePositionBrackets(livePos.id, {
                     [pendingProposal.field]: pendingProposal.proposedPrice,
                 });
@@ -286,6 +303,22 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                 );
                 setPendingProposal(null);
                 return;
+            }
+            if(liveOrd[pendingProposal.field]!==pendingProposal.oldPrice || liveOrd.quantityBtc!==pendingProposal.quantityBtc)
+                return dismiss('Pending order changed. Review the new terms.');
+            if(liveOrd.requestedRiskPct!==undefined){
+                const amended={...liveOrd,[pendingProposal.field]:pendingProposal.proposedPrice};
+                const without={...evalState,workingOrders:evalState.workingOrders.filter(o=>o.id!==liveOrd.id)};
+                const price=amended.limitOrStopPrice;
+                const stop=amended.stopPrice ?? 0;
+                const estimate=estimateDraftEconomics(price,stop,amended.targetPrice,amended.side,amended.orderType,amended.quantityBtc);
+                const size=computeAvailableRiskAndSize({evalState:without,markPrice,entryPrice:price,stopPrice:stop,
+                    requestedRiskPct:amended.requestedRiskPct,side:amended.side,orderType:amended.orderType});
+                const margin=draftMargin(without,markPrice,estimate.fill,amended.quantityBtc,amended.leverage ?? 5,estimate.entryFee);
+                if(!margin.allowed || amended.quantityBtc>size.recommendedQuantityBtc || estimate.loss>(amended.originalBudgetUsd ?? 0)
+                    || (estimate.reward!==null && estimate.reward<=0)
+                    || (amended.orderType==='STOP' && (amended.side==='LONG'?price<=markPrice:price>=markPrice)))
+                    return dismiss('Change exceeds the approved risk or margin, or invalidates the trigger or target. Review the draft.');
             }
             updateWorkingOrder(liveOrd.id, {
                 [pendingProposal.field]: pendingProposal.proposedPrice,
@@ -418,16 +451,10 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                               ? 'right-[248px]'
                               : 'right-3';
 
-                    const tpPnl = activeTp !== null ? computeUnrealizedPnlUsd(pos, activeTp) : 0;
-                    const tpPct =
-                        activeTp !== null && pos.entryPrice > 0
-                            ? ((isLong ? activeTp - pos.entryPrice : pos.entryPrice - activeTp) / pos.entryPrice) * 100
-                            : 0;
-                    const slPnl = activeSl !== null ? computeUnrealizedPnlUsd(pos, activeSl) : 0;
-                    const slPct =
-                        activeSl !== null && pos.entryPrice > 0
-                            ? ((isLong ? activeSl - pos.entryPrice : pos.entryPrice - activeSl) / pos.entryPrice) * 100
-                            : 0;
+                    const tpPnl = activeTp !== null ? netAtLevel(pos, activeTp, false) : 0;
+                    const tpPct = pos.entryPrice * pos.quantityBtc > 0 ? 100 * tpPnl / (pos.entryPrice * pos.quantityBtc) : 0;
+                    const slPnl = activeSl !== null ? netAtLevel(pos, activeSl, true) : 0;
+                    const slPct = pos.entryPrice * pos.quantityBtc > 0 ? 100 * slPnl / (pos.entryPrice * pos.quantityBtc) : 0;
 
                     return (
                         <React.Fragment key={pos.id}>
@@ -474,7 +501,7 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                                             data-testid="chart-sim-attach-tp"
                                             onPointerDown={(e) => e.stopPropagation()}
                                             onClick={() =>
-                                                updatePositionBrackets(pos.id, {
+                                                confirmAttachment(pos,false,roundPrice(pos.entryPrice*(isLong ? 1.015 : 0.985))) && updatePositionBrackets(pos.id, {
                                                     targetPrice: roundPrice(
                                                         pos.entryPrice * (isLong ? 1.015 : 0.985),
                                                     ),
@@ -492,7 +519,7 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                                             data-testid="chart-sim-attach-sl"
                                             onPointerDown={(e) => e.stopPropagation()}
                                             onClick={() =>
-                                                updatePositionBrackets(pos.id, {
+                                                confirmAttachment(pos,true,roundPrice(pos.entryPrice*(isLong ? 0.992 : 1.008))) && updatePositionBrackets(pos.id, {
                                                     stopPrice: roundPrice(
                                                         pos.entryPrice * (isLong ? 0.992 : 1.008),
                                                     ),
@@ -567,7 +594,7 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                                             onPointerDown={(e) => e.stopPropagation()}
                                             onClick={(e) => {
                                                 e.stopPropagation();
-                                                updatePositionBrackets(pos.id, { targetPrice: null });
+                                                if(confirmAttachment(pos,false,null)) updatePositionBrackets(pos.id, { targetPrice: null });
                                             }}
                                             className="rounded px-0.5 text-[#94A3B8] hover:text-white cursor-pointer"
                                             title="Clear Take Profit"
@@ -620,7 +647,7 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                                             onPointerDown={(e) => e.stopPropagation()}
                                             onClick={(e) => {
                                                 e.stopPropagation();
-                                                updatePositionBrackets(pos.id, { stopPrice: null });
+                                                if(confirmAttachment(pos,true,null)) updatePositionBrackets(pos.id, { stopPrice: null });
                                             }}
                                             className="rounded px-0.5 text-[#94A3B8] hover:text-white cursor-pointer"
                                             title="Clear Stop Loss"
@@ -634,7 +661,7 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                             {/* Live Preview Line during TP drag or pending confirmation */}
                             {previewTp !== null && (() => {
                                 const pY = clampY(priceToY(previewTp));
-                                const pPnl = computeUnrealizedPnlUsd(pos, previewTp);
+                                const pPnl = netAtLevel(pos, previewTp, false);
                                 return (
                                     <div
                                         data-sim-price={previewTp}
@@ -657,7 +684,7 @@ const ChartSimulatorPositionsOverlay = forwardRef<ChartSimulatorPositionsHandle,
                             {/* Live Preview Line during SL drag or pending confirmation */}
                             {previewSl !== null && (() => {
                                 const pY = clampY(priceToY(previewSl));
-                                const pPnl = computeUnrealizedPnlUsd(pos, previewSl);
+                                const pPnl = netAtLevel(pos, previewSl, true);
                                 return (
                                     <div
                                         data-sim-price={previewSl}

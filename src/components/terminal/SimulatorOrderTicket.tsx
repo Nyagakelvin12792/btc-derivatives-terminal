@@ -4,7 +4,7 @@ import type { OrderDraft } from './OrderDraftOverlay';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, RotateCcw, Shield, Volume2, VolumeX, X } from 'lucide-react';
 import {
-    activeLossFloorUsd,
+    activeLossFloorUsd, draftMargin, estimateDraftEconomics,
     computeAvailableRiskAndSize,
     computeMarkEquityUsd,
     PROP_FIRM_PRESET_10K,
@@ -60,6 +60,7 @@ export default function SimulatorOrderTicket({
     const [side, setSide] = useState<SimulatorSide>('LONG');
     const [orderType, setOrderType] = useState<SimulatorOrderType>('MARKET');
     const riskKey = 'beatcoin.sim.risk.' + activeEval.evaluationId;
+    const [leverage,setLeverage] = useState(5);
     const [riskPct,setRiskPct] = useState(0);
     useEffect(()=>{
         try { setRiskPct(Number(localStorage.getItem(riskKey)) || 0); }
@@ -166,6 +167,8 @@ export default function SimulatorOrderTicket({
     const trigger = Number(triggerPrice);
     const triggerInvalid = orderType !== 'MARKET' && (!(trigger > 0) ||
         (orderType === 'STOP' && (side === 'LONG' ? trigger <= marketPrice : trigger >= marketPrice)));
+    const estimate = estimateDraftEconomics(effectiveEntry,effectiveStop,effectiveTarget,side,orderType,qtyToSubmit);
+    const margin = draftMargin(activeEval,marketPrice,estimate.fill,qtyToSubmit,leverage,estimate.entryFee);
     const problem = placed ? 'Submitted. Close and reopen for another draft.'
         : !replayActive && valuationQuote?.stale ? 'Waiting for a fresh quote.'
         : !(riskPct>0 && riskPct<=3) ? 'Set risk above zero and up to 3% of equity.'
@@ -173,6 +176,8 @@ export default function SimulatorOrderTicket({
         : !submittedStop || (stopPrice !== '' && !(Number(stopPrice)>0)) ? 'Set a protective stop.'
         : effectiveTarget !== null && (side === 'LONG' ? effectiveTarget <= effectiveEntry : effectiveTarget >= effectiveEntry)
             ? 'Move the target to the profit side.'
+        : !margin.allowed ? 'Insufficient margin or invalid leverage. Reduce risk or review simulated leverage.'
+        : qtyToSubmit && estimate.reward !== null && !(estimate.reward>0) ? 'Target must cover estimated costs.'
         : !qtyToSubmit ? 'Check stop direction, risk percentage and remaining loss allowance.' : '';
     useEffect(() => {
         onDraft?.(placed ? null : {
@@ -199,7 +204,7 @@ export default function SimulatorOrderTicket({
             limitOrStopPrice: orderType === 'MARKET' ? undefined : effectiveEntry,
             stopPrice: submittedStop,
             targetPrice: effectiveTarget,
-            plannedRiskUsd: sizing.plannedLossUsd, requestedRiskPct:riskPct,
+            plannedRiskUsd: sizing.plannedLossUsd, requestedRiskPct:riskPct, leverage,
             timeframe,
             executionMode: replayActive ? 'REPLAY' : 'LIVE_PAPER',
             sessionId: replayActive ? (replaySessionId ?? 'replay-default') : 'live-paper',
@@ -576,12 +581,24 @@ export default function SimulatorOrderTicket({
                         </div>
                     )}
 
-                    <div className="text-xs tabular-nums">
-                        Draft entry ${effectiveEntry.toFixed(1)} · Notional ${(qtyToSubmit*effectiveEntry).toFixed(2)}
-                        <br/>Reserved risk {Number.isFinite(sizing.reservedRiskUsd) ? '$'+sizing.reservedRiskUsd.toFixed(2) : 'unknown, protect existing exposure'}
-                        <br/>
-                        {problem || ('Estimated stop loss $'+sizing.plannedLossUsd.toFixed(2)+' including modeled costs. Gaps may increase loss.')}
-                    </div>
+                    <label className="flex items-center justify-between text-xs">
+                        Simulated leverage
+                        <input aria-label="Simulated leverage" type="number" min={1} max={100} step={1}
+                            className="w-20 rounded bg-transparent border px-2 py-1" value={leverage || ''}
+                            onChange={e=>setLeverage(Number(e.target.value))}/>
+                    </label>
+                    <dl className="grid grid-cols-2 gap-y-1 rounded bg-black/15 p-3 text-xs tabular-nums">
+                        <dt>Estimated fill</dt><dd>${estimate.fill.toFixed(2)}</dd>
+                        <dt>Notional</dt><dd>${(qtyToSubmit*estimate.fill).toFixed(2)}</dd>
+                        <dt>Initial margin</dt><dd>{Number.isFinite(margin.required) ? '$'+margin.required.toFixed(2) : 'Unavailable'}</dd>
+                        <dt>Free margin</dt><dd>${margin.free.toFixed(2)}</dd>
+                        <dt>Reserved risk</dt><dd>{Number.isFinite(sizing.reservedRiskUsd) ? '$'+sizing.reservedRiskUsd.toFixed(2) : 'Unprotected exposure'}</dd>
+                        <dt>Costs at stop</dt><dd>${estimate.stopCosts.toFixed(2)}</dd>
+                        <dt>Planned loss</dt><dd>${sizing.plannedLossUsd.toFixed(2)}</dd>
+                        <dt>Net reward</dt><dd>{estimate.reward===null ? 'No target' : '$'+estimate.reward.toFixed(2)}</dd>
+                        <dt>Reward / risk</dt><dd>{estimate.ratio===null ? 'Unavailable' : estimate.ratio.toFixed(2)+'R'}</dd>
+                    </dl>
+                    <p role="status" className="text-xs">{problem || 'Simulated fees and slippage included. Gaps may increase loss.'}</p>
                     <button
                         type="submit"
                         data-testid="submit-sim-order-btn"
