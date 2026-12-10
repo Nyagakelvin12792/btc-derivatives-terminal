@@ -296,6 +296,7 @@ interface OverlayLayout {
 }
 
 interface DrawingDragState {
+    copied?: boolean;
     drawingId: string;
     target: DrawingDragTarget;
     startPoint: DrawingPoint;
@@ -2219,6 +2220,57 @@ export default function MarketStructureChart({
         lowerBand3SeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band3.enabled ? sample(multiBandAvwap.band3Lower) : []);
     }, [replayActive,replayCursorMs,barTimes, timeframe, anchorIndex, avwapSettings, chartContextKey, chartLayers.avwap, hideChartTools, ivWallsOnlyMode, multiBandAvwap, showAvwapBands]);
 
+    type ExtraAnchor={id:string,venue:string,time:number,hidden:boolean};
+    const [extras,setExtras]=useState<ExtraAnchor[]>(()=>{
+        try {
+            const rows=JSON.parse(localStorage.getItem('btc-extra-anchors-v1') || '[]');
+            return Array.isArray(rows)?rows.filter(x=>x && typeof x.id==='string' && Number.isFinite(x.time)):[];
+        } catch {return [];}
+    });
+    useEffect(()=>{try{localStorage.setItem('btc-extra-anchors-v1',JSON.stringify(extras));}
+        catch{setDrawingStatus('Could not save additional VWAP anchors');}},[extras]);
+    const [pickAnchor,setPickAnchor]=useState<string|null>(null);
+    const extraLines=useRef(new Map<string,LineSeriesApi>());
+    useEffect(()=>{
+        const chart=priceChartRef.current;
+        const lines=extraLines.current;
+        return ()=>{
+            if(chart && chart===priceChartRef.current) for(const line of lines.values()) chart.removeSeries(line);
+            lines.clear();
+        };
+    },[chartContextKey]);
+    useEffect(()=>{
+        const chart=priceChartRef.current;
+        if(!chart)return;
+        const lines=extraLines.current;
+        const visible=extras.filter(x=>x.venue===marketVenue && !x.hidden && !hideChartTools && !ivWallsOnlyMode);
+        for(const [id,line] of lines) if(!visible.some(x=>x.id===id)){
+            chart.removeSeries(line);
+            lines.delete(id);
+        }
+        for(const item of visible){
+            let line=lines.get(item.id);
+            if(!line){
+                line=chart.addSeries(LineSeries,{color:['#c084fc','#2dd4bf','#fb923c'][extras.indexOf(item)%3],lineWidth:2,priceLineVisible:false,lastValueVisible:false,title:'AVWAP '+(extras.indexOf(item)+1)});
+                lines.set(item.id,line);
+            }
+            const idx=studyBars.findIndex(b=>Number(b.time)>=item.time);
+            if(idx<0 || !hasAnchoredCoverage(studyBars,item.time)){line.setData([]);continue;}
+            const points=computeMultiBandAvwapFromPrefixSums(avwapPrefixSums,idx,avwapSettings,studyBars).center;
+            line.setData(candleSamples(points,barTimes,TIMEFRAME_SECONDS[timeframe],replayActive?(replayCursorMs??0)/1000:Infinity));
+        }
+    },[extras,marketVenue,hideChartTools,ivWallsOnlyMode,studyBars,avwapPrefixSums,avwapSettings,barTimes,timeframe,replayActive,replayCursorMs,chartContextKey]);
+    function anchorAt(clientX:number){
+        const host=chartHostRef.current;
+        if(!host)return null;
+        const t=Number(priceChartRef.current?.timeScale().coordinateToTime(clientX-host.getBoundingClientRect().left));
+        return Number.isFinite(t)&&t>0?t:null;
+    }
+    function saveExtra(id:string,time:number){
+        setExtras(rows=>rows.some(x=>x.id===id)?rows.map(x=>x.id===id?{...x,time}:x):[...rows,{id,time,venue:marketVenue,hidden:false}]);
+        setPickAnchor(null);
+    }
+
     const firstBarTime = bars[0]?.time;
     const lastBarTime = bars[bars.length - 1]?.time;
     const barCount = bars.length;
@@ -3705,12 +3757,19 @@ export default function MarketStructureChart({
             activeDragElementRef.current = null;
         }
         setHistory((h) => pushHistory(h, drawings));
+        const copied=event.ctrlKey || event.metaKey;
+        const moving=copied ? duplicateDrawing(original,crypto.randomUUID()) : cloneDrawing(original);
+        if(copied){
+            setDrawings(current=>[...current,moving]);
+            setSelectedDrawingId(moving.id);
+        }
         setDrawingDrag({
-            drawingId,
-            target,
+            copied,
+            drawingId:moving.id,
+            target:copied ? {kind:'body'} : target,
             startPoint,
             startIndex: nearestBarIndex(bars, startPoint.time),
-            original: cloneDrawing(original),
+            original: moving,
         });
     }
 
@@ -3842,7 +3901,7 @@ export default function MarketStructureChart({
         };
         const cancelDrag = () => {
             cleanupDrag();
-            setDrawings((current) => current.map((d) => (d.id === drawingDrag.drawingId ? drawingDrag.original : d)));
+            setDrawings(current=>drawingDrag.copied ? current.filter(d=>d.id!==drawingDrag.drawingId) : current.map(d=>d.id===drawingDrag.drawingId ? drawingDrag.original : d));
             setDrawingStatus('Drawing edit cancelled');
         };
         const up = (event: PointerEvent) => {
@@ -4280,6 +4339,27 @@ export default function MarketStructureChart({
                     className="absolute inset-0"
                     onPointerDown={handleBlankChartPointerDown}
                 />
+                {!hideChartTools && <details className="absolute bottom-9 left-2 z-40 rounded bg-slate-950/95 p-2 text-xs text-slate-200">
+                    <summary className="cursor-pointer">Objects</summary>
+                    <div className="max-h-56 overflow-auto space-y-2 pt-2">
+                        <button onClick={e=>{setPickAnchor(crypto.randomUUID());e.currentTarget.closest('details')?.removeAttribute('open');}}>+ Anchored VWAP · center line</button>
+                        {extras.map((x,i)=>x.venue===marketVenue && <div key={x.id} className="flex gap-3">
+                            AVWAP {i+1} · {new Date(x.time*1000).toISOString().slice(0,16)}
+                            <button onClick={e=>{setPickAnchor(x.id);e.currentTarget.closest('details')?.removeAttribute('open');}}>Move</button>
+                            <button onClick={()=>setExtras(rows=>rows.map(r=>r.id===x.id?{...r,hidden:!r.hidden}:r))}>{x.hidden?'Show':'Hide'}</button>
+                            <button onClick={()=>setExtras(rows=>rows.filter(r=>r.id!==x.id))}>Remove</button>
+                        </div>)}
+                        {drawings.map((d,i)=><div key={d.id} className="flex gap-3">
+                            <button onClick={()=>setSelectedDrawingId(d.id)}>{drawingLabel(d.type)} {i+1}</button>
+                            <button onClick={()=>setDrawings(rows=>rows.map(r=>r.id===d.id?{...r,hidden:!r.hidden}:r))}>{d.hidden?'Show':'Hide'}</button>
+                            <button onClick={()=>setDrawings(rows=>rows.map(r=>r.id===d.id?{...r,locked:!r.locked}:r))}>{d.locked?'Unlock':'Lock'}</button>
+                            <button onClick={()=>{setHistory(h=>pushHistory(h,drawings));setDrawings(rows=>[...rows,duplicateDrawing(d,crypto.randomUUID(),TIMEFRAME_SECONDS[timeframe]*2)]);}}>Copy</button>
+                        </div>)}
+                    </div>
+                </details>}
+                {pickAnchor && <div className="absolute inset-0 z-50 cursor-crosshair" onClick={e=>{const t=anchorAt(e.clientX);if(t)saveExtra(pickAnchor,t);}}>
+                    <button className="rounded bg-slate-900 p-2 text-xs text-white" onClick={e=>{e.stopPropagation();setPickAnchor(null);}}>Select an anchor candle · Cancel</button>
+                </div>}
                 {orderDraft && <OrderDraftOverlay draft={orderDraft}
                     toY={price=>priceSeriesRef.current?.priceToCoordinate(price)}
                     toPrice={y=>priceSeriesRef.current?.coordinateToPrice(y)} />}
@@ -4666,9 +4746,21 @@ export default function MarketStructureChart({
                                 setSelectedObject('AVWAP');
                                 setSelectedDrawingId(null);
                             }}
-                            onPointerDown={beginAvwapDrag}
+                            onPointerDown={event=>{
+                                if(!event.ctrlKey && !event.metaKey){beginAvwapDrag(event);return;}
+                                event.preventDefault();event.stopPropagation();
+                                const id=crypto.randomUUID();
+                                const finish=(e:PointerEvent)=>{
+                                    cleanup();
+                                    const t=anchorAt(e.clientX);
+                                    if(t)saveExtra(id,t);
+                                };
+                                const cleanup=()=>{window.removeEventListener('pointerup',finish);window.removeEventListener('pointercancel',cleanup);};
+                                window.addEventListener('pointerup',finish);
+                                window.addEventListener('pointercancel',cleanup);
+                            }}
                             className="flex size-6 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-full bg-transparent p-0 transition-transform active:scale-95"
-                            title="Drag to re-anchor AVWAP (click for settings)"
+                            title="Drag to re-anchor. Ctrl or Command drag copies the center line."
                         >
                             <span className="flex size-2.5 items-center justify-center rounded-full border border-sky-400 bg-[#081320] shadow-[0_0_8px_rgba(56,189,248,0.5)] group-hover:scale-125 transition-transform">
                                 <span className="size-1 rounded-full bg-sky-300" />
