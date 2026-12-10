@@ -2220,7 +2220,7 @@ export default function MarketStructureChart({
         lowerBand3SeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band3.enabled ? sample(multiBandAvwap.band3Lower) : []);
     }, [replayActive,replayCursorMs,barTimes, timeframe, anchorIndex, avwapSettings, chartContextKey, chartLayers.avwap, hideChartTools, ivWallsOnlyMode, multiBandAvwap, showAvwapBands]);
 
-    type ExtraAnchor={id:string,venue:string,time:number,hidden:boolean};
+    type ExtraAnchor={id:string,venue:string,time:number,hidden:boolean,end?:number,profile?:boolean,locked?:boolean,name?:string,color?:string,bands?:boolean,group?:string,deleted?:boolean,rows?:number};
     const [extras,setExtras]=useState<ExtraAnchor[]>(()=>{
         try {
             const rows=JSON.parse(localStorage.getItem('btc-extra-anchors-v1') || '[]');
@@ -2230,6 +2230,63 @@ export default function MarketStructureChart({
     useEffect(()=>{try{localStorage.setItem('btc-extra-anchors-v1',JSON.stringify(extras));}
         catch{setDrawingStatus('Could not save additional VWAP anchors');}},[extras]);
     const [pickAnchor,setPickAnchor]=useState<string|null>(null);
+    const [objectSearch,setObjectSearch]=useState('');
+    const [pastExtras,setPastExtras]=useState<ExtraAnchor[][]>([]);
+    function editExtras(next:ExtraAnchor[]){
+        setPastExtras(h=>[...h.slice(-39),extras]);
+        setExtras(next);
+    }
+    const updateExtra=(id:string,patch:Partial<ExtraAnchor>)=>editExtras(extras.map(x=>x.id===id?{...x,...patch}:x));
+    const profileCanvas=useRef<HTMLCanvasElement>(null);
+    const extraProfiles=useMemo(()=>extras.filter(x=>x.profile && !x.deleted && !x.hidden && x.venue===marketVenue && !hideChartTools && !ivWallsOnlyMode).flatMap(x=>{
+        if(!hasAnchoredCoverage(studyBars,x.time))return [];
+        const selected=studyBars.filter(b=>Number(b.time)>=x.time && Number(b.time)<=(x.end??Infinity) && (!replayActive || Number(b.time)*1000<=(replayCursorMs??0)));
+        if(!selected.length)return [];
+        const rows=calculateBarApproximatedVolumeProfile(selected,0,selected.length-1,x.rows??48);
+        const levels=computeProfileLevels(rows,storeVpSettings.valueAreaPercent/100);
+        return levels?[{x,rows,levels,max:Math.max(1,...rows.map(r=>r.volume))}]:[];
+    }),[extras,marketVenue,hideChartTools,ivWallsOnlyMode,studyBars,replayActive,replayCursorMs,storeVpSettings.valueAreaPercent]);
+    useEffect(()=>{
+        const canvas=profileCanvas.current;
+        const ctx=canvas?.getContext('2d');
+        if(!canvas||!ctx||!extraProfiles.length)return;
+        let frame=0,last='';
+        function draw(){
+            frame=requestAnimationFrame(draw);
+            const series=priceSeriesRef.current,chart=priceChartRef.current;
+            if(!series||!chart||!canvas||!ctx)return;
+            const w=canvas.clientWidth,h=canvas.clientHeight,d=window.devicePixelRatio||1;
+            const range=chart.timeScale().getVisibleLogicalRange();
+            const signature=[w,h,d,range?.from,range?.to,series.coordinateToPrice(0),series.coordinateToPrice(h),chart.timeScale().width()].join('/');
+            if(last===signature)return;
+            last=signature;
+            canvas.width=w*d;canvas.height=h*d;ctx.scale(d,d);
+            for(const {x,rows,levels,max} of extraProfiles){
+                const index=barTimes.findLastIndex(t=>t<=x.time);
+                const left=chart.timeScale().logicalToCoordinate(Math.max(0,index) as import('lightweight-charts').Logical);
+                if(left===null)continue;
+                const right=x.end?chart.timeScale().logicalToCoordinate(barTimes.findLastIndex(t=>t<=x.end!) as import('lightweight-charts').Logical):chart.timeScale().width();
+                if(right===null||right<0||left>w)continue;
+                const start=Math.max(0,left),width=Math.max(1,Math.min(120,right-start));
+                const color=x.color??'#38bdf8';
+                ctx.fillStyle=color;
+                for(const r of rows){
+                    const y=series.priceToCoordinate(r.high),bottom=series.priceToCoordinate(r.low);
+                    if(y===null||bottom===null)continue;
+                    ctx.globalAlpha=r.price>=levels.val&&r.price<=levels.vah?.55:.23;
+                    ctx.fillRect(start,y,width*r.volume/max,Math.max(1,bottom-y-1));
+                }
+                ctx.globalAlpha=1;ctx.font='11px sans-serif';
+                for(const [label,value] of [['VAH',levels.vah],['POC',levels.poc],['VAL',levels.val]] as const){
+                    const y=series.priceToCoordinate(value);
+                    if(y===null)continue;
+                    ctx.fillRect(start,y,right-start,label==='POC'?2:1);
+                    ctx.fillText((x.name||'VP')+' '+label+' '+value.toFixed(1),start+3,y-3);
+                }
+            }
+        }
+        draw();return ()=>cancelAnimationFrame(frame);
+    },[extraProfiles,barTimes,chartContextKey]);
     const extraLines=useRef(new Map<string,LineSeriesApi>());
     useEffect(()=>{
         const chart=priceChartRef.current;
@@ -2243,22 +2300,31 @@ export default function MarketStructureChart({
         const chart=priceChartRef.current;
         if(!chart)return;
         const lines=extraLines.current;
-        const visible=extras.filter(x=>x.venue===marketVenue && !x.hidden && !hideChartTools && !ivWallsOnlyMode);
-        for(const [id,line] of lines) if(!visible.some(x=>x.id===id)){
-            chart.removeSeries(line);
-            lines.delete(id);
-        }
-        for(const item of visible){
-            let line=lines.get(item.id);
-            if(!line){
-                line=chart.addSeries(LineSeries,{color:['#c084fc','#2dd4bf','#fb923c'][extras.indexOf(item)%3],lineWidth:2,priceLineVisible:false,lastValueVisible:false,title:'AVWAP '+(extras.indexOf(item)+1)});
-                lines.set(item.id,line);
-            }
+        const used=new Set<string>();
+        for(const item of extras){
+            if(item.profile||item.deleted||item.hidden||item.venue!==marketVenue||hideChartTools||ivWallsOnlyMode)continue;
             const idx=studyBars.findIndex(b=>Number(b.time)>=item.time);
-            if(idx<0 || !hasAnchoredCoverage(studyBars,item.time)){line.setData([]);continue;}
-            const points=computeMultiBandAvwapFromPrefixSums(avwapPrefixSums,idx,avwapSettings,studyBars).center;
-            line.setData(candleSamples(points,barTimes,TIMEFRAME_SECONDS[timeframe],replayActive?(replayCursorMs??0)/1000:Infinity));
+            if(idx<0 || !hasAnchoredCoverage(studyBars,item.time))continue;
+            const values=computeMultiBandAvwapFromPrefixSums(avwapPrefixSums,idx,{...avwapSettings,bandsEnabled:true},studyBars);
+            const keys: (keyof typeof values)[]=['center'];
+            if(item.bands){
+                if(avwapSettings.band1.enabled)keys.push('band1Upper','band1Lower');
+                if(avwapSettings.band2.enabled)keys.push('band2Upper','band2Lower');
+                if(avwapSettings.band3.enabled)keys.push('band3Upper','band3Lower');
+            }
+            for(const key of keys){
+                const id=item.id+key;
+                used.add(id);
+                let line=lines.get(id);
+                if(!line){
+                    line=chart.addSeries(LineSeries,{lineWidth:key==='center'?2:1,lineStyle:key==='center'?0:2,priceLineVisible:false,lastValueVisible:false});
+                    lines.set(id,line);
+                }
+                line.applyOptions({color:item.color??['#c084fc','#2dd4bf','#fb923c'][extras.indexOf(item)%3],title:item.name||'AVWAP '+(extras.indexOf(item)+1)});
+                line.setData(candleSamples(values[key],barTimes,TIMEFRAME_SECONDS[timeframe],replayActive?(replayCursorMs??0)/1000:Infinity));
+            }
         }
+        for(const [id,line] of lines)if(!used.has(id)){chart.removeSeries(line);lines.delete(id);}
     },[extras,marketVenue,hideChartTools,ivWallsOnlyMode,studyBars,avwapPrefixSums,avwapSettings,barTimes,timeframe,replayActive,replayCursorMs,chartContextKey]);
     function anchorAt(clientX:number){
         const host=chartHostRef.current;
@@ -2267,7 +2333,18 @@ export default function MarketStructureChart({
         return Number.isFinite(t)&&t>0?t:null;
     }
     function saveExtra(id:string,time:number){
-        setExtras(rows=>rows.some(x=>x.id===id)?rows.map(x=>x.id===id?{...x,time}:x):[...rows,{id,time,venue:marketVenue,hidden:false}]);
+        if(id.startsWith('end:')){
+            const x=extras.find(r=>r.id===id.slice(4));
+            if(x && time>=x.time)updateExtra(x.id,{end:time});
+            else {setDrawingStatus('Choose an end after the anchor');return;}
+        }else{
+            const old=extras.find(x=>x.id===id);
+            if(old){
+                const linked=extras.filter(x=>x.id===id || (old.group && x.group===old.group));
+                if(linked.some(x=>x.locked)){setDrawingStatus('Unlock linked anchors first');setPickAnchor(null);return;}
+                editExtras(extras.map(x=>linked.includes(x)?{...x,time,end:x.end?time+x.end-x.time:undefined}:x));
+            }else editExtras([...extras,{id,time,venue:marketVenue,hidden:false,profile:id.startsWith('vp:')}]);
+        }
         setPickAnchor(null);
     }
 
@@ -4339,16 +4416,43 @@ export default function MarketStructureChart({
                     className="absolute inset-0"
                     onPointerDown={handleBlankChartPointerDown}
                 />
+                {extraProfiles.length>0 && <canvas ref={profileCanvas} className="absolute inset-0 z-10 h-full w-full pointer-events-none"/>}
                 {!hideChartTools && <details className="absolute bottom-9 left-2 z-40 rounded bg-slate-950/95 p-2 text-xs text-slate-200">
                     <summary className="cursor-pointer">Objects</summary>
-                    <div className="max-h-56 overflow-auto space-y-2 pt-2">
+                    <div className="max-h-64 w-80 max-w-[85vw] overflow-auto space-y-2 pt-2">
                         <button onClick={e=>{setPickAnchor(crypto.randomUUID());e.currentTarget.closest('details')?.removeAttribute('open');}}>+ Anchored VWAP · center line</button>
-                        {extras.map((x,i)=>x.venue===marketVenue && <div key={x.id} className="flex gap-3">
-                            AVWAP {i+1} · {new Date(x.time*1000).toISOString().slice(0,16)}
-                            <button onClick={e=>{setPickAnchor(x.id);e.currentTarget.closest('details')?.removeAttribute('open');}}>Move</button>
-                            <button onClick={()=>setExtras(rows=>rows.map(r=>r.id===x.id?{...r,hidden:!r.hidden}:r))}>{x.hidden?'Show':'Hide'}</button>
-                            <button onClick={()=>setExtras(rows=>rows.filter(r=>r.id!==x.id))}>Remove</button>
-                        </div>)}
+                        <button className="block" onClick={e=>{setPickAnchor('vp:'+crypto.randomUUID());e.currentTarget.closest('details')?.removeAttribute('open');}}>+ Volume Profile · bar estimate</button>
+                        <input placeholder="Search studies" value={objectSearch} onChange={e=>setObjectSearch(e.target.value)}/>
+                        <button disabled={!pastExtras.length} onClick={()=>{setExtras(pastExtras[pastExtras.length-1]);setPastExtras(pastExtras.slice(0,-1));}}>Undo study edit</button>
+                        {extras.map((x,i)=>{
+                            const label=x.name||(x.profile?'Profile ':'AVWAP ')+(i+1);
+                            if(x.venue!==marketVenue||!label.toLowerCase().includes(objectSearch.toLowerCase()))return null;
+                            if(x.deleted)return <button key={x.id} className="block" onClick={()=>updateExtra(x.id,{deleted:false})}>Restore {label}</button>;
+                            return <div key={x.id} className="grid grid-cols-3 gap-2 border-t border-slate-700 pt-2">
+                                <input aria-label="Study name" placeholder={label} disabled={x.locked} value={x.name??''} onChange={e=>updateExtra(x.id,{name:e.target.value})}/>
+                                <input type="color" aria-label="Study color" disabled={x.locked} value={x.color??(x.profile?'#38bdf8':'#c084fc')} onChange={e=>updateExtra(x.id,{color:e.target.value})}/>
+                                <button onClick={()=>updateExtra(x.id,{locked:!x.locked})}>{x.locked?'Unlock':'Lock'}</button>
+                                <span className="col-span-3">{label} · {new Date(x.time*1000).toISOString().slice(0,16)} UTC {x.end?'to '+new Date(x.end*1000).toISOString().slice(0,16):'· developing'}</span>
+                                <button disabled={x.locked} onClick={e=>{setPickAnchor(x.id);e.currentTarget.closest('details')?.removeAttribute('open');}}>Move</button>
+                                <button onClick={()=>updateExtra(x.id,{hidden:!x.hidden})}>{x.hidden?'Show':'Hide'}</button>
+                                <button disabled={x.locked} onClick={()=>updateExtra(x.id,{deleted:true})}>Remove</button>
+                                {x.group&&<button onClick={()=>{
+                                    const group=crypto.randomUUID();
+                                    const copies=extras.filter(r=>r.group===x.group&&!r.deleted).map(r=>({...r,id:crypto.randomUUID(),group,locked:false,name:(r.name||(r.profile?'Profile':'VWAP'))+' copy'}));
+                                    editExtras([...extras,...copies]);
+                                }}>Copy group</button>}
+                                <button disabled={!i} onClick={()=>{const next=extras.slice();[next[i-1],next[i]]=[next[i],next[i-1]];editExtras(next);}}>Move up</button>
+                                <button onClick={()=>editExtras([...extras,{...x,id:crypto.randomUUID(),locked:false,group:undefined,name:label+' copy'}])}>Copy</button>
+                                <button disabled={x.locked} onClick={()=>{
+                                    const group=x.group||crypto.randomUUID();
+                                    editExtras([...extras.map(r=>r===x?{...r,group}:r),{id:crypto.randomUUID(),venue:x.venue,time:x.time,profile:!x.profile,group,hidden:false}]);
+                                }}>Link {x.profile?'VWAP':'profile'}</button>
+                                {x.group&&<button disabled={x.locked} onClick={()=>updateExtra(x.id,{group:undefined})}>Unlink</button>}
+                                {x.profile?<><button disabled={x.locked} onClick={e=>{setPickAnchor('end:'+x.id);e.currentTarget.closest('details')?.removeAttribute('open');}}>Set end</button>
+                                <button disabled={x.locked} onClick={()=>updateExtra(x.id,{end:undefined})}>Extend live</button>
+                                <select aria-label="Profile rows" disabled={x.locked} value={x.rows??48} onChange={e=>updateExtra(x.id,{rows:Number(e.target.value)})}>{[24,48,96,144].map(n=><option key={n} value={n}>{n} rows</option>)}</select></>:<button disabled={x.locked} onClick={()=>updateExtra(x.id,{bands:!x.bands})}>{x.bands?'Hide bands':'Show bands'}</button>}
+                            </div>;
+                        })}
                         {drawings.map((d,i)=><div key={d.id} className="flex gap-3">
                             <button onClick={()=>setSelectedDrawingId(d.id)}>{drawingLabel(d.type)} {i+1}</button>
                             <button onClick={()=>setDrawings(rows=>rows.map(r=>r.id===d.id?{...r,hidden:!r.hidden}:r))}>{d.hidden?'Show':'Hide'}</button>
