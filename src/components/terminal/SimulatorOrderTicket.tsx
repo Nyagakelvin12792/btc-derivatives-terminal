@@ -192,9 +192,18 @@ export default function SimulatorOrderTicket({
     },[onDraft,placed,effectiveEntry,submittedStop,effectiveTarget,orderType,problem,qtyToSubmit]);
     useEffect(()=>()=>onDraft?.(null),[onDraft]);
 
+    const terms=JSON.stringify([activeEval.evaluationId,side,orderType,triggerPrice,submittedStop,effectiveTarget,riskPct,leverage,replaySessionId,replayActive]);
+    const [review,setReview]=useState<{terms:string,entry:number,qty:number,loss:number}|null>(null);
+    const reviewed=review && review.terms===terms && Math.abs(estimate.fill-review.entry)<=review.entry*0.0001
+        && Math.abs(qtyToSubmit-review.qty)<=review.qty*0.01 && sizing.plannedLossUsd<=review.loss;
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
         if (marketPrice <= 0 || problem || submitted.current) return;
+        if(!reviewed){
+            setReview({terms,entry:estimate.fill,qty:qtyToSubmit,loss:sizing.plannedLossUsd});
+            return;
+        }
+        setReview(null);
         submitted.current=true;
         const receipt = placeOrder({
             orderType,
@@ -607,7 +616,7 @@ export default function SimulatorOrderTicket({
                             side === 'LONG' ? 'bg-[var(--bull)] text-[#0B0E11]' : 'bg-[var(--bear)] text-white'
                         }`}
                     >
-                        Place {side === 'LONG' ? 'Long' : 'Short'} · Simulated ({orderType})
+                        {reviewed ? 'Place' : review ? 'Review changed' : 'Review'} {side === 'LONG' ? 'Long' : 'Short'} · Simulated ({orderType})
                     </button>
                 </form>
             </div>

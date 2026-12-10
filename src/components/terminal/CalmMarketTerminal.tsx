@@ -65,6 +65,7 @@ import IndicatorSettingsModal from './IndicatorSettingsModal';
 import MacroSvafWorkspace from './MacroSvafWorkspace';
 import CandleDiagnosticsModal from './CandleDiagnosticsModal';
 import type { OrderDraft } from './OrderDraftOverlay';
+import WorkspaceAccount from './WorkspaceAccount';
 import SimulatorOrderTicket from './SimulatorOrderTicket';
 import SimulatorPerformanceView from './SimulatorPerformanceView';
 import TipsEducationDrawer, { type TipsEducationSection } from './TipsEducationDrawer';
@@ -1243,6 +1244,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                             </Popover.Portal>
                         </Popover.Root>
 
+                        <WorkspaceAccount />
                         <button
                             type="button"
                             onClick={() => {

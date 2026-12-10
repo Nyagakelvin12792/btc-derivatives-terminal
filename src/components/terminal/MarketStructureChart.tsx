@@ -2209,7 +2209,7 @@ export default function MarketStructureChart({
     useEffect(() => {
         const showAvwap = chartLayers.avwap && !ivWallsOnlyMode && !hideChartTools;
         const sample = (points:typeof multiBandAvwap.center) =>
-            candleSamples(points,barTimes,TIMEFRAME_SECONDS[timeframe]);
+            candleSamples(points,barTimes,TIMEFRAME_SECONDS[timeframe],replayActive ? (replayCursorMs ?? 0)/1000 : Infinity);
         avwapSeriesRef.current?.setData(showAvwap ? sample(multiBandAvwap.center) : []);
         upperBandSeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band1.enabled ? sample(multiBandAvwap.band1Upper) : []);
         lowerBandSeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band1.enabled ? sample(multiBandAvwap.band1Lower) : []);
@@ -2217,7 +2217,7 @@ export default function MarketStructureChart({
         lowerBand2SeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band2.enabled ? sample(multiBandAvwap.band2Lower) : []);
         upperBand3SeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band3.enabled ? sample(multiBandAvwap.band3Upper) : []);
         lowerBand3SeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band3.enabled ? sample(multiBandAvwap.band3Lower) : []);
-    }, [barTimes, timeframe, anchorIndex, avwapSettings, chartContextKey, chartLayers.avwap, hideChartTools, ivWallsOnlyMode, multiBandAvwap, showAvwapBands]);
+    }, [replayActive,replayCursorMs,barTimes, timeframe, anchorIndex, avwapSettings, chartContextKey, chartLayers.avwap, hideChartTools, ivWallsOnlyMode, multiBandAvwap, showAvwapBands]);
 
     const firstBarTime = bars[0]?.time;
     const lastBarTime = bars[bars.length - 1]?.time;

@@ -11,3 +11,6 @@ it('requires measured opposing aggression for absorption',()=>{
  e.currentVisit.dataSource='BAR_APPROXIMATION';
  expect(context(e).eligible).toBe(false);
 });
+it('excludes later VWAP observations inside a developing replay candle',()=>{
+ expect(candleSamples([{time:3600,value:10},{time:7200,value:20}],[0],14400,3600)).toEqual([{time:0,value:10}]);
+});

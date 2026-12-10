@@ -2,13 +2,13 @@ import type {AmtReadingEvent} from '../../lib/amt/amt-visit-analyzer';
 
 // Preserve hourly calculations. Plot the last available observation in each
 // displayed candle, including the developing candle. Never create extra slots.
-export function candleSamples<T extends {time:unknown}>(points:readonly T[], times:readonly number[], seconds:number):T[]{
+export function candleSamples<T extends {time:unknown}>(points:readonly T[], times:readonly number[], seconds:number,asOf=Infinity):T[]{
     const result:T[]=[];
     let i=0;
     for(const time of times){
         while(i<points.length && Number(points[i].time)<time)i++;
         const first=i;
-        while(i<points.length && Number(points[i].time)<time+seconds)i++;
+        while(i<points.length && Number(points[i].time)<=asOf && Number(points[i].time)<time+seconds)i++;
         if(i>first)result.push({...points[i-1],time});
     }
     return result;

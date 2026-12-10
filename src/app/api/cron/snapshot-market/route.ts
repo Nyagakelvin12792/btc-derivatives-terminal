@@ -10,6 +10,8 @@ const SNAPSHOT_DTE_BUCKETS: readonly DeribitDteFilter[] = ['0D', 'ALL', '7D', '1
 
 export async function GET(request: NextRequest) {
     const cronSecret = process.env.CRON_SECRET;
+    const capture = process.env.BTC_CHAIN_CAPTURE === '1';
+    if (capture && !cronSecret) return NextResponse.json({error:'Missing cron authentication'}, {status:503});
     if (cronSecret) {
         const authHeader = request.headers.get('authorization');
         if (authHeader !== `Bearer ${cronSecret}`) {
@@ -35,6 +37,18 @@ export async function GET(request: NextRequest) {
             return buildIvWallSnapshotFromContract(contract, bucket);
         });
 
+        if (capture) {
+            const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+            const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL;
+            if (!key || !url || !chain.options.length) throw Error('Missing archive configuration or empty chain');
+            const saved = await fetch(url.replace(/\/+$/, '')+'/rest/v1/btc_chain_history', {
+                method:'POST', signal:AbortSignal.timeout(8000),
+                headers:{apikey:key,Authorization:'Bearer '+key,'Content-Type':'application/json',Prefer:'resolution=ignore-duplicates'},
+                body:JSON.stringify({slot:new Date(Math.floor(+now/60000)*60000).toISOString(),
+                    received_at:new Date().toISOString(),spot:chain.spotPrice,contracts:chain.options,walls:snapshots}),
+            });
+            if (!saved.ok) throw Error('Archive write failed '+saved.status);
+        }
         const ivResult = await upsertIvWallSnapshots(snapshots);
 
         let macroStored = 0;
@@ -57,6 +71,7 @@ export async function GET(request: NextRequest) {
 
         return NextResponse.json({
             ok: true,
+            archiveEnabled: capture,
             capturedAt: now.toISOString(),
             spotPrice: chain.spotPrice,
             bucketsRecorded: snapshots.map((s) => ({
