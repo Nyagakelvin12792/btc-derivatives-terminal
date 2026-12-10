@@ -709,6 +709,7 @@ export default function MarketStructureChart({
         }
     });
     const [history, setHistory] = useState<DrawingHistory>(EMPTY_HISTORY);
+    const projectTimeRef = useRef<(time:number)=>number|null>(()=>null);
     const repaintDrawings = useRef<()=>void>(()=>{});
     const [drawingViews, setDrawingViews] = useState<DrawingView[]>([]);
     const [drawingDraft, setDrawingDraft] = useState<DrawingObject | null>(null);
@@ -2556,17 +2557,7 @@ export default function MarketStructureChart({
                 return y === null ? null : Number(y);
             };
             const tfSec = TIMEFRAME_SECONDS[timeframe];
-            const continuousTimeToX = (timeSeconds: number): number | null => {
-                const logical = timeToLogicalIndex(barTimes, timeSeconds, tfSec);
-                if (logical !== null) {
-                    const logicalCoord = chart.timeScale().logicalToCoordinate(logical as any);
-                    if (logicalCoord !== null && Number.isFinite(Number(logicalCoord))) {
-                        return Number(logicalCoord);
-                    }
-                }
-                const direct = chart.timeScale().timeToCoordinate(timeSeconds as DemoMarketBar['time']);
-                return direct === null ? null : Number(direct);
-            };
+            const continuousTimeToX = (time:number) => projectTimeRef.current(time);
             const anchorBar = currentBars[Math.min(anchorIndex, currentBars.length - 1)];
             const projectRangeEnds = (sIdx: number, eIdx: number) => {
                 const sC = chart.timeScale().logicalToCoordinate(sIdx as never)
@@ -2664,17 +2655,7 @@ export default function MarketStructureChart({
         const hostWidth = chartHostRectRef.current.width || overlayLayout.width || 800;
         const hostHeight = chartHostRectRef.current.height || overlayLayout.height || 460;
         const tfSec = TIMEFRAME_SECONDS[timeframe];
-        const continuousTimeToX = (timeSeconds: number): number | null => {
-            const logical = timeToLogicalIndex(barTimes, timeSeconds, tfSec);
-            if (logical !== null) {
-                const logicalCoord = chart.timeScale().logicalToCoordinate(logical as any);
-                if (logicalCoord !== null && Number.isFinite(Number(logicalCoord))) {
-                    return Number(logicalCoord);
-                }
-            }
-            const direct = chart.timeScale().timeToCoordinate(timeSeconds as DemoMarketBar['time']);
-            return direct === null ? null : Number(direct);
-        };
+        const continuousTimeToX = (time:number) => projectTimeRef.current(time);
         const projector: ChartProjector = {
             timeToX: continuousTimeToX,
             priceToY: (price: number) => {
@@ -4112,6 +4093,7 @@ export default function MarketStructureChart({
         return direct === null ? null : Number(direct);
     }, [timeframe]);
 
+    React.useLayoutEffect(()=>{projectTimeRef.current=sharedTimeToX},[sharedTimeToX]);
     const sharedXToTimeSec = useCallback((xPx: number): number | null => {
         const chart = priceChartRef.current;
         if (!chart || !barsRef.current.length || !Number.isFinite(xPx) || xPx < 0) return null;
