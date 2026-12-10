@@ -35,6 +35,7 @@ export interface PropSimulatorStoreState extends PropSimulatorRootState {
         stopPrice?: number | null;
         targetPrice?: number | null;
         plannedRiskUsd?: number;
+        requestedRiskPct?: number;
         timeframe?: string;
         amtContext?: TradeAmtContext;
         timestampMs?: number;

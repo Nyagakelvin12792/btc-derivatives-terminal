@@ -64,6 +64,7 @@ import {
 import IndicatorSettingsModal from './IndicatorSettingsModal';
 import MacroSvafWorkspace from './MacroSvafWorkspace';
 import CandleDiagnosticsModal from './CandleDiagnosticsModal';
+import type { OrderDraft } from './OrderDraftOverlay';
 import SimulatorOrderTicket from './SimulatorOrderTicket';
 import SimulatorPerformanceView from './SimulatorPerformanceView';
 import TipsEducationDrawer, { type TipsEducationSection } from './TipsEducationDrawer';
@@ -278,6 +279,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
     const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
     const [tipsOpen, setTipsOpen] = useState(false);
     const [tipsSection, setTipsSection] = useState<TipsEducationSection>('IV_WALLS');
+    const [orderDraft,setOrderDraft] = useState<OrderDraft | null>(null);
     const [orderTicketOpen, setOrderTicketOpen] = useState(false);
     const replayActive = useReplayStore((s) => s.replayActive);
     const replayIsPlaying = useReplayStore((s) => s.isPlaying);
@@ -1663,6 +1665,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                                 // Order receipt toast provides one-click View position / View order without forcing bottom drawer open
                                             }}
                                             selectedDrawing={selectedDrawing}
+                                            orderDraft={orderTicketOpen ? orderDraft : null}
                                             onSelectedDrawingChange={setSelectedDrawing}
                                             onRegisterPositionUpdater={handleRegisterPositionUpdater}
                                             riskSettings={riskSettings}
@@ -1763,6 +1766,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                             className="fixed right-0 top-10 bottom-7 z-40 flex w-[348px] max-w-[95vw] lg:static lg:z-auto shrink-0 flex-col bg-[var(--bg-surface)] overflow-y-auto shadow-2xl lg:shadow-none"
                                         >
                                             <SimulatorOrderTicket
+                                                onDraft={setOrderDraft}
                                                 marketPrice={simulatorMarkPrice}
                                                 valuationQuote={valuationQuote}
                                                 timeframe={timeframe}

@@ -1,5 +1,6 @@
 'use client';
 
+import type { OrderDraft } from './OrderDraftOverlay';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, RotateCcw, Shield, Volume2, VolumeX, X } from 'lucide-react';
 import {
@@ -20,6 +21,7 @@ import type { DrawingObject } from './drawing-model';
 import { isPositionType } from './drawing-model';
 
 export interface SimulatorOrderTicketProps {
+    onDraft?: (draft:OrderDraft|null)=>void;
     marketPrice: number;
     valuationQuote?: SimulatorValuationQuote;
     timeframe: string;
@@ -34,6 +36,7 @@ export interface SimulatorOrderTicketProps {
 }
 
 export default function SimulatorOrderTicket({
+    onDraft,
     marketPrice,
     valuationQuote,
     timeframe,
@@ -56,11 +59,18 @@ export default function SimulatorOrderTicket({
 
     const [side, setSide] = useState<SimulatorSide>('LONG');
     const [orderType, setOrderType] = useState<SimulatorOrderType>('MARKET');
-    const [riskPct, setRiskPct] = useState<number>(PROP_FIRM_PRESET_10K.defaultRiskPct);
+    const riskKey = 'beatcoin.sim.risk.' + activeEval.evaluationId;
+    const [riskPct,setRiskPct] = useState(0);
+    useEffect(()=>{
+        try { setRiskPct(Number(localStorage.getItem(riskKey)) || 0); }
+        catch { setRiskPct(0); }
+    },[riskKey]);
     const [triggerPrice, setTriggerPrice] = useState<string>('');
     const [stopPrice, setStopPrice] = useState<string>('');
     const [targetPrice, setTargetPrice] = useState<string>('');
-    const [customQty, setCustomQty] = useState<string>('');
+    const [draftTimeframe] = useState(timeframe);
+    const submitted = useRef(false);
+    const [placed,setPlaced] = useState(false);
     const [bracketOnChart, setBracketOnChart] = useState<boolean>(true);
     const [queuePausedReplayMarket, setQueuePausedReplayMarket] = useState<boolean>(true);
     const [amtEventTag, setAmtEventTag] = useState<string>('MANUAL');
@@ -68,12 +78,12 @@ export default function SimulatorOrderTicket({
     const [driftConfirmationTag, setDriftConfirmationTag] = useState<DriftConfirmationStatus>('NONE');
 
     const bracketRatios = useMemo(() => {
-        if (timeframe === '1m') return { sl: 0.0025, tp: 0.005 };
-        if (timeframe === '5m') return { sl: 0.004, tp: 0.008 };
-        if (timeframe === '15m') return { sl: 0.006, tp: 0.012 };
-        if (timeframe === '4H' || timeframe === '1D') return { sl: 0.015, tp: 0.03 };
+        if (draftTimeframe === '1m') return { sl: 0.0025, tp: 0.005 };
+        if (draftTimeframe === '5m') return { sl: 0.004, tp: 0.008 };
+        if (draftTimeframe === '15m') return { sl: 0.006, tp: 0.012 };
+        if (draftTimeframe === '4H' || draftTimeframe === '1D') return { sl: 0.015, tp: 0.03 };
         return { sl: 0.009, tp: 0.018 }; // 1H
-    }, [timeframe]);
+    }, [draftTimeframe]);
 
     const effectiveEntry =
         orderType === 'MARKET'
@@ -85,18 +95,27 @@ export default function SimulatorOrderTicket({
         Math.round((side === 'LONG' ? effectiveEntry * (1 - bracketRatios.sl) : effectiveEntry * (1 + bracketRatios.sl)) * 10) / 10;
     const defaultTarget =
         Math.round((side === 'LONG' ? effectiveEntry * (1 + bracketRatios.tp) : effectiveEntry * (1 - bracketRatios.tp)) * 10) / 10;
-    const effectiveStop = Number(stopPrice) > 0 ? Number(stopPrice) : defaultStop;
+    // Freeze suggested levels once per side and entry reference. Live market ticks
+    // update quantity without moving the chosen invalidation.
+    const [seed,setSeed]=useState<{side:SimulatorSide,kind:SimulatorOrderType,entry:string,stop:number,target:number}|null>(null);
+    const sameSeed=seed && seed.side===side && seed.kind===orderType && seed.entry===triggerPrice;
+    useEffect(()=>{
+        if(!sameSeed && effectiveEntry>0) setSeed({side,kind:orderType,entry:triggerPrice,stop:defaultStop,target:defaultTarget});
+    },[sameSeed,effectiveEntry,side,orderType,triggerPrice,defaultStop,defaultTarget]);
+    const suggestedStop=sameSeed ? seed.stop : defaultStop;
+    const suggestedTarget=sameSeed ? seed.target : defaultTarget;
+    const effectiveStop = Number(stopPrice) > 0 ? Number(stopPrice) : suggestedStop;
     const effectiveTarget =
         Number(targetPrice) > 0
             ? Number(targetPrice)
             : bracketOnChart
-              ? defaultTarget
+              ? suggestedTarget
               : null;
     const submittedStop =
         Number(stopPrice) > 0
             ? Number(stopPrice)
             : bracketOnChart
-              ? defaultStop
+              ? suggestedStop
               : null;
 
     const sizing = useMemo(
@@ -106,9 +125,9 @@ export default function SimulatorOrderTicket({
                 markPrice: marketPrice,
                 entryPrice: effectiveEntry,
                 stopPrice: effectiveStop,
-                requestedRiskPct: riskPct,
+                requestedRiskPct: riskPct, side, orderType,
             }),
-        [activeEval, effectiveEntry, effectiveStop, marketPrice, riskPct],
+        [activeEval, effectiveEntry, effectiveStop, marketPrice, riskPct, side, orderType],
     );
 
     const equity = computeMarkEquityUsd(activeEval, marketPrice);
@@ -117,7 +136,7 @@ export default function SimulatorOrderTicket({
         0,
         Math.min(100, ((equity - PROP_FIRM_PRESET_10K.startingBalanceUsd) / (PROP_FIRM_PRESET_10K.profitTargetUsd - PROP_FIRM_PRESET_10K.startingBalanceUsd)) * 100),
     );
-    const qtyToSubmit = Number(customQty) > 0 ? Number(customQty) : sizing.recommendedQuantityBtc;
+    const qtyToSubmit = sizing.recommendedQuantityBtc;
 
     const lastAutoDrawingIdRef = useRef<string | null>(null);
     useEffect(() => {
@@ -129,7 +148,7 @@ export default function SimulatorOrderTicket({
         setTriggerPrice(selectedDrawing.position.entry.toFixed(1));
         setStopPrice(selectedDrawing.position.stop.toFixed(1));
         setTargetPrice(selectedDrawing.position.target.toFixed(1));
-        setCustomQty('');
+
         clearError();
     }, [clearError, selectedDrawing]);
 
@@ -140,13 +159,38 @@ export default function SimulatorOrderTicket({
         setTriggerPrice(selectedDrawing.position.entry.toFixed(1));
         setStopPrice(selectedDrawing.position.stop.toFixed(1));
         setTargetPrice(selectedDrawing.position.target.toFixed(1));
-        setCustomQty('');
+
         clearError();
     };
 
+    const trigger = Number(triggerPrice);
+    const triggerInvalid = orderType !== 'MARKET' && (!(trigger > 0) ||
+        (orderType === 'STOP' && (side === 'LONG' ? trigger <= marketPrice : trigger >= marketPrice)));
+    const problem = placed ? 'Submitted. Close and reopen for another draft.'
+        : !replayActive && valuationQuote?.stale ? 'Waiting for a fresh quote.'
+        : !(riskPct>0 && riskPct<=3) ? 'Set risk above zero and up to 3% of equity.'
+        : triggerInvalid ? 'Set a valid entry or stop trigger.'
+        : !submittedStop || (stopPrice !== '' && !(Number(stopPrice)>0)) ? 'Set a protective stop.'
+        : effectiveTarget !== null && (side === 'LONG' ? effectiveTarget <= effectiveEntry : effectiveTarget >= effectiveEntry)
+            ? 'Move the target to the profit side.'
+        : !qtyToSubmit ? 'Check stop direction, risk percentage and remaining loss allowance.' : '';
+    useEffect(() => {
+        onDraft?.(placed ? null : {
+            Entry:effectiveEntry, Stop:submittedStop ?? 0, Target:effectiveTarget ?? 0,
+            market:orderType==='MARKET', quantity:problem ? 0 : qtyToSubmit,
+            move:(key,value)=> {
+                if(key==='Entry') setTriggerPrice(value);
+                if(key==='Stop') setStopPrice(value);
+                if(key==='Target') setTargetPrice(value);
+            }
+        });
+    },[onDraft,placed,effectiveEntry,submittedStop,effectiveTarget,orderType,problem,qtyToSubmit]);
+    useEffect(()=>()=>onDraft?.(null),[onDraft]);
+
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        if (marketPrice <= 0) return;
+        if (marketPrice <= 0 || problem || submitted.current) return;
+        submitted.current=true;
         const receipt = placeOrder({
             orderType,
             side,
@@ -155,7 +199,7 @@ export default function SimulatorOrderTicket({
             limitOrStopPrice: orderType === 'MARKET' ? undefined : effectiveEntry,
             stopPrice: submittedStop,
             targetPrice: effectiveTarget,
-            plannedRiskUsd: sizing.effectiveRiskUsd,
+            plannedRiskUsd: sizing.plannedLossUsd, requestedRiskPct:riskPct,
             timeframe,
             executionMode: replayActive ? 'REPLAY' : 'LIVE_PAPER',
             sessionId: replayActive ? (replaySessionId ?? 'replay-default') : 'live-paper',
@@ -175,6 +219,8 @@ export default function SimulatorOrderTicket({
         if (orderSoundEnabled && receipt.status !== 'REJECTED') {
             playOrderConfirmationSound();
         }
+        submitted.current=receipt.status!=='REJECTED';
+        setPlaced(submitted.current);
         onOrderSubmitted?.(receipt);
     };
 
@@ -322,12 +368,12 @@ export default function SimulatorOrderTicket({
                     </button>
                 )}
 
-                <form onSubmit={handleSubmit} className="space-y-2.5">
+                <form onKeyDown={e=>{if(e.key==='Enter' && e.target instanceof HTMLInputElement) e.preventDefault();}} onSubmit={handleSubmit} className="space-y-2.5">
                     {/* Side Switcher */}
                     <div className="grid grid-cols-2 gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5">
                         <button
                             type="button"
-                            onClick={() => setSide('LONG')}
+                            onClick={() => { if(side!=='LONG'){ setSide('LONG'); setStopPrice(''); setTargetPrice(''); } }}
                             className={`h-8 rounded text-[13px] font-semibold transition-colors ${
                                 side === 'LONG' ? 'bg-[var(--bull)] text-[#0B0E11]' : 'text-[var(--text-secondary)]'
                             }`}
@@ -336,7 +382,7 @@ export default function SimulatorOrderTicket({
                         </button>
                         <button
                             type="button"
-                            onClick={() => setSide('SHORT')}
+                            onClick={() => { if(side!=='SHORT'){ setSide('SHORT'); setStopPrice(''); setTargetPrice(''); } }}
                             className={`h-8 rounded text-[13px] font-semibold transition-colors ${
                                 side === 'SHORT' ? 'bg-[var(--bear)] text-white' : 'text-[var(--text-secondary)]'
                             }`}
@@ -381,27 +427,29 @@ export default function SimulatorOrderTicket({
 
                     <div className="grid grid-cols-2 gap-2">
                         <label className="block">
-                            <span className="text-[11px] text-[var(--text-secondary)]">Risk % (Capped)</span>
+                            <span className="text-[11px] text-[var(--text-secondary)]">Risk % of equity</span>
                             <input
                                 type="number"
                                 min="0.1"
                                 max="3"
                                 step="any"
-                                value={riskPct}
-                                onChange={(e) => setRiskPct(Number(e.target.value) || 1)}
+                                value={riskPct || ''}
+                                placeholder="Set risk once"
+                                onChange={(e) => {
+                                    const value=Number(e.target.value);
+                                    setRiskPct(value);
+                                    try { localStorage.setItem(riskKey,String(value)); } catch { /* session only */ }
+                                }}
                                 className="mt-1 h-8 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs"
                             />
                         </label>
                         <label className="block">
-                            <span className="text-[11px] text-[var(--text-secondary)]">Qty (BTC)</span>
+                            <span className="text-[11px] text-[var(--text-secondary)]">Auto qty (BTC)</span>
                             <input
                                 type="number"
                                 data-testid="sim-qty-input"
-                                min="0.001"
-                                step="0.001"
-                                value={customQty}
-                                placeholder={String(sizing.recommendedQuantityBtc)}
-                                onChange={(e) => setCustomQty(e.target.value)}
+                                readOnly
+                                value={problem ? 0 : qtyToSubmit}
                                 className="mt-1 h-8 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs"
                             />
                         </label>
@@ -415,7 +463,7 @@ export default function SimulatorOrderTicket({
                                 data-testid="sim-sl-input"
                                 step="0.1"
                                 value={stopPrice}
-                                placeholder={defaultStop.toFixed(1)}
+                                placeholder={suggestedStop.toFixed(1)}
                                 onChange={(e) => setStopPrice(e.target.value)}
                                 className="mt-1 h-8 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs"
                             />
@@ -427,7 +475,7 @@ export default function SimulatorOrderTicket({
                                 data-testid="sim-tp-input"
                                 step="0.1"
                                 value={targetPrice}
-                                placeholder={bracketOnChart ? defaultTarget.toFixed(1) : 'Optional'}
+                                placeholder={bracketOnChart ? suggestedTarget.toFixed(1) : 'Optional'}
                                 onChange={(e) => setTargetPrice(e.target.value)}
                                 className="mt-1 h-8 w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs"
                             />
@@ -523,15 +571,21 @@ export default function SimulatorOrderTicket({
                         </div>
                     )}
 
+                    <div className="text-xs tabular-nums">
+                        Draft entry ${effectiveEntry.toFixed(1)} · Notional ${(qtyToSubmit*effectiveEntry).toFixed(2)}
+                        <br/>Reserved risk {Number.isFinite(sizing.reservedRiskUsd) ? '$'+sizing.reservedRiskUsd.toFixed(2) : 'unknown, protect existing exposure'}
+                        <br/>
+                        {problem || ('Estimated stop loss $'+sizing.plannedLossUsd.toFixed(2)+' including modeled costs. Gaps may increase loss.')}
+                    </div>
                     <button
                         type="submit"
                         data-testid="submit-sim-order-btn"
-                        disabled={isLocked || qtyToSubmit <= 0}
+                        disabled={isLocked || !!problem}
                         className={`h-9 w-full rounded text-[13px] font-semibold transition-colors disabled:opacity-45 ${
                             side === 'LONG' ? 'bg-[var(--bull)] text-[#0B0E11]' : 'bg-[var(--bear)] text-white'
                         }`}
                     >
-                        Place Simulated {side} ({orderType})
+                        Place {side === 'LONG' ? 'Long' : 'Short'} · Simulated ({orderType})
                     </button>
                 </form>
             </div>

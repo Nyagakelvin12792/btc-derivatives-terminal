@@ -68,6 +68,7 @@ import type { BinanceLiquidityHeatmapFeed } from '../../lib/binance/use-liquidit
 import type { BinanceAggregateTradeFeed } from '../../lib/orderflow/use-aggregate-trade-capture';
 import { useAmtAnalyzer } from '../../lib/amt/use-amt-analyzer';
 import type { AmtLevelInput } from '../../lib/amt/amt-visit-analyzer';
+import { OrderDraftOverlay, type OrderDraft } from './OrderDraftOverlay';
 import { candleSamples } from './chart-reactions';
 import AmtAnalyzerLane from './AmtAnalyzerLane';
 import type { TrueFlowSnapshotV1 } from '../../lib/orderflow/true-flow-contracts';
@@ -249,6 +250,7 @@ interface MarketStructureChartProps {
     onOpenAmtGuide?: () => void;
     onSimulatedTradePlaced?: (tab: 'POSITIONS' | 'ORDERS') => void;
     selectedDrawing?: DrawingObject | null;
+    orderDraft?: OrderDraft | null;
     onSelectedDrawingChange?: (drawing: DrawingObject | null) => void;
     onRegisterPositionUpdater?: (updater: ((prices: PositionPrices, drawingId?: string) => void) | null) => void;
     riskSettings?: PositionRiskSettings;
@@ -408,6 +410,7 @@ export default function MarketStructureChart({
     onActiveToolChange,
     onOpenAmtGuide,
     onSimulatedTradePlaced,
+    orderDraft,
     onSelectedDrawingChange,
     onRegisterPositionUpdater,
     riskSettings: propRiskSettings,
@@ -4277,6 +4280,9 @@ export default function MarketStructureChart({
                     className="absolute inset-0"
                     onPointerDown={handleBlankChartPointerDown}
                 />
+                {orderDraft && <OrderDraftOverlay draft={orderDraft}
+                    toY={price=>priceSeriesRef.current?.priceToCoordinate(price)}
+                    toPrice={y=>priceSeriesRef.current?.coordinateToPrice(y)} />}
                 {hasEverHydrated && marketFeed.state === 'OFFLINE' && bars.length === 0 && (
                     <div className="pointer-events-auto absolute inset-0 z-[55]">
                         <TerminalChartLoader
