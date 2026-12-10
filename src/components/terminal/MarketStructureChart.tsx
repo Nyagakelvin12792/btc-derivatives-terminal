@@ -2221,14 +2221,17 @@ export default function MarketStructureChart({
     }, [replayActive,replayCursorMs,barTimes, timeframe, anchorIndex, avwapSettings, chartContextKey, chartLayers.avwap, hideChartTools, ivWallsOnlyMode, multiBandAvwap, showAvwapBands]);
 
     type ExtraAnchor={id:string,venue:string,time:number,hidden:boolean,end?:number,profile?:boolean,locked?:boolean,name?:string,color?:string,bands?:boolean,group?:string,deleted?:boolean,rows?:number};
-    const [extras,setExtras]=useState<ExtraAnchor[]>(()=>{
+    const [extras,setExtras]=useState<ExtraAnchor[]>([]);
+    const [anchorsReady,setAnchorsReady]=useState(false);
+    useEffect(()=>{
         try {
             const rows=JSON.parse(localStorage.getItem('btc-extra-anchors-v1') || '[]');
-            return Array.isArray(rows)?rows.filter(x=>x && typeof x.id==='string' && Number.isFinite(x.time)):[];
-        } catch {return [];}
-    });
-    useEffect(()=>{try{localStorage.setItem('btc-extra-anchors-v1',JSON.stringify(extras));}
-        catch{setDrawingStatus('Could not save additional VWAP anchors');}},[extras]);
+            setExtras(Array.isArray(rows)?rows.filter(x=>x && typeof x.id==='string' && Number.isFinite(x.time)):[]);
+            setAnchorsReady(true);
+        } catch {setDrawingStatus('Saved anchors unavailable');}
+    },[]);
+    useEffect(()=>{if(!anchorsReady)return;try{localStorage.setItem('btc-extra-anchors-v1',JSON.stringify(extras));}
+        catch{setDrawingStatus('Could not save additional VWAP anchors');}},[extras,anchorsReady]);
     const [pickAnchor,setPickAnchor]=useState<string|null>(null);
     const [objectSearch,setObjectSearch]=useState('');
     const [pastExtras,setPastExtras]=useState<ExtraAnchor[][]>([]);
@@ -4417,7 +4420,7 @@ export default function MarketStructureChart({
                     onPointerDown={handleBlankChartPointerDown}
                 />
                 {extraProfiles.length>0 && <canvas ref={profileCanvas} className="absolute inset-0 z-10 h-full w-full pointer-events-none"/>}
-                {!hideChartTools && <details className="absolute bottom-9 left-2 z-40 rounded bg-slate-950/95 p-2 text-xs text-slate-200">
+                {anchorsReady && !hideChartTools && <details className="absolute bottom-9 left-2 z-40 rounded bg-slate-950/95 p-2 text-xs text-slate-200">
                     <summary className="cursor-pointer">Objects</summary>
                     <div className="max-h-64 w-80 max-w-[85vw] overflow-auto space-y-2 pt-2">
                         <button onClick={e=>{setPickAnchor(crypto.randomUUID());e.currentTarget.closest('details')?.removeAttribute('open');}}>+ Anchored VWAP · center line</button>
