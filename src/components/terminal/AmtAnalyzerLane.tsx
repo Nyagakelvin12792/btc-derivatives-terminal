@@ -1,5 +1,6 @@
 'use client';
 
+import {context} from "./chart-reactions";
 import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Info, X } from 'lucide-react';
 import {
@@ -117,7 +118,9 @@ export default function AmtAnalyzerLane({
     const mergedMarkers: MergedLaneMarker[] = useMemo(() => {
         if (height <= 40 || events.length === 0) return [];
         // Keep lane slim: prioritize active level under test + nearest recent levels (max 6)
-        return expireAndMergeLaneMarkers(events, effectiveNowMs, priceToY, 26).slice(0, 6);
+        return expireAndMergeLaneMarkers(events.filter(e=>context(e).eligible), effectiveNowMs, priceToY, 26, e=>context(e).rank)
+            .filter(m=>{const y=priceToY(m.anchorPrice);return y!==null&&y>=10&&y<height-28})
+            .sort((a,b)=>context(b.primaryEvent).rank-context(a.primaryEvent).rank).slice(0, 6);
     }, [effectiveNowMs, events, height, priceToY]);
 
     const selectedMarker = useMemo(
@@ -128,84 +131,25 @@ export default function AmtAnalyzerLane({
         () => mergedMarkers.find((m) => m.id === hoveredMarkerId) ?? null,
         [hoveredMarkerId, mergedMarkers],
     );
-    const hasSyncedDepthAndTrades =
-        replenishment.state === 'POSSIBLE_REPLENISHMENT' && replenishment.missingInputs.length === 0;
-
     useEffect(() => {
         onInspectorOpenChange?.(Boolean(selectedMarker));
     }, [onInspectorOpenChange, selectedMarker]);
 
-    const laneBg = isDark ? 'rgba(11, 14, 17, 0.7)' : 'rgba(248, 250, 252, 0.85)';
     const laneBorder = isDark ? '#2B3139' : '#CBD5E1';
 
     return (
         <>
             <div
-                data-testid="amt-analyzer-lane"
-                style={{
-                    right: Math.max(58, rightGutterPx + 6),
-                    top: 10,
-                    bottom: 28,
-                    width: 48,
-                    background: laneBg,
-                    borderColor: laneBorder,
-                }}
-                className="pointer-events-none absolute z-20 flex flex-col items-center rounded border font-sans backdrop-blur-[2px]"
-                aria-label="Live AMT Level-Visit Analyzer Lane"
+                data-testid="amt-reaction-labels"
+                style={{right:Math.max(58,rightGutterPx+6),top:0,width:62}}
+                className="pointer-events-none absolute z-20 font-sans"
+                aria-label="Level reactions"
             >
-                <div
-                    className="pointer-events-auto flex w-full items-center justify-between border-b px-1 py-0.5 text-[10px] font-semibold tracking-wide tabular-nums"
-                    style={{
-                        borderColor: laneBorder,
-                        color: isDark ? '#848E9C' : '#475569',
-                    }}
-                    title={
-                        dataSource === 'AGG_TRADE_LIVE'
-                            ? 'Live AMT visit analyzer using aggressor trade flow'
-                            : 'Approximate AMT mode (bar flow fallback — no live aggTrade feed)'
-                    }
-                >
-                    <span>AMT</span>
-                    <span
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{
-                            background:
-                                replenishment.state === 'SUSPENDED_SEQUENCE_GAP'
-                                    ? '#F0B90B'
-                                    : dataSource === 'AGG_TRADE_LIVE'
-                                      ? '#0ECB81'
-                                      : '#848E9C',
-                        }}
-                    />
-                </div>
-
-                {/* Possible Replenishment badge ONLY when synced depth + trades are both available */}
-                {hasSyncedDepthAndTrades &&
-                    replenishment.candidates.slice(0, 2).map((cand) => {
-                        const y = priceToY(cand.price);
-                        if (y === null || y < 18 || y > height - 34) return null;
-                        return (
-                            <div
-                                key={cand.id}
-                                style={{
-                                    top: Math.round(y - 10),
-                                    background: isDark ? 'rgba(240, 185, 11, 0.16)' : 'rgba(217, 119, 6, 0.14)',
-                                    borderColor: '#F0B90B',
-                                    color: isDark ? '#F0B90B' : '#B45309',
-                                }}
-                                className="pointer-events-auto absolute left-0.5 right-0.5 truncate rounded border px-0.5 text-center text-[10px] font-semibold leading-4 tabular-nums"
-                                title={`Possible replenishment (${cand.side}) at $${formatPrice(cand.price)}: ${cand.executedQtyBtc} BTC executed vs ${cand.peakDisplayedQtyBtc} BTC displayed (${cand.repetitions}x)`}
-                            >
-                                REPL?
-                            </div>
-                        );
-                    })}
-
                 {/* Level-visit AMT markers (hover/focus shows plain-language explanation, click pins) */}
                 {mergedMarkers.map((marker) => {
                     const rawY = priceToY(marker.anchorPrice);
                     if (rawY === null) return null;
-                    const clampedY = Math.max(24, Math.min(Math.max(28, height - 42), rawY - 11));
+                    const clampedY = rawY - 10;
                     const palette = markerPalette(marker.direction, marker.status, isDark);
                     const isPinned = selectedMarkerId === marker.id;
 
@@ -230,7 +174,7 @@ export default function AmtAnalyzerLane({
                             style={{
                                 top: Math.round(clampedY),
                                 background: palette.bg,
-                                borderColor: palette.border,
+                                borderColor: context(marker.primaryEvent).highlight ? '#e7bc58' : palette.border,
                                 borderStyle: marker.status === 'CONFIRMED' ? 'solid' : 'dashed',
                                 color: palette.text,
                                 boxShadow: isPinned ? `0 0 0 1px ${isDark ? '#F0B90B' : '#0284C7'}` : undefined,
@@ -239,7 +183,7 @@ export default function AmtAnalyzerLane({
                             title={`${marker.primaryEvent.markerTitle} (${marker.status}) — hover for explanation, click to pin`}
                         >
                             <span aria-hidden="true">{directionGlyph(marker.direction, marker.markerCode)}</span>
-                            <span className="truncate">{marker.markerCode}</span>
+                            <span className="truncate">{context(marker.primaryEvent).highlight?'◆ ':''}{marker.markerCode}</span>
                         </button>
                     );
                 })}
@@ -277,7 +221,7 @@ export default function AmtAnalyzerLane({
                             </span>
                         </div>
                         <p className="text-[12px] leading-snug" style={{ color: isDark ? '#CBD5E1' : '#334155' }}>
-                            {ev.plainLanguageSummary}
+                            {context(ev).detail}<br/>{ev.plainLanguageSummary}
                         </p>
                         <div className="mt-1.5 flex items-center justify-between text-[11px] tabular-nums" style={{ color: isDark ? '#848E9C' : '#64748B' }}>
                             <span>Full profile &Delta;: {hist.deltaBtc >= 0 ? '+' : ''}{hist.deltaBtc.toFixed(1)} BTC</span>
@@ -345,7 +289,7 @@ export default function AmtAnalyzerLane({
                                 </div>
 
                                 <p className="text-[12px] leading-relaxed" style={{ color: isDark ? '#CBD5E1' : '#334155' }}>
-                                    {ev.plainLanguageSummary}
+                                    {context(ev).detail}<br/>{ev.plainLanguageSummary}
                                 </p>
 
                                 <div
