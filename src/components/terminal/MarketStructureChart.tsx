@@ -68,6 +68,7 @@ import type { BinanceLiquidityHeatmapFeed } from '../../lib/binance/use-liquidit
 import type { BinanceAggregateTradeFeed } from '../../lib/orderflow/use-aggregate-trade-capture';
 import { useAmtAnalyzer } from '../../lib/amt/use-amt-analyzer';
 import type { AmtLevelInput } from '../../lib/amt/amt-visit-analyzer';
+import { candleSamples } from './chart-reactions';
 import AmtAnalyzerLane from './AmtAnalyzerLane';
 import type { TrueFlowSnapshotV1 } from '../../lib/orderflow/true-flow-contracts';
 import type { NetDriftSummaryV1 } from '../../lib/options/net-drift';
@@ -2204,40 +2205,16 @@ export default function MarketStructureChart({
 
     useEffect(() => {
         const showAvwap = chartLayers.avwap && !ivWallsOnlyMode && !hideChartTools;
-        const centerLen = multiBandAvwap.center.length;
-        const sig = `${chartContextKey}:${anchorIndex}:${showAvwap}:${showAvwapBands}:${JSON.stringify(avwapSettings)}`;
-        if (
-            prevAvwapSigRef.current === sig &&
-            prevAvwapLenRef.current === centerLen &&
-            centerLen > 0 &&
-            showAvwap
-        ) {
-            const idx = centerLen - 1;
-            avwapSeriesRef.current?.update(multiBandAvwap.center[idx]);
-            if (showAvwapBands && avwapSettings.band1.enabled) {
-                upperBandSeriesRef.current?.update(multiBandAvwap.band1Upper[idx]);
-                lowerBandSeriesRef.current?.update(multiBandAvwap.band1Lower[idx]);
-            }
-            if (showAvwapBands && avwapSettings.band2.enabled) {
-                upperBand2SeriesRef.current?.update(multiBandAvwap.band2Upper[idx]);
-                lowerBand2SeriesRef.current?.update(multiBandAvwap.band2Lower[idx]);
-            }
-            if (showAvwapBands && avwapSettings.band3.enabled) {
-                upperBand3SeriesRef.current?.update(multiBandAvwap.band3Upper[idx]);
-                lowerBand3SeriesRef.current?.update(multiBandAvwap.band3Lower[idx]);
-            }
-            return;
-        }
-        prevAvwapSigRef.current = sig;
-        prevAvwapLenRef.current = centerLen;
-        avwapSeriesRef.current?.setData(showAvwap ? multiBandAvwap.center : []);
-        upperBandSeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band1.enabled ? multiBandAvwap.band1Upper : []);
-        lowerBandSeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band1.enabled ? multiBandAvwap.band1Lower : []);
-        upperBand2SeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band2.enabled ? multiBandAvwap.band2Upper : []);
-        lowerBand2SeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band2.enabled ? multiBandAvwap.band2Lower : []);
-        upperBand3SeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band3.enabled ? multiBandAvwap.band3Upper : []);
-        lowerBand3SeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band3.enabled ? multiBandAvwap.band3Lower : []);
-    }, [anchorIndex, avwapSettings, chartContextKey, chartLayers.avwap, hideChartTools, ivWallsOnlyMode, multiBandAvwap, showAvwapBands]);
+        const sample = (points:typeof multiBandAvwap.center) =>
+            candleSamples(points,barTimes,TIMEFRAME_SECONDS[timeframe]);
+        avwapSeriesRef.current?.setData(showAvwap ? sample(multiBandAvwap.center) : []);
+        upperBandSeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band1.enabled ? sample(multiBandAvwap.band1Upper) : []);
+        lowerBandSeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band1.enabled ? sample(multiBandAvwap.band1Lower) : []);
+        upperBand2SeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band2.enabled ? sample(multiBandAvwap.band2Upper) : []);
+        lowerBand2SeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band2.enabled ? sample(multiBandAvwap.band2Lower) : []);
+        upperBand3SeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band3.enabled ? sample(multiBandAvwap.band3Upper) : []);
+        lowerBand3SeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band3.enabled ? sample(multiBandAvwap.band3Lower) : []);
+    }, [barTimes, timeframe, anchorIndex, avwapSettings, chartContextKey, chartLayers.avwap, hideChartTools, ivWallsOnlyMode, multiBandAvwap, showAvwapBands]);
 
     const firstBarTime = bars[0]?.time;
     const lastBarTime = bars[bars.length - 1]?.time;

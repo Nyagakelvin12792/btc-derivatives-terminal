@@ -1037,12 +1037,15 @@ export function expireAndMergeLaneMarkers(
     nowMs: number,
     priceToY: (price: number) => number | null,
     minSeparationPx = 24,
+    priority: (event: AmtReadingEvent) => number = () => 0,
 ): MergedLaneMarker[] {
     const active = events.filter((ev) => ev.triggeredAtMs <= nowMs && nowMs <= ev.expiresAtMs);
     if (active.length === 0) return [];
 
-    // Prioritize CONFIRMED over PROVISIONAL, then newest timestamp
+    // Prefer contextual matches, then confirmation and recency.
     const ranked = [...active].sort((a, b) => {
+        const difference = priority(b) - priority(a);
+        if (difference) return difference;
         if (a.status !== b.status) return a.status === 'CONFIRMED' ? -1 : 1;
         return b.triggeredAtMs - a.triggeredAtMs;
     });
