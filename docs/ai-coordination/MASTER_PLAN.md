@@ -1,8 +1,32 @@
 BTC TERMINAL | FIVE RELEASES | 10 December 2026
 
+P0 | R21 | VISUAL ORDER PLANNING AND AUTOMATIC RISK SIZING | OPEN
+
+First trading priority within Release A. Carry the same draft model into Release B chart tools and Release E journal. Keep the five grouped releases. Apply to simulated long and short market, limit and stop entries, including stop-limit where supported. No live brokerage or automatic submission.
+
+Required workflow
+1. Selecting Long or Short opens an editable chart draft. Show entry, protective stop, target, quantity, notional, margin, risk amount and percentage, estimated costs, potential net reward and reward/risk. Distinguish draft, pending and filled states. Cancel removes the draft without placing an order.
+2. Use the saved risk percentage automatically. Ask once if missing. Persist per account and show the active balance or equity basis. A suggested initial stop is editable. The trader selects structural invalidation. Never move the protective stop to force a predetermined quantity.
+3. Market entry follows the executable side of the quote. Limit entry uses the editable limit price. Stop entry has a separate editable trigger and estimated fill, distinct from the protective stop. For stop-limit show both trigger and limit, size conservatively and explain non-fill risk.
+4. Recalculate immediately during every drag of entry, trigger or protective stop, and on quote, risk, account or cost changes. No Calculate button or repeated lot entry. Preserve the draft across timeframe changes. Offer locked reward/risk or independent TP, optional snapping and risk presets.
+5. Only an explicit Place Long or Place Short submits the reviewed draft. Market orders simulate execution then. Limit and stop orders remain pending until their conditions are met. Revalidate at submission. Require renewed review if terms materially change. Prevent duplicate submissions.
+
+Sizing and limits
+Risk budget = selected account basis × saved risk percentage / 100. Apply remaining daily, overall and aggregate exposure limits including open and pending risk. Show requested and effective budgets and any binding limit.
+For linear contracts, choose the largest permitted quantity whose estimated loss at the protective stop fits the effective budget. Include contract multiplier, entry and exit fees, spread and adverse slippage without double counting. Round quantity down to venue increments and recompute actual risk. Use instrument-specific calculations for inverse contracts or block unsupported instruments. Leverage changes required margin, not the loss budget.
+Block invalid stop direction, zero distance, missing or stale required inputs, invalid triggers, insufficient margin, exhausted limits and below-minimum quantities. Explain remediation. Never silently round up. Display gap and stop slippage risk. Planned loss is an estimate.
+After submission never silently increase quantity. Recheck pending risk at trigger and reconcile actual fills, partial fills and costs. Specify simulator handling for gaps and breached limits. Flag excess exposure. Protect filled quantity. Require explicit confirmation for pending amendments and post-fill SL/TP changes, showing old and new financial risk. Keep filled size fixed unless separately authorized.
+
+Acceptance and ownership
+Antigravity owns ticket, chart draft, simulator integration and tests. ChatGPT/Codex independently verifies math, interactions, risk limits and release evidence. Journal planned versus realized risk, order type, trigger, fills and adjustments.
+Test both directions across all three entry types, drag updates, cancellation, rapid clicks, timeframe changes, stale data, margin, rounding, gaps and partial fills. Verify no order exists before placement. With $25,000 basis, 1% risk, zero costs and sufficient margin, BTC TERMINAL | FIVE RELEASES | 10 December 2026
+00/$250/$500/BTC TERMINAL | FIVE RELEASES | 10 December 2026
+,000 stop distances must yield 2.50/1.00/0.50/0.25 BTC respectively. Repeat with costs and constraints. Verify saved risk works on the next draft without manual sizing.
+
+
 ACTIVE PLAN · This release order replaces the individual queue order below.
 
-R01–R20 remain engineering acceptance criteria. One user review per release.
+R01–R21 remain engineering acceptance criteria. One user review per release.
 
 All five releases are open. Estimates are planning ranges in active working days, assuming two available coding sessions, working credentials and existing infrastructure. Re-estimate after release A. Historical observation takes additional calendar time.
 
