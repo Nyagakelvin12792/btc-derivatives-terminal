@@ -28,3 +28,25 @@ it('rejects zero distance and invalid risk',()=>{
     expect(size({...base,stopPrice:50000}).recommendedQuantityBtc).toBe(0);
     for(const requestedRiskPct of [0,-1,NaN,Infinity]) expect(size({...base,stopPrice:49000,requestedRiskPct}).recommendedQuantityBtc).toBe(0);
 });
+
+import {evaluateMarketPriceTick} from '../prop-firm-engine';
+for (const side of ['LONG','SHORT'] as const) {
+    const sign=side==='LONG'?1:-1;
+    const stopPrice=50000-sign*100;
+    const q=size({...base,side,stopPrice,orderType:'STOP'});
+    const pending=placeSimulatorOrder(root,{side,orderType:'STOP',marketPrice:50000-sign*10,
+        limitOrStopPrice:50000,stopPrice,requestedRiskPct:1,quantityBtc:q.recommendedQuantityBtc,
+        plannedRiskUsd:q.plannedLossUsd,timestampMs:root.activeEvaluation.startedAtMs+1}).state;
+    const timestampMs=root.activeEvaluation.startedAtMs+2;
+    it(side+' cancels a gap beyond approved risk without a simulated fill',()=>{
+        const price=50000+sign*200;
+        const next=evaluateMarketPriceTick(pending,{price,timestampMs,tradeSequence:[{price,timestampMs}]}).activeEvaluation;
+        expect(next.workingOrders).toHaveLength(0);
+        expect(next.fills).toHaveLength(0);
+        expect(next.riskCancellations).toHaveLength(1);
+    });
+    it(side+' preserves approved size at the expected trigger',()=>{
+        const next=evaluateMarketPriceTick(pending,{price:50000,timestampMs}).activeEvaluation;
+        expect(next.openPositions[0].quantityBtc).toBe(q.recommendedQuantityBtc);
+    });
+}

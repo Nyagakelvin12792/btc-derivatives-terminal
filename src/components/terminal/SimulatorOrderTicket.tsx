@@ -565,6 +565,11 @@ export default function SimulatorOrderTicket({
                         </div>
                     </div>
 
+                    {activeEval.riskCancellations?.slice(-1).map(item=>(
+                        <div key={item.orderId} role="status" className="text-xs text-amber-300">
+                            Last simulated cancellation · {item.orderId} · {new Date(item.timestampMs).toISOString()} · {item.reason}
+                        </div>
+                    ))}
                     {lastError && (
                         <div className="rounded border border-[var(--bear)]/40 bg-[var(--bear-soft)] px-2 py-1.5 text-[11px] text-[var(--bear)]">
                             {lastError}

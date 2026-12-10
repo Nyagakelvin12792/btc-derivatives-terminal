@@ -72,6 +72,8 @@ export interface SimulatorPosition {
 }
 
 export interface SimulatorOrder {
+    requestedRiskPct?: number;
+    originalBudgetUsd?: number;
     id: string;
     orderType: SimulatorOrderType;
     side: SimulatorSide;
@@ -154,6 +156,7 @@ export interface PropEvaluationState {
     maxDrawdownPct: number;
     openPositions: SimulatorPosition[];
     workingOrders: SimulatorOrder[];
+    riskCancellations?: Array<{orderId:string, timestampMs:number, reason:string}>;
     fills: SimulatorFill[];
     journal: SimulatorJournalEntry[];
     processedEventKeys: string[];
@@ -649,11 +652,13 @@ export function placeSimulatorOrder(
         };
     }
 
+    let originalBudgetUsd: number | undefined;
     if (params.requestedRiskPct !== undefined) {
         const entryPrice = params.orderType === 'MARKET' ? params.marketPrice : params.limitOrStopPrice ?? 0;
         const sizing = computeAvailableRiskAndSize({evalState, markPrice:params.marketPrice, entryPrice,
             stopPrice:params.stopPrice ?? 0, requestedRiskPct:params.requestedRiskPct,
             side:params.side, orderType:params.orderType});
+        originalBudgetUsd = sizing.effectiveRiskUsd;
         const invalidTrigger = params.orderType === 'STOP' &&
             (params.side === 'LONG' ? entryPrice <= params.marketPrice : entryPrice >= params.marketPrice);
         if (invalidTrigger || !sizing.recommendedQuantityBtc || params.quantityBtc !== sizing.recommendedQuantityBtc ||
@@ -690,6 +695,7 @@ export function placeSimulatorOrder(
         let orderId: string;
         [curRoot, orderId] = nextId(curRoot, 'ord');
         const order: SimulatorOrder = {
+            requestedRiskPct:params.requestedRiskPct, originalBudgetUsd,
             id: orderId,
             orderType: params.orderType,
             side: params.side,
@@ -914,7 +920,36 @@ export function evaluateMarketPriceTick(
             isStop || isMarket
                 ? PROP_FIRM_PRESET_10K.executionModel.takerFeeBps
                 : PROP_FIRM_PRESET_10K.executionModel.makerFeeBps;
-        const baseExecPrice = isMarket ? triggerPrice : order.limitOrStopPrice;
+        const sign = order.side === 'LONG' ? 1 : -1;
+        const managed = order.requestedRiskPct !== undefined;
+        const gap = Math.max(0, sign * (triggerPrice - order.limitOrStopPrice));
+        const baseExecPrice = isMarket ? triggerPrice : order.limitOrStopPrice + (managed && isStop ? sign * gap : 0);
+        // Remove this reservation before pricing the fill. Later orders in the same
+        // tick must see either the new position or released capacity, never both.
+        workingRoot = {...workingRoot,activeEvaluation:{...workingRoot.activeEvaluation,
+            workingOrders:workingRoot.activeEvaluation.workingOrders.filter(o=>o.id!==order.id)}};
+        if (managed) {
+            const stop = order.stopPrice ?? 0;
+            const sizing = computeAvailableRiskAndSize({
+                evalState:workingRoot.activeEvaluation, markPrice:triggerPrice, entryPrice:baseExecPrice,
+                stopPrice:stop, side:order.side, orderType:order.orderType, requestedRiskPct:order.requestedRiskPct,
+            });
+            const entry = baseExecPrice * (1 + sign * slipFrac);
+            const exit = stop * (1 - sign * PROP_FIRM_PRESET_10K.executionModel.stopSlippageBps / 10000);
+            const loss = order.quantityBtc * (sign * (entry-exit) +
+                (entry*feeBps + exit*PROP_FIRM_PRESET_10K.executionModel.takerFeeBps)/10000);
+            const cap = Math.min(order.originalBudgetUsd ?? 0,sizing.effectiveRiskUsd);
+            const invalid = sign*(triggerPrice-stop)<=0 ||
+                (order.targetPrice!==null && sign*(order.targetPrice-entry)<=0);
+            if (invalid || !Number.isFinite(loss) || loss>cap || order.quantityBtc>sizing.recommendedQuantityBtc) {
+                const reason = invalid ? 'Trigger invalidated the protective stop or target.'
+                    : 'Estimated loss exceeds the approved or remaining risk budget.';
+                const history = workingRoot.activeEvaluation.riskCancellations ?? [];
+                return {...workingRoot,activeEvaluation:{...workingRoot.activeEvaluation,
+                    riskCancellations:[...history,{orderId:order.id,timestampMs:triggerTimeMs,reason}].slice(-100)}};
+            }
+            order = {...order,plannedRiskUsd:Math.ceil(loss*100)/100};
+        }
         const fillPrice = order.side === 'LONG' ? baseExecPrice * (1 + slipFrac) : baseExecPrice * (1 - slipFrac);
         const feeUsd = roundCents(order.quantityBtc * fillPrice * (feeBps / 10_000));
         const slippageUsd = roundCents(Math.abs(fillPrice - baseExecPrice) * order.quantityBtc);
