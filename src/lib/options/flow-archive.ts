@@ -44,3 +44,25 @@ export function archiveSeries(days:TapeDay[],live:NetDriftSummaryV1,span:number)
         tradeCount:count,windowMinutes:series.length,callDriftUsd:calls,putDriftUsd:puts,netDriftUsd:calls-puts,
         coverageStatus:series.length?'MEASURED':'UNAVAILABLE',recent15mDriftUsd:null,recent60mDriftUsd:null,wallLevels:[],recentPrints:[]} satisfies NetDriftSummaryV1};
 }
+
+// A full day may exceed the page budget. Extend the verified suffix with
+// adjacent six-hour slices. Overlapping minutes belong to the existing tape.
+export const SLICE=DAY/4;
+export function extendDay(day:TapeDay,part:TapeDay,index:number):TapeDay{
+    const start=day.start+index*SLICE,end=start+SLICE;
+    if(!Number.isInteger(index)||index<0||index>3||part.start!==day.start||
+        !Number.isFinite(part.from)||part.from%minute!==0||part.from<start||
+        part.from>=day.from||day.from>end||!Array.isArray(part.rows))return day;
+    const earlier=part.rows.filter(row=>row[0]>=part.from&&row[0]<day.from);
+    return {...day,from:part.from,rows:[...earlier,...day.rows]};
+}
+export async function recoverDay(day:TapeDay,fetchPart:(index:number)=>Promise<TapeDay|null>){
+    let result=day;
+    for(let i=Math.ceil((day.from-day.start)/SLICE)-1;i>=0;i--){
+        const part=await fetchPart(i);
+        if(!part)break;
+        result=extendDay(result,part,i);
+        if(result.from!==day.start+i*SLICE)break;
+    }
+    return result;
+}

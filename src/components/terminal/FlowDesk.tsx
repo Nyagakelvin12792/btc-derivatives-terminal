@@ -1,6 +1,6 @@
 import * as Popover from '@radix-ui/react-popover';
 import React,{createContext,useContext,useEffect,useMemo,useState} from 'react';
-import {archiveSeries,DAY,type TapeDay} from '../../lib/options/flow-archive';
+import {archiveSeries,DAY,recoverDay,type TapeDay} from '../../lib/options/flow-archive';
 import {useNetDrift} from '../../lib/options/use-net-drift';
 import type {NetDriftSummaryV1} from '../../lib/options/net-drift';
 import type {AmtLevelInput} from '../../lib/amt/amt-visit-analyzer';
@@ -9,13 +9,23 @@ import {flowReading} from './flow-reading';
 type Desk={days:number;select:(n:number)=>void;status:string;archive?:NetDriftSummaryV1;levels:AmtLevelInput[];draw:React.MutableRefObject<(()=>void)|null>;move:(from:number,to:number)=>void};
 export const FlowDesk=createContext<Desk|null>(null);
 export function useDesk(live:NetDriftSummaryV1|null,enabled:boolean){
-    const [days,select]=useState(0);
+    const [days,setDays]=useState(0);
+    function select(value:number){
+        setDays(value);
+        try{localStorage.setItem('btc-drift-days',String(value))}catch{}
+    }
     const [tapes,setTapes]=useState<TapeDay[]>([]);
     const [status,setStatus]=useState('');
     const all=useNetDrift('ALL',enabled&&days>0&&live?.dteBucket!=='ALL');
     const feed=live?.dteBucket==='ALL'?live:all.data;
     const today=Math.floor((feed?.requestedEndMs??Date.now())/DAY)*DAY;
-    useEffect(()=>{if(!enabled)select(0)},[enabled]);
+    useEffect(()=>{
+        if(!enabled){setDays(0);return}
+        try{
+            const saved=Number(localStorage.getItem('btc-drift-days'));
+            if(saved===7||saved===30)setDays(saved);
+        }catch{}
+    },[enabled]);
     useEffect(()=>{
         setTapes([]);setStatus('');
         if(!enabled)return;
@@ -43,22 +53,34 @@ export function useDesk(live:NetDriftSummaryV1|null,enabled:boolean){
                         req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
                     });
                 }catch{}
-                if(!tape||(tape.from>start&&Date.now()-tape.saved>600000)||Date.now()<tape.saved||Date.now()-tape.saved>DAY*7||i===1&&Date.now()-tape.saved>3600000){
+                const url='/api/options/flow-day?day='+new Date(start).toISOString().slice(0,10);
+                const old=tape;
+                if(!tape||Date.now()<tape.saved||Date.now()-tape.saved>DAY*7||i===1&&Date.now()-tape.saved>3600000){
                     try{
-                        const r=await fetch('/api/options/flow-day?day='+new Date(start).toISOString().slice(0,10),{signal});
+                        const r=await fetch(url,{signal});
                         if(r.ok){
                             const next:TapeDay=await r.json();
-                            if(next.start===start&&next.from>=start&&next.from<start+DAY&&next.rows?.length&&(!tape||next.from<=tape.from)){
-                                tape=next;
-                                if(db){
-                                    const tx=db.transaction('days','readwrite');
-                                    tx.objectStore('days').put(tape,start);
-                                    tx.objectStore('days').delete(IDBKeyRange.upperBound(today-30*DAY,true));
-                                    tx.onabort=()=>{db?.close();db=undefined};
-                                }
-                            }
+                            if(next.start===start&&next.from>=start&&next.from<start+DAY&&next.rows?.length&&(!tape||next.from<=tape.from))tape=next;
                         }
                     }catch{}
+                }
+                if(tape&&tape.from>start&&!signal.aborted){
+                    setStatus('Filling '+new Date(start).toISOString().slice(5,10));
+                    tape=await recoverDay(tape,async index=>{
+                        try{
+                            const response=await fetch(url+'&part='+index,{signal});
+                            if(response.ok)return await response.json() as TapeDay;
+                        }catch{}
+                        return null;
+                    });
+                }
+                if(db&&tape&&old!==tape&&!signal.aborted){
+                    try{
+                        const tx=db.transaction('days','readwrite');
+                        tx.objectStore('days').put(tape,start);
+                        tx.objectStore('days').delete(IDBKeyRange.upperBound(today-30*DAY,true));
+                        tx.onabort=()=>{db?.close();db=undefined};
+                    }catch{db.close();db=undefined}
                 }
                 if(signal.aborted)break;
                 if(tape){loaded.push(tape);if(tape.from>start)partial++;}else missing++;
