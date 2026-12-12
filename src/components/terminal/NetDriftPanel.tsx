@@ -334,7 +334,7 @@ export default function NetDriftPanel({
     const light = theme === 'light';
     const bullStroke = light ? '#006344' : upColor || '#0ECB81';
     const bearStroke = light ? '#B0163D' : downColor || '#F6465D';
-    const singleDriftColor = light ? '#114CB2' : netColor || '#38BDF8';
+    const singleDriftColor = light ? '#114CB2' : !netColor || ['#f0b90b','#fcd535'].includes(netColor.toLowerCase()) ? '#38BDF8' : netColor;
     const showLegs = showCallPutBreakdown ?? localShowLegs;
 
     useEffect(() => {
@@ -434,7 +434,9 @@ export default function NetDriftPanel({
         if (!flowSpanSec || !visibleTimeBounds) return false;
         const visibleSpan = Math.max(60, visibleTimeBounds.toSec - visibleTimeBounds.fromSec);
         const covSpan = Math.max(60, flowSpanSec.rawLastSec - flowSpanSec.rawFirstSec);
-        return covSpan / visibleSpan < 0.18;
+        const overlap = Math.max(0, Math.min(flowSpanSec.rawLastSec, visibleTimeBounds.toSec) -
+            Math.max(flowSpanSec.rawFirstSec, visibleTimeBounds.fromSec));
+        return overlap > 0 && overlap / visibleSpan < 0.78 && covSpan < visibleSpan;
     }, [flowSpanSec, visibleTimeBounds]);
 
     // Preserve the main chart viewport. Give short samples an explicitly independent axis.
@@ -588,7 +590,7 @@ export default function NetDriftPanel({
         }
 
         // Sparse coverage shading across internal gaps > 5 minutes
-        if (showGapShading && plottedPts.length >= 2) {
+        if (!data?.historyComplete && showGapShading && plottedPts.length >= 2) {
             ctx.save();
             ctx.fillStyle = isLight ? 'rgba(100, 116, 139, 0.025)' : 'rgba(148, 163, 184, 0.025)';
             for (let i = 1; i < plottedPts.length; i++) {
@@ -649,19 +651,19 @@ export default function NetDriftPanel({
             ctx.lineJoin = 'round';
             ctx.lineCap = 'round';
             // Join nearby observations visually only. Never synthesize flow or cursor values.
-            const bridgeShortGaps = (getter: (p: NetDriftPoint) => number) => {
+            const drawQuietIntervals = (getter: (p: NetDriftPoint) => number) => {
                 ctx.save();
-                ctx.globalAlpha=0.65;
-                ctx.setLineDash([5,4]);
+                ctx.globalAlpha=1;
                 for(let i=1;i<driftSegments.length;i++){
                     const a=driftSegments[i-1].at(-1)!, b=driftSegments[i][0];
-                    if(b.pt.timestampMs-a.pt.timestampMs>6*cadence) continue;
+                    if(!data?.historyComplete) continue;
                     ctx.beginPath();ctx.moveTo(a.x,yForVal(getter(a.pt)));
+                    ctx.lineTo(b.x,yForVal(getter(a.pt)));
                     ctx.lineTo(b.x,yForVal(getter(b.pt)));ctx.stroke();
                 }
                 ctx.restore();
             };
-            bridgeShortGaps(p => p.netDriftUsd);
+            drawQuietIntervals(p => p.netDriftUsd);
             for (const segment of driftSegments) {
                 if (segment.length === 1) {
                     ctx.beginPath();
@@ -701,7 +703,7 @@ export default function NetDriftPanel({
                     ctx.lineWidth = 1.8;
                     ctx.fillStyle = col;
                     ctx.setLineDash([]);
-                    bridgeShortGaps(getter);
+                    drawQuietIntervals(getter);
                     for (const segment of driftSegments) {
                         if (segment.length === 1) {
                             ctx.beginPath();
@@ -1064,11 +1066,12 @@ export default function NetDriftPanel({
                     <span style={{color:bullStroke}}>Calls {activePt ? formatUsdSigned(activePt.callDriftUsd) : 'N/A'}</span>
                     <span style={{color:bearStroke}}>Puts {activePt ? formatUsdSigned(activePt.putDriftUsd) : 'N/A'}</span>
                 </div>}
+                {flowSpanSec && <button className="rounded border border-[var(--border-strong)] px-2 py-1 text-[var(--accent)]" onClick={()=>setFitMode(useFitFlowDisplay?'CHART_SYNC':'FIT_FLOW')}>{useFitFlowDisplay?'Sync to price':'Fit flow'}</button>}
                 {sharedCrosshairTimeSec !== null && <span>{new Date(sharedCrosshairTimeSec*1000).toISOString().slice(11,19)} UTC</span>}
                 {watch && <strong role="status" className="rounded bg-amber-400/10 px-2 py-1 text-[var(--gold)]" title="Live observation. Two consecutive Deribit index samples within 0.1% of the current wall, with rising net premium. No reversal confirmation.">Watch · {watch.level.label} {watch.level.strike.toLocaleString()} · {formatUsdSigned(watch.delta)} / {cadence/60000}m</strong>}
                 <span style={{color:recentChange===null?undefined:recentChange>0?'var(--bull)':recentChange<0?'var(--bear)':undefined}}>Latest {changeWindow}m {recentChange===null?'N/A':formatUsdSigned(recentChange)}</span>
                 <span title="Deribit BTC index sampled with options trades">BTC {changeWindow}m {btcChange===null?'N/A':btcChange.toFixed(2)+'%'}</span>
-                <span className="text-[var(--text-secondary)]">{useFitFlowDisplay?'Separate UTC axis':'Synced'} · {cadence/60000}m bars · Dashed = missing samples · {data?.historyComplete?'':'Partial '}{spanLabel}</span>
+                <span className="text-[var(--text-secondary)]">{useFitFlowDisplay?'Separate UTC axis':'Synced'} · {cadence/60000}m bars · {data?.historyComplete?'Flat steps = no trades':'Gaps = unknown'} · {data?.historyComplete?'':'Partial '}{spanLabel}</span>
                 {useFitFlowDisplay && flowSpanSec && onZoomToTimeWindow && <button className="text-[var(--accent)]" onClick={()=>{setFitMode('CHART_SYNC');onZoomToTimeWindow(flowSpanSec.fromSec,flowSpanSec.toSec)}}>Zoom both</button>}
             </div>
             <div hidden={!toolsOpen} data-testid="net-drift-controls-bar"

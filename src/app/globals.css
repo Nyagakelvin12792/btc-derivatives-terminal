@@ -17,6 +17,7 @@
   --bull-soft: rgba(14, 203, 129, 0.14);
   --bear: #F6465D;
   --bear-soft: rgba(246, 70, 93, 0.14);
+  --flow-blue: #38BDF8;
   --accent: #F0B90B;
   --accent-soft: rgba(240, 185, 11, 0.14);
   --gold: #F0B90B;
@@ -40,6 +41,7 @@
   --bull-soft: rgba(8, 153, 129, 0.12);
   --bear: #B0163D;
   --bear-soft: rgba(242, 54, 69, 0.12);
+  --flow-blue: #114CB2;
   --accent: #114CB2;
   --accent-soft: rgba(41, 98, 255, 0.10);
   --gold: #884000;

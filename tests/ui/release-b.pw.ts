@@ -14,6 +14,14 @@ test('multiple studies, comparison grid and saved panes', async ({ page }) => {
         localStorage.setItem('btc-terminal-ui-v1', JSON.stringify({ version: 2, state: { dataMode: 'DEMO' } })),
     );
     await page.goto('/');
+    await page.getByText('Net Drift ▾', {exact:true}).click();
+    const drift = page.getByLabel('Floating Net Drift', {exact:true});
+    await expect(drift.getByText(/Switch to Live/)).toBeVisible();
+    await drift.getByRole('button', {name:'Expand'}).click();
+    await expect(drift.getByRole('button', {name:'Compact'})).toBeVisible();
+    await drift.getByRole('button', {name:'Dock below'}).click();
+    await expect(drift).toHaveCount(0);
+    await expect(page.getByTestId('net-drift-panel').first()).toBeVisible();
     const menu = page.locator('summary').filter({ hasText: 'Objects' });
     const box = menu.locator('..');
     const click = (name: string) => box.getByRole('button', { name, exact: true }).click();
@@ -36,12 +44,21 @@ test('multiple studies, comparison grid and saved panes', async ({ page }) => {
     }
     const read = () => page.evaluate(() => JSON.parse(localStorage.getItem('btc-extra-anchors-v1') || '[]'));
     await expect.poll(async () => (await read()).length).toBe(8);
+    await menu.click();
+    await box.getByRole('button', {name:'Settings',exact:true}).first().click();
+    const modal = page.getByRole('dialog');
+    await modal.getByRole('combobox',{name:'Source',exact:true}).selectOption('OPEN');
+    await page.keyboard.press('Escape');
+    await expect.poll(async () => (await read())[0].av.priceSource).toBe('OPEN');
+    expect((await read())[1].av.priceSource).not.toBe('OPEN');
+    await menu.click();
     const saved = await read();
     for (const name of ['1D', '4H', '15m', '5m']) {
         await page.getByRole('button', { name, exact: true }).first().click();
         await expect.poll(read).toEqual(saved);
     }
     await menu.click();
+    await box.getByText('Chart layout and stacked panels').click();
     await click('CVD');
     await click('DELTA');
     await click('TDI');
@@ -54,6 +71,7 @@ test('multiple studies, comparison grid and saved panes', async ({ page }) => {
     for (const k of ['CVD', 'DELTA', 'TDI', 'NET_DRIFT'])
         await expect(page.locator('[data-study="' + k + '"]').first()).toBeAttached();
     await menu.click();
+    await box.getByText('Chart layout and stacked panels').click();
     await click('1 chart');
     await expect(page.getByLabel('Comparison chart', { exact: true })).toHaveCount(0);
     expect(errors).toEqual([]);
@@ -133,6 +151,7 @@ test('cross-chart drawing copies survive reload and replay entry', async ({ page
     const menu = page.locator('summary').filter({ hasText: 'Objects' });
     const box = menu.locator('..');
     await menu.click();
+    await box.getByText('Chart layout and stacked panels').click();
     await box.getByRole('button', { name: '2 charts', exact: true }).click();
     await box.getByLabel('Select Reference', { exact: true }).check();
     await box.getByRole('button', { name: 'Copy', exact: true }).first().click();

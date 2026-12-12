@@ -48,6 +48,8 @@ const TIMEFRAME_KEYS: readonly TimeframeKey[] = ['1m', '5m', '15m', '30m', '1h',
 const ROW_SIZE_PRESETS = [24, 50, 100, 250, 500, 1000] as const;
 
 export interface IndicatorSettingsModalProps {
+    instance?: Partial<ReturnType<typeof useUx21Store.getState>>;
+    instanceName?: string;
     riskSettings: PositionRiskSettings;
     onRiskSettingsChange: (next: PositionRiskSettings) => void;
 }
@@ -313,33 +315,33 @@ function VisibilityTimeframesGrid({
 
 export default function IndicatorSettingsModal({
     riskSettings,
-    onRiskSettingsChange,
+    onRiskSettingsChange, instance, instanceName,
 }: IndicatorSettingsModalProps) {
-    const activeModal = useUx21Store((s) => s.activeSettingsModal);
-    const setActiveModal = useUx21Store((s) => s.setActiveSettingsModal);
-    const vpSettings = useUx21Store((s) => s.vpSettings);
-    const setVpSettings = useUx21Store((s) => s.setVpSettings);
-    const vpRange = useUx21Store((s) => s.vpRange);
-    const setVpRange = useUx21Store((s) => s.setVpRange);
-    const requestVpAction = useUx21Store((s) => s.requestVpAction);
+    const activeModal = useUx21Store((s) => instance?.activeSettingsModal ?? s.activeSettingsModal);
+    const setActiveModal = useUx21Store((s) => instance?.setActiveSettingsModal ?? s.setActiveSettingsModal);
+    const vpSettings = useUx21Store((s) => instance?.vpSettings ?? s.vpSettings);
+    const setVpSettings = useUx21Store((s) => instance?.setVpSettings ?? s.setVpSettings);
+    const vpRange = useUx21Store((s) => instance?.vpRange ?? s.vpRange);
+    const setVpRange = useUx21Store((s) => instance?.setVpRange ?? s.setVpRange);
+    const requestVpAction = useUx21Store((s) => instance?.requestVpAction ?? s.requestVpAction);
 
-    const deltaSettings = useUx21Store((s) => s.deltaSettings);
-    const setDeltaSettings = useUx21Store((s) => s.setDeltaSettings);
-    const deltaRange = useUx21Store((s) => s.deltaRange);
-    const setDeltaRange = useUx21Store((s) => s.setDeltaRange);
-    const requestDeltaAction = useUx21Store((s) => s.requestDeltaAction);
+    const deltaSettings = useUx21Store((s) => instance?.deltaSettings ?? s.deltaSettings);
+    const setDeltaSettings = useUx21Store((s) => instance?.setDeltaSettings ?? s.setDeltaSettings);
+    const deltaRange = useUx21Store((s) => instance?.deltaRange ?? s.deltaRange);
+    const setDeltaRange = useUx21Store((s) => instance?.setDeltaRange ?? s.setDeltaRange);
+    const requestDeltaAction = useUx21Store((s) => instance?.requestDeltaAction ?? s.requestDeltaAction);
 
-    const tpoSettings = useUx21Store((s) => s.tpoSettings);
-    const setTpoSettings = useUx21Store((s) => s.setTpoSettings);
-    const tpoRange = useUx21Store((s) => s.tpoRange);
-    const setTpoRange = useUx21Store((s) => s.setTpoRange);
-    const requestTpoAction = useUx21Store((s) => s.requestTpoAction);
+    const tpoSettings = useUx21Store((s) => instance?.tpoSettings ?? s.tpoSettings);
+    const setTpoSettings = useUx21Store((s) => instance?.setTpoSettings ?? s.setTpoSettings);
+    const tpoRange = useUx21Store((s) => instance?.tpoRange ?? s.tpoRange);
+    const setTpoRange = useUx21Store((s) => instance?.setTpoRange ?? s.setTpoRange);
+    const requestTpoAction = useUx21Store((s) => instance?.requestTpoAction ?? s.requestTpoAction);
 
-    const avwapSettings = useUx21Store((s) => s.avwapSettings);
-    const setAvwapSettings = useUx21Store((s) => s.setAvwapSettings);
+    const avwapSettings = useUx21Store((s) => instance?.avwapSettings ?? s.avwapSettings);
+    const setAvwapSettings = useUx21Store((s) => instance?.setAvwapSettings ?? s.setAvwapSettings);
 
-    const luxSessionsSettings = useUx21Store((s) => s.luxSessionsSettings);
-    const setLuxSessionsSettings = useUx21Store((s) => s.setLuxSessionsSettings);
+    const luxSessionsSettings = useUx21Store((s) => instance?.luxSessionsSettings ?? s.luxSessionsSettings);
+    const setLuxSessionsSettings = useUx21Store((s) => instance?.setLuxSessionsSettings ?? s.setLuxSessionsSettings);
 
     const [activeTab, setActiveTab] = useState<SettingsTab>('INPUTS');
     const [prevModal, setPrevModal] = useState(activeModal);
@@ -395,7 +397,7 @@ export default function IndicatorSettingsModal({
                 >
                     {/* Header */}
                     <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border-subtle)]">
-                        <Dialog.Title className="text-[13px] font-semibold tracking-tight">{modalTitle}</Dialog.Title>
+                        <Dialog.Title className="text-[13px] font-semibold tracking-tight">{instanceName ? instanceName+' · ' : ''}{modalTitle}</Dialog.Title>
                         <button
                             type="button"
                             onClick={() => setActiveModal(null)}
@@ -517,7 +519,7 @@ export default function IndicatorSettingsModal({
                                                     className="size-3.5 accent-[var(--accent)]"
                                                 />
                                             </label>
-                                            <div className="flex items-center justify-between pt-1">
+                                            {!instance && <div className="flex items-center justify-between pt-1">
                                                 <span className="text-[var(--text-secondary)]">Paired Delta Profile</span>
                                                 <button
                                                     type="button"
@@ -526,7 +528,7 @@ export default function IndicatorSettingsModal({
                                                 >
                                                     Configure Delta Profile →
                                                 </button>
-                                            </div>
+                                            </div>}
                                         </div>
                                     </div>
                                 )}
@@ -1618,6 +1620,7 @@ export default function IndicatorSettingsModal({
                                                 <option value="OPEN">Open</option>
                                             </select>
                                         </label>
+                                        <label className="flex justify-between">Show bands<input type="checkbox" checked={avwapSettings.bandsEnabled} onChange={e=>setAvwapSettings({...avwapSettings,bandsEnabled:e.target.checked})}/></label>
                                         {(['band1', 'band2', 'band3'] as const).map((bandKey, idx) => (
                                             <div key={bandKey} className="flex items-center justify-between gap-2 p-2 rounded bg-[var(--bg-elevated)]">
                                                 <label className="flex items-center gap-2">
@@ -1626,7 +1629,7 @@ export default function IndicatorSettingsModal({
                                                         checked={avwapSettings[bandKey].enabled}
                                                         onChange={(e) =>
                                                             setAvwapSettings({
-                                                                ...avwapSettings,
+                                                                ...avwapSettings, bandsEnabled:e.target.checked||avwapSettings.bandsEnabled,
                                                                 [bandKey]: { ...avwapSettings[bandKey], enabled: e.target.checked },
                                                             })
                                                         }
@@ -1659,15 +1662,15 @@ export default function IndicatorSettingsModal({
                                         </label>
                                         <label className="flex items-center justify-between">
                                             <span className="text-[var(--text-secondary)]">Band 1 Color</span>
-                                            <input type="color" value={avwapSettings.band1.color} onChange={(e) => setAvwapSettings({ ...avwapSettings, band1: { ...avwapSettings.band1, color: e.target.value } })} />
+                                            <input type="color" value={avwapSettings.band1.color.startsWith('#')?avwapSettings.band1.color:'#73beeb'} onChange={(e) => setAvwapSettings({ ...avwapSettings, band1: { ...avwapSettings.band1, color: e.target.value } })} />
                                         </label>
                                         <label className="flex items-center justify-between">
                                             <span className="text-[var(--text-secondary)]">Band 2 Color</span>
-                                            <input type="color" value={avwapSettings.band2.color} onChange={(e) => setAvwapSettings({ ...avwapSettings, band2: { ...avwapSettings.band2, color: e.target.value } })} />
+                                            <input type="color" value={avwapSettings.band2.color.startsWith('#')?avwapSettings.band2.color:'#73beeb'} onChange={(e) => setAvwapSettings({ ...avwapSettings, band2: { ...avwapSettings.band2, color: e.target.value } })} />
                                         </label>
                                         <label className="flex items-center justify-between">
                                             <span className="text-[var(--text-secondary)]">Band 3 Color</span>
-                                            <input type="color" value={avwapSettings.band3.color} onChange={(e) => setAvwapSettings({ ...avwapSettings, band3: { ...avwapSettings.band3, color: e.target.value } })} />
+                                            <input type="color" value={avwapSettings.band3.color.startsWith('#')?avwapSettings.band3.color:'#73beeb'} onChange={(e) => setAvwapSettings({ ...avwapSettings, band3: { ...avwapSettings.band3, color: e.target.value } })} />
                                         </label>
                                     </div>
                                 )}
