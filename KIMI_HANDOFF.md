@@ -1,10 +1,16 @@
-# Kimi implementation handoff | 11 December 2026
+# Release B implementation handoff | 12 December 2026
 
-Start on agent/core-r21, draft PR #14. Last implementation reviewed in the prior session was 6ee9ca47ff91beef10db4d7a64499d40348fa167. Fetch current origin, inspect changes since this commit and preserve dirty work in a separate worktree. Read AGENTS.md and the PR diff. STATE.md reflects main. Older project control and handoff records omit recent work. This is a condensed working backlog. No release has full signoff.
+Current implementation c13b25d76a5c8ce83d8caf3d1743f31476a17920 on agent/core-r21, draft PR #14. The user asked Codex to finish B first. No parallel writer. Fetch the PR head before continuing. Preserve local changes. Keep Supabase deferred and all execution simulated. Production signoff remains open.
 
-Kimi owns implementation. ChatGPT handles independent review and UI polish. Finish Release B first, then deploy the integrated work after verification. Keep simulation only, JEV advisory, free data and infrastructure. User deferred Supabase. Leave hosted migrations, credentials and external writes alone. Preserve saved layouts through migrations.
+## Current evidence
 
-## Release B | open, in execution order
+- R03 and R04. Objects adds VWAP, volume, delta and TPO profiles and anchored bar CVD. Extra price studies have explicit JEV opt-in. Added group selection, copy and paste, Escape cancellation and per-study overrides. Primary settings still supply defaults. Check source and period independence, copying across independent charts and bar coverage before signoff.
+- R05. Drawing search, rename, favorites, multi-select, bulk visibility and lock, styles, ordering, coordinate editing for non-position tools and optional OHLC snapping. Check extension and invalidation behavior for each drawing.
+- R06. Objects opens grid, link, template and pin controls. Comparison tiles use the main BTC feed and timeframe with independent price scales. Drawing projections are read-only. Unlinking replay freezes the comparison horizon. Pin studies to stack, resize and reorder lower panes. Verify restored scales and cursor accuracy during pan and replay.
+- R10. Developing HLC3 VWAP and estimated delta POC join POC and value trails. Profile split and composite span preserve sources. Fixed POC labels track subsequent touches. Session ranges use local clocks and continuous 1m, 5m or 15m bars. Classification shows price relative to initial balance. Full auction classification and all untouched levels still need review.
+- Local production build and TypeScript passed. Vitest passed 642 tests across 118 files. Two isolated Chromium demo tests in tests/ui/release-b.pw.ts passed. They checked saved records through 1D, 4H, 15m, 5m and reload, four panes, four charts, returning to one chart, grouped moves, undo and cancel. These checks do not prove live calculations, replay isolation or pixel alignment. No production release claimed.
+
+## Original acceptance checklist
 
 1. R03 and R04. Inspect src/components/terminal/MarketStructureChart.tsx and storage btc-extra-anchors-v1. Existing Objects controls support extra anchored VWAP and fixed/developing profiles, independent timestamps, shared settings, optional bands, grouping, duplicate and unlink. Drawing shortcuts include Ctrl/Cmd drag and Ctrl+D. Preserve hydration fix. Finish independent settings and stable IDs across studies including Delta Profile, TPO and anchored CVD. Make JEV source selection explicit in the existing TypeScript pipeline around src/lib/amt/jev-level-watch.ts. Verify linked copies, cross-chart paste, cancel and undo. Default AVWAP to manual placement. Never silently change the source used for signals.
 2. R05. Extend existing search, rename, color, ordering, visibility, locking, delete and restore to drawings consistently. Finish multi-select, favorites, presets, snapping, coordinate editing, extension and invalidation. Test dragging rectangles during fast pans.
