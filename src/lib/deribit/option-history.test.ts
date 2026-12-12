@@ -47,3 +47,15 @@ it('routes closed days to the archive without contaminating the rolling cache',a
  expect(new URL(f.mock.calls[1][0]).hostname).toBe('www.deribit.com');
  expect(live.trades.map(t=>t.timestampMs)).toEqual([400000,700000,910000]);
 });
+it('revisits older pages for delayed block trades despite continuous overlap',async()=>{
+ const f=vi.fn().mockResolvedValueOnce(page([800000,100000],false))
+ .mockResolvedValueOnce(page([1000000,700000],true))
+ .mockResolvedValueOnce(page([1100000,700000],true))
+ .mockResolvedValueOnce(page([700000,150000,100000],false));
+ vi.stubGlobal('fetch',f);
+ await fetchDeribitOptionTradeHistory(0,900000);
+ await fetchDeribitOptionTradeHistory(0,1050000);
+ const revised=await fetchDeribitOptionTradeHistory(0,1200000);
+ expect(revised.trades.map(t=>t.timestampMs)).toContain(150000);
+ expect(f).toHaveBeenCalledTimes(4);
+});

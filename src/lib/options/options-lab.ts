@@ -57,6 +57,7 @@ export function rank(rows: Strike[], side: OptionType, spot: number) {
             return {
                 leader,
                 runner: runner ?? null,
+                third: candidates[2] ?? null,
                 gross,
                 directional,
                 margin: runner ? ((leader.score - runner.score) / leader.score) * 100 : null,

@@ -101,3 +101,25 @@ it('rejects stale data and old filtered expiries across 08 UTC, resumes after re
     expect(validFlow(new Date(roll + 90000).toISOString(), roll + 91000, true)).toBe(true);
     expect(validFlow('invalid', roll, false)).toBe(false);
 });
+
+import { premium, portfolio } from './portfolio-check';
+it('reproduces independent price and vega and obeys put-call parity', () => {
+    for (const [t, f, v, , , , , price, vega] of cases) {
+        const call = premium(f, 50000, t, v, false),
+            put = premium(f, 50000, t, v, true);
+        expect(Math.abs(call.price - price)).toBeLessThan(0.01);
+        expect(call.price - put.price).toBeCloseTo(f - 50000, 6);
+        expect(put.vega).toBeCloseTo(vega, 5);
+    }
+});
+it('reconciles modeled exposures to the full surface and revalues expiries', () => {
+    const d = buildDemoTerrainDataContract(53000, new Date('2026-12-12T01:00:00Z'));
+    const p = portfolio(d.lab!, [51000, 54000])!;
+    expect(p.intervals.length).toBe(3);
+    expect(p.gross).toBeGreaterThanOrEqual(Math.abs(p.net));
+    expect(p.net).toBeCloseTo(d.summary.netGex, 1);
+    expect(p.expiries.reduce((n, x) => n + x[1], 0)).toBeCloseTo(p.net, 3);
+    const single = portfolio({ ...d.lab!, factors: [[53000, 1, 1, 10, 0.5, 1, 1 / 365 / 24]] }, [])!;
+    expect(single.shocks[2].expired).toBe(1);
+    expect(single.shocks[2].delta).toEqual(single.shocks[3].delta);
+});

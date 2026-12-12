@@ -201,3 +201,182 @@ export function Archive({ hours, scope }: { hours: Observation[]; scope: string 
         </section>
     );
 }
+
+import { portfolio } from '../../lib/options/portfolio-check';
+import type { Lab } from '../../lib/options/options-lab';
+export function Scenarios({ lab, flips }: { lab: Lab; flips: readonly number[] }) {
+    const result = portfolio(lab, [...flips]);
+    if (!result) return <p>Contract breakdown unavailable.</p>;
+    return (
+        <section className="space-y-2 rounded-lg border border-[var(--border-strong)] p-3">
+            <p title="Gross sums absolute contract exposures. Local sums signed exposure at strikes within 2.5% of spot.">
+                Gross GEX {usd(result.gross)} · Within ±2.5% {usd(result.local)} · Vega {usd(result.vega)} / IV point
+            </p>
+            <details>
+                <summary className="cursor-pointer font-semibold">Gamma by expiry and spot range</summary>
+                {result.intervals.map((i) => (
+                    <p key={i.start}>
+                        {Math.round(i.start)} to {Math.round(i.end)} · midpoint{' '}
+                        {!i.gross
+                            ? 'unknown'
+                            : Math.abs(i.net) < i.gross * 1e-6
+                              ? 'near zero'
+                              : i.net > 0
+                                ? 'positive'
+                                : 'negative'}{' '}
+                        · {usd(i.net)}
+                    </p>
+                ))}
+                <p>Midpoints use fixed IV and OI. A finite scan risks missing narrow crossings.</p>
+                {result.expiries.map(([t, g]) => (
+                    <p key={t}>
+                        {stamp(t)} UTC · {usd(g)}
+                    </p>
+                ))}
+            </details>
+            <details>
+                <summary className="cursor-pointer font-semibold">Repriced delta vs linear estimate</summary>
+                <table className="w-full text-right">
+                    <thead>
+                        <tr>
+                            <th className="text-left">Spot / IV pts / days</th>
+                            <th>Repriced</th>
+                            <th>Linear</th>
+                            <th>Expired</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {result.shocks.map((x) => (
+                            <tr key={x.ratio}>
+                                <td className="text-left">
+                                    {Math.round((x.ratio - 1) * 100)}% / {Math.round(x.iv * 100)} / {x.days}
+                                </td>
+                                <td>{usd(x.delta)}</td>
+                                <td>{usd(x.linear)}</td>
+                                <td>{x.expired}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+                <p>
+                    Change in modeled delta valued at initial spot. A neutralizing hedge has the opposite sign. Expired
+                    positions drop to zero. Linear estimates use starting gamma, vanna and charm and ignore settlement.
+                </p>
+            </details>
+        </section>
+    );
+}
+
+export function WallTrail({
+    rows,
+    scope,
+    onPick,
+}: {
+    rows: Observation[];
+    scope: string;
+    onPick: (n: number) => void;
+}) {
+    const key = 'btc-wall-pin:' + scope;
+    const [pin, set] = useState<Observation | null>(() => {
+        try {
+            return JSON.parse(localStorage.getItem(key) ?? 'null');
+        } catch {
+            return null;
+        }
+    });
+    const [failed, fail] = useState(false);
+    const first = rows[0],
+        last = rows.at(-1)!;
+    const ref = pin && pin.at <= last.at ? pin : first;
+    const events = rows.filter(
+        (r, i) => !i || (['put', 'call'] as const).some((k) => r[k]?.leader.strike !== rows[i - 1][k]?.leader.strike),
+    );
+    const start = first.at,
+        span = Math.max(1, last.at - start);
+    return (
+        <details className="rounded-lg border border-[var(--border-strong)] p-2">
+            <summary className="cursor-pointer font-semibold">
+                Strike trail · {events.length - 1} changes · {pin && ref === pin ? 'Pinned' : 'Original'}{' '}
+                {stamp(ref.at)} UTC
+            </summary>
+            <p>Amber marks your reference. Each step starts when observed. Blank intervals exceed two minutes.</p>
+            {(['put', 'call'] as const).map((k) => {
+                const base = ref[k]?.leader.strike;
+                const strikes = rows.map((r) => r[k]?.leader.strike).filter((v): v is number => !!v);
+                if (!strikes.length) return null;
+                const min = Math.min(...strikes, base ?? Infinity),
+                    max = Math.max(...strikes, base ?? -Infinity);
+                const x = (r: Observation) => 5 + (590 * (r.at - start)) / span,
+                    y = (n: number) => (max === min ? 22 : 40 - (36 * (n - min)) / (max - min));
+                return (
+                    <div key={k}>
+                        <b>
+                            {k} · reference {base ?? '—'} · latest {last[k]?.leader.strike ?? '—'}
+                        </b>
+                        <svg
+                            className="w-full bg-[var(--bg-canvas)]"
+                            viewBox="0 0 600 45"
+                            aria-label={k + ' strike history'}
+                        >
+                            {base && (
+                                <path
+                                    d={'M5 ' + y(base) + 'H595'}
+                                    stroke="#ca8a04"
+                                    strokeWidth="2"
+                                    strokeDasharray="5 4"
+                                />
+                            )}
+                            {rows.map((r, i) => {
+                                const n = r[k]?.leader.strike,
+                                    p = rows[i - 1],
+                                    prev = p?.[k]?.leader.strike;
+                                if (!n) return null;
+                                return (
+                                    <g key={r.at} className="cursor-pointer" onClick={() => onPick(r.at)}>
+                                        <title>
+                                            {new Date(r.at).toISOString()} · {n}
+                                        </title>
+                                        {prev && r.at - p.at <= 120000 && (
+                                            <path
+                                                d={'M' + x(p) + ' ' + y(prev) + 'H' + x(r) + 'V' + y(n)}
+                                                fill="none"
+                                                stroke="currentColor"
+                                            />
+                                        )}
+                                        <circle cx={x(r)} cy={y(n)} r="2" fill="currentColor" />
+                                    </g>
+                                );
+                            })}
+                        </svg>
+                    </div>
+                );
+            })}
+            <button
+                className="font-semibold text-[var(--accent)]"
+                onClick={() => {
+                    try {
+                        localStorage.setItem(key, JSON.stringify(last));
+                        set(last);
+                        fail(false);
+                    } catch {
+                        fail(true);
+                    }
+                }}
+            >
+                Pin selected pair
+            </button>
+            {failed && <span>Pin storage unavailable</span>}
+            <div className="max-h-32 overflow-auto">
+                {events
+                    .slice()
+                    .reverse()
+                    .map((r) => (
+                        <button key={r.at} className="block" onClick={() => onPick(r.at)}>
+                            {new Date(r.at).toISOString().slice(5, 19).replace('T', ' ')} UTC · P{' '}
+                            {r.put?.leader.strike ?? '—'} · C {r.call?.leader.strike ?? '—'}
+                        </button>
+                    ))}
+            </div>
+        </details>
+    );
+}

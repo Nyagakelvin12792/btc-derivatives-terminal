@@ -376,13 +376,16 @@ const parseOptionTradePage = (payload: { result?: { trades?: unknown[] } } | nul
 
 // Cache only a contiguous, verified suffix. Never splice disjoint samples together.
 // A cold worker still starts at the newest page and returns its own coverage.
-let recentTape: { from: number; to: number; trades: DeribitOptionTrade[] } | null = null;
+let recentTape: { refreshed:number; from: number; to: number; trades: DeribitOptionTrade[] } | null = null;
 
 export async function fetchDeribitOptionTradeHistory(startMs: number, endMs: number, archive = false) {
     // The regular node can return an apparently complete but truncated recent window.
     const base = archive ? 'https://history.deribit.com/api/v2/public' : DERIBIT_BASE_URL;
     const byId = new Map<string, DeribitOptionTrade>();
-    const cached = archive ? null : recentTape;
+    // A delayed block trade can enter an older page. Rebuild the full window
+    // every five minutes even when the overlap is continuously refreshed.
+    const cached = archive || !recentTape || endMs-recentTape.refreshed>=300000 ? null : recentTape;
+    let reused=false;
     let cursor = endMs;
     let complete = false;
     let verified = true;
@@ -429,6 +432,7 @@ export async function fetchDeribitOptionTradeHistory(startMs: number, endMs: num
         // pages when the new fetch extends inside their time range.
         if (verified && cached && cached.to < endMs && endMs - cached.to < 300_000 &&
             cursor <= cached.to - 120_000 && cached.from < cursor) {
+            reused=true;
             const from = Math.max(startMs,cached.from);
             for (const trade of cached.trades) {
                 if (trade.timestampMs >= from && trade.timestampMs <= cursor && !byId.has(trade.tradeId))
@@ -441,7 +445,7 @@ export async function fetchDeribitOptionTradeHistory(startMs: number, endMs: num
     }
     const trades = [...byId.values()].sort((a,b) => a.timestampMs-b.timestampMs);
     if (!archive && verified && coveredFromMs !== null && trades.length && (!recentTape || endMs > recentTape.to)) {
-        recentTape = {from:coveredFromMs,to:endMs,trades};
+        recentTape = {refreshed:reused&&cached?cached.refreshed:endMs,from:coveredFromMs,to:endMs,trades};
     }
     return { trades, complete, coveredFromMs:verified?coveredFromMs:null, verified,duplicates,conflicts,rejected };
 }

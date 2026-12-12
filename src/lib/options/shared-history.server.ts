@@ -4,6 +4,7 @@ const wall = z
     .object({
         leader: entry,
         runner: entry.nullable(),
+        third: entry.nullable().optional(),
         gross: z.boolean(),
         directional: z.boolean(),
         margin: z.number().nullable(),

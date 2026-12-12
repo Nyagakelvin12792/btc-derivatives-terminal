@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { Archive, Breakdown, DvolHistory } from './OptionsHistory';
+import { Archive, Breakdown, DvolHistory, Scenarios, WallTrail } from './OptionsHistory';
 import { validFlow } from '../../lib/options/flow-freshness';
 import { capture } from '../../lib/options/observations';
 import { inspectWall, observe, realized, type Observation } from '../../lib/options/options-lab';
@@ -120,7 +120,7 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
                     <>
                         <p className="my-2 text-xs">
                             {!live ? 'Demo · illustrative' : stale ? 'Stale · capture paused' : 'Observed'} ·{' '}
-                            {utc(lab.asOf)} · Spot {moneyFull(lab.spot)} · {num(summary.contractsCount)} contracts
+                            {utc(lab.asOf)} · Spot {moneyFull(lab.spot)} · {num(summary.contractsCount)} contracts {live&&" · OI delayed 8h"}
                         </p>
                         <nav className="flex flex-wrap gap-1 border-b border-[var(--border-strong)]">
                             {['Walls', 'Volatility', 'Gamma', 'Drift', 'Archive'].map((k) => (
@@ -209,8 +209,10 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
                                                         {num(state.runnerChange, 3)}
                                                     </p>
                                                     <p>
-                                                        GEX gap {pct(wall.margin)} · {money(wall.leader.score)} vs{' '}
-                                                        {money(wall.runner?.score)}
+                                                        Third {num(wall.third?.strike)} ·{' '}
+                                                        {wall.directional ? 'Spot eligible' : 'All strikes fallback'} ·{' '}
+                                                        {wall.margin === 0 ? 'Tied · ' : ''}GEX gap {pct(wall.margin)} ·{' '}
+                                                        {money(wall.leader.score)} vs {money(wall.runner?.score)}
                                                     </p>
                                                     {snapshot.evidence?.[side] ? (
                                                         <Breakdown value={snapshot.evidence[side]} />
@@ -230,6 +232,14 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
                                             );
                                         })}
                                     </div>
+                                    {live && (
+                                        <WallTrail
+                                            key={key}
+                                            rows={rows.filter((r) => r.at <= snapshot.at)}
+                                            scope={scope}
+                                            onPick={setPick}
+                                        />
+                                    )}
                                     {prior && (
                                         <p>
                                             Since {utc(prior.at)} · Spot Δ {num(snapshot.spot - prior.spot)} ·{' '}
@@ -261,8 +271,9 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
                                             : live
                                               ? 'Local history · first plus recent observations, up to 180 per filter. Captured while open.'
                                               : 'Demo history is not saved.'}{' '}
-                                        OI covers contracts with usable IV. Δ OI compares adjacent observations. Gaps
-                                        over two minutes restart the run.
+                                        OI covers contracts with usable IV. Public OI is delayed eight hours. A
+                                        fresh mark does not establish fresh positioning. Δ OI compares adjacent
+                                        observations. Gaps over two minutes restart the run.
                                     </p>
                                 </>
                             )}
@@ -300,7 +311,9 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
                                                             key={t.expiry}
                                                             className="border-t border-[var(--border-strong)]"
                                                         >
-                                                            <td className="p-1">{t.expiry}</td>
+                                                            <td className="p-1">
+                                                                {t.expiry} · {num(t.days, 3)}d
+                                                            </td>
                                                             <td>{pct(t.atm)}</td>
                                                             <td>{num(t.rr10, 2)}</td>
                                                             <td>{num(t.rr25, 2)}</td>
@@ -373,6 +386,7 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
                                             </div>
                                         ))}
                                     </div>
+                                    <Scenarios lab={lab} flips={flips} />
                                     <p>
                                         Scenario GEX holds OI fixed, keeps forward/spot ratios constant and drops
                                         expired contracts. Black-76, zero rate, ACT/365. Model inputs use a 15-minute
@@ -406,7 +420,7 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
                                         </p>
                                         <p>
                                             USD premium = BTC amount × BTC price × index. Buys add, sells subtract. Net
-                                            = signed calls minus signed puts. Multi-leg trades obscure directional
+                                            = signed calls minus signed puts. Delayed block prints may revise prior totals. Multi-leg trades obscure directional
                                             intent. Recent changes cover observed prints only.
                                         </p>
                                     </>
