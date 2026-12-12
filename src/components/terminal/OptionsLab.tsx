@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { Archive, Breakdown, DvolHistory, Scenarios, WallTrail } from './OptionsHistory';
+import { WallPlans, useWallWatch } from './WallPlans';
 import { validFlow } from '../../lib/options/flow-freshness';
 import { capture } from '../../lib/options/observations';
 import { inspectWall, observe, realized, type Observation } from '../../lib/options/options-lab';
@@ -70,6 +71,7 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
         lab && first ? (log.find((x) => x.at === lab.asOf) ?? observe(lab, first.expiry)) : null;
     const rows: Observation[] = now ? [...log.filter((x) => x.at < now.at), now] : [];
 
+    const watch = useWallWatch(scope, live && !stale ? (lab ?? null) : null, live && !stale ? now : null);
     const baseline = rows.find((x) => x.expiry === first?.expiry && x.move && x.forward);
     const consume = (base?: Observation | null) =>
         base?.forward && base.move && lab ? pct((100 * Math.abs(lab.spot - base.forward)) / base.move) : '—';
@@ -101,6 +103,14 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
                     <span className="ml-1 text-[var(--accent)]">● {warnings.join('/')} close</span>
                 )}
             </button>
+            {live && !stale && watch.notice && (
+                <span
+                    role="status"
+                    className="fixed right-4 top-14 z-50 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2 text-xs text-[var(--text-primary)]"
+                >
+                    {watch.notice}
+                </span>
+            )}
             <dialog
                 ref={dialog}
                 aria-label="Options evidence"
@@ -120,7 +130,8 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
                     <>
                         <p className="my-2 text-xs">
                             {!live ? 'Demo · illustrative' : stale ? 'Stale · capture paused' : 'Observed'} ·{' '}
-                            {utc(lab.asOf)} · Spot {moneyFull(lab.spot)} · {num(summary.contractsCount)} contracts {live&&" · OI delayed 8h"}
+                            {utc(lab.asOf)} · Spot {moneyFull(lab.spot)} · {num(summary.contractsCount)} contracts{' '}
+                            {live && ' · OI delayed 8h'}
                         </p>
                         <nav className="flex flex-wrap gap-1 border-b border-[var(--border-strong)]">
                             {['Walls', 'Volatility', 'Gamma', 'Drift', 'Archive'].map((k) => (
@@ -142,6 +153,9 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
                         <div className="space-y-3 py-3 text-xs leading-5">
                             {tab === 'Walls' && (
                                 <>
+                                    {live && !stale && !pick && (
+                                        <WallPlans key={scope} lab={lab} scope={scope} rows={rows} watch={watch} />
+                                    )}
                                     <div className="flex flex-wrap items-center gap-2">
                                         <b>Observed history</b>
                                         <select
@@ -271,9 +285,9 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
                                             : live
                                               ? 'Local history · first plus recent observations, up to 180 per filter. Captured while open.'
                                               : 'Demo history is not saved.'}{' '}
-                                        OI covers contracts with usable IV. Public OI is delayed eight hours. A
-                                        fresh mark does not establish fresh positioning. Δ OI compares adjacent
-                                        observations. Gaps over two minutes restart the run.
+                                        OI covers contracts with usable IV. Public OI is delayed eight hours. A fresh
+                                        mark does not establish fresh positioning. Δ OI compares adjacent observations.
+                                        Gaps over two minutes restart the run.
                                     </p>
                                 </>
                             )}
@@ -386,6 +400,35 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
                                             </div>
                                         ))}
                                     </div>
+                                    {live && lab.marks && (
+                                        <details className="rounded-lg border border-[var(--border-strong)] p-2">
+                                            <summary className="cursor-pointer font-semibold">
+                                                Exchange marks · {lab.marks.checked} checked · {lab.marks.outside}{' '}
+                                                outside tolerance
+                                            </summary>
+                                            <p>
+                                                Inverse BTC premium against the same contract’s forward and IV. Absolute
+                                                tolerance {lab.marks.tolerance} BTC per BTC. Mean error{' '}
+                                                {lab.marks.mean?.toFixed(7) ?? '—'} BTC. Skipped {lab.marks.skipped} ·
+                                                IV clipped {lab.marks.clipped} · time floored {lab.marks.floored}.
+                                            </p>
+                                            {lab.marks.worst && (
+                                                <p>
+                                                    Largest difference · {lab.marks.worst.instrument} · forward{' '}
+                                                    {num(lab.marks.worst.forward, 2)} · mark {lab.marks.worst.mark} ·
+                                                    model {lab.marks.worst.model.toFixed(7)} BTC · book{' '}
+                                                    {lab.marks.worst.timestamp
+                                                        ? utc(lab.marks.worst.timestamp)
+                                                        : 'timestamp unavailable'}
+                                                </p>
+                                            )}
+                                            <p>
+                                                Excludes unavailable marks or forwards, clipped IV and floored time.
+                                                This checks pricing consistency using exchange inputs. It does not
+                                                measure dealer positions.
+                                            </p>
+                                        </details>
+                                    )}
                                     <Scenarios lab={lab} flips={flips} />
                                     <p>
                                         Scenario GEX holds OI fixed, keeps forward/spot ratios constant and drops
@@ -420,8 +463,9 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
                                         </p>
                                         <p>
                                             USD premium = BTC amount × BTC price × index. Buys add, sells subtract. Net
-                                            = signed calls minus signed puts. Delayed block prints may revise prior totals. Multi-leg trades obscure directional
-                                            intent. Recent changes cover observed prints only.
+                                            = signed calls minus signed puts. Delayed block prints may revise prior
+                                            totals. Multi-leg trades obscure directional intent. Recent changes cover
+                                            observed prints only.
                                         </p>
                                     </>
                                 ))}

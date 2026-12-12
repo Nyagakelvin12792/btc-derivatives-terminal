@@ -21,7 +21,7 @@ for (const scope of ['ALL', '0D', '7D', '14D', '30D']) {
         mkdirSync(dir, { recursive: true });
         const file = dir + '/' + stamp.slice(0, 7) + '.jsonl';
         const last = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8').trim().split('\n').at(-1)) : null;
-        if (last && Math.floor(last.at / 3600000) >= Math.floor(lab.asOf / 3600000)) {
+        if (last && Math.floor(last.at / 900000) >= Math.floor(lab.asOf / 900000)) {
             recorded++;
             continue;
         }

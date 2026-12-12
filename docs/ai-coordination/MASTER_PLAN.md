@@ -2,10 +2,12 @@
 
 ## Current checkpoint, 12 December 2026
 
-A remains partial. Account setup and hosted Supabase remain deferred. Keep execution simulated.
-B merged through PR #22. See .agents/handoffs/workspace-finish.md for verification boundaries.
-C started in PR #23. The history and sensitivity update is documented in .agents/handoffs/release-c-history.md. Next verify the production alias, compare the live GEX and signed tape, and inspect the scheduled archive. Physical device testing and sustained observations require field evidence.
-D and E remain separate. No authorization for paid feeds or live orders.
+A | Partial. R01 capture, R02 account isolation and R21 risk, fill and journal acceptance remain open. Hosted Supabase deferred.
+B | Shipped through #22. Physical-device acceptance pending.
+C | #23 and #24 deployed. The #24 production check reconciled 5,495 trades and GEX for 1,044 contracts. Shared history matched all five scopes. See .agents/handoffs/release-c-close.md for the subsequent paper order pins, notification settings, mark checks and sampling update. Keep live rollover, continuous capture and real-device verification open.
+D | Next. R11 to R16 cover footprint, tape, bubbles, CVD, liquidity, visits, JEV, TDI and alerts.
+E | R18 to R20 cover replay, journaling, research and release gates.
+Keep execution simulated. No new paid feeds. The quant research roadmap is independent of these five groups.
 
 ## Grouped scope
 
