@@ -193,6 +193,7 @@ export interface LowerStudyPaneProps {
     onHoverTimeSec?: (timeSec: number | null) => void;
     venueLabel?: string;
     priceAtTimeSec?: (timeSec: number) => number | null;
+    flowPrices?: ReadonlyArray<{ time:number;close:number }>;
     priceBars?: ReadonlyArray<{ time: number; close: number }>;
     onZoomToTimeWindow?: (fromSec: number, toSec: number) => void;
     replayCursorMs?: number | null;
@@ -241,7 +242,7 @@ export default function LowerStudyPane({
     onHoverTimeSec,
     venueLabel = 'Binance Perp',
     priceAtTimeSec,
-    priceBars = [],
+    flowPrices, priceBars = [],
     onZoomToTimeWindow,
     replayCursorMs = null,
 }: LowerStudyPaneProps) {
@@ -530,7 +531,7 @@ export default function LowerStudyPane({
                                                             onChange={(e) =>
                                                                 onStudySettingsChange?.({
                                                                     ...studySettings,
-                                                                    style: { ...studySettings.style, showCallPutBreakdown: e.target.checked },
+                                                                    style: { ...studySettings.style, showCalls:true,showPuts:true,showCallPutBreakdown: e.target.checked },
                                                                 })
                                                             }
                                                         />
@@ -759,7 +760,9 @@ export default function LowerStudyPane({
                             onHoverTimeSec={onHoverTimeSec}
                             venueLabel={venueLabel}
                             priceAtTimeSec={priceAtTimeSec}
-                            priceBars={priceBars}
+                            priceBars={flowPrices}
+                            flowStyle={studySettings.style}
+                            changeFlow={patch=>onStudySettingsChange?.({...studySettings,style:{...studySettings.style,...patch}})}
                             replayCursorMs={replayCursorMs}
                             upColor={studySettings.style.upColor}
                             downColor={studySettings.style.downColor}
@@ -773,7 +776,7 @@ export default function LowerStudyPane({
                                     ...studySettings,
                                     style: {
                                         ...studySettings.style,
-                                        showCallPutBreakdown: !studySettings.style.showCallPutBreakdown,
+                                        showCalls:true,showPuts:true,showCallPutBreakdown: !studySettings.style.showCallPutBreakdown,
                                     },
                                 })
                             }
