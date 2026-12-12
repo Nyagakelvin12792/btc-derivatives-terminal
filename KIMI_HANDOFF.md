@@ -1,3 +1,7 @@
+# Release C options workspace | 12 December 2026
+
+First bundle 613d3117d54017c6a44fd044e6cdc1b82dfe9418. Read .agents/handoffs/release-c-options.md before continuing R07, R08, R09 or R17. Check GitHub and Vercel for the merge and deployed version. Release B landed in PR #22. Supabase remains deferred. Keep execution simulated.
+
 # Release B implementation handoff | 12 December 2026
 
 Release B follow-up 4fa343f on agent/workspace-finish follows merged PRs 14 through 21. See .agents/handoffs/workspace-finish.md for current behavior, checks and limitations. The existing Layout file transfer includes the grid, studies, scales and templates. Two browser contexts passed. Supabase remains deferred. Check GitHub and Vercel for the deployed merge SHA.
