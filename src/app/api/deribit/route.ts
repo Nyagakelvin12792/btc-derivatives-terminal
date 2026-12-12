@@ -44,7 +44,7 @@ export async function GET(request: NextRequest) {
             }),
             {
                 headers: {
-                    'Cache-Control': DERIBIT_RESPONSE_CACHE_CONTROL,
+                    'Cache-Control': expiryParam||dteParam!=='ALL'?'no-store':DERIBIT_RESPONSE_CACHE_CONTROL,
                 },
             }
         );

@@ -55,6 +55,13 @@ describe('Deribit client request caching', () => {
         vi.restoreAllMocks();
     });
 
+    it('refreshes the chain at 08 UTC even within the 15 second cache', async () => {
+        const fetchMock=installDeribitFetchMock();
+        await fetchDeribitOptionChain(new Date('2026-12-12T07:59:59Z'));
+        await fetchDeribitOptionChain(new Date('2026-12-12T08:00:00Z'));
+        expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
+
     it('reuses a fresh option chain without repeating Deribit requests', async () => {
         const fetchMock = installDeribitFetchMock();
 

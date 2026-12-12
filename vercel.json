@@ -1,9 +1,16 @@
 {
-  "regions": ["arn1"],
+  "regions": [
+    "arn1"
+  ],
   "crons": [
     {
       "path": "/api/cron/snapshot-market",
       "schedule": "0 0 * * *"
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "data/options-archive": false
+    }
+  }
 }

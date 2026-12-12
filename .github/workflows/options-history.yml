@@ -1,0 +1,33 @@
+name: Record BTC options rankings
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/options-history.yml', 'scripts/options-history.mjs']
+permissions:
+  contents: write
+concurrency: btc-options-history
+jobs:
+  sample:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Save public derived rankings only
+        run: |
+          set -eu
+          cp scripts/options-history.mjs "$RUNNER_TEMP/sample.mjs"
+          if git ls-remote --exit-code --heads origin refs/heads/data/options-archive; then
+            git fetch --depth=1 origin refs/heads/data/options-archive
+            git switch --detach FETCH_HEAD
+          else
+            git switch --orphan data/options-archive
+          fi
+          node "$RUNNER_TEMP/sample.mjs"
+          git add -- archive
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Save observed BTC rankings [skip ci]'
+          git push origin HEAD:refs/heads/data/options-archive

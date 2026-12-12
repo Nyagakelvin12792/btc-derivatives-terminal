@@ -1,3 +1,7 @@
+# Release C history and model verification | 12 December 2026
+
+Code a3c4a18d7277a7c04239a9dbdc12abefe3252294. Read .agents/handoffs/release-c-history.md first, including the archive schedule, data limitations, tests and rollback. The original PR #23 merged at bd749e5. Keep Supabase deferred and simulation enabled. Confirm the current production commit before reporting field results.
+
 # Release C options workspace | 12 December 2026
 
 First bundle 613d3117d54017c6a44fd044e6cdc1b82dfe9418. Read .agents/handoffs/release-c-options.md before continuing R07, R08, R09 or R17. Check GitHub and Vercel for the merge and deployed version. Release B landed in PR #22. Supabase remains deferred. Keep execution simulated.

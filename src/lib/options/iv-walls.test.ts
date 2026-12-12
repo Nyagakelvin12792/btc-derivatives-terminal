@@ -4,7 +4,6 @@ import {
     analyzeIvWallReactions,
     buildHistoricalDvolCorridor,
     buildIvWallSnapshotFromContract,
-    calibrateHistoricalDvolCorridorToLive,
     detectObservedWallShifts,
     resolveDteHorizonDays,
 } from './iv-walls';
@@ -34,6 +33,8 @@ describe('Black-76 IV Walls & Historical Reaction Tracker (UX21 / M-6)', () => {
         ];
 
         const analysis = analyzeIvWallReactions(bars, snapshots);
+        expect(analyzeIvWallReactions(bars.slice(0,3),snapshots).events).toEqual([]);
+        expect(analysis.events[0]).toMatchObject({touchedAtMs:t0,timestampMs:t0+10800000});
         expect(analysis.totalTests).toBe(1);
         expect(analysis.heldCount).toBe(1);
         expect(analysis.wallHoldRatePct).toBe(100);
@@ -42,9 +43,7 @@ describe('Black-76 IV Walls & Historical Reaction Tracker (UX21 / M-6)', () => {
 
     it('builds Deribit DVOL +-1 sigma historical corridor, detects wall shifts, and skips backward OI projection', () => {
         const day0 = Date.UTC(2026, 10, 20, 0, 0, 0);
-        const dvolCandles = [
-            { timestampMs: day0, close: 50 }, // 50% DVOL
-        ];
+        const dvolCandles = Array.from({length:10},(_,i)=>({timestampMs:day0+i*3600000,close:50}));
         // 10 hourly bars; bar 2 spikes above +1 sigma (~66,000 * (1 + 0.50*sqrt(2/365)) ~ 68,444) and reverts
         const bars = Array.from({ length: 10 }, (_, i) => ({
             time: (day0 + i * 3_600_000) / 1000,
@@ -76,7 +75,7 @@ describe('Black-76 IV Walls & Historical Reaction Tracker (UX21 / M-6)', () => {
         expect(hybrid.reactionsSource).toBe('DVOL_CORRIDOR');
     });
 
-    it('aligns DTE horizons between snapshot and DVOL corridor, calibrates current day to $0.00 delta, and weights ATM IV by true OI', () => {
+    it('aligns DTE horizons between snapshot and DVOL corridor, preserves historical readings, and weights ATM IV by true OI', () => {
         const now = new Date(Date.UTC(2026, 10, 26, 12, 0, 0));
         const contract = buildDemoTerrainDataContract(96_000, now);
 
@@ -95,11 +94,11 @@ describe('Black-76 IV Walls & Historical Reaction Tracker (UX21 / M-6)', () => {
         const expectedRatio = Math.sqrt(14 / 2);
         expect(snap14.expectedMove1SigmaUsd / snapAll.expectedMove1SigmaUsd).toBeCloseTo(expectedRatio, 1);
 
-        // Anchor to today's UTC open and verify calibrated historical DVOL corridor converges to $0.00 on current day
+        // A later live observation must never overwrite historical bars.
         const day0 = Date.UTC(2026, 10, 25, 0, 0, 0);
         const day1 = Date.UTC(2026, 10, 26, 0, 0, 0);
         const todayOpen = 95_200;
-        const liveAnchored = buildIvWallSnapshotFromContract(contract, 'ALL', todayOpen);
+
         const rawBars = [
             { time: day0 / 1000, open: 94_000, high: 94_500, low: 93_500, close: 94_200 },
             { time: day1 / 1000, open: todayOpen, high: 96_200, low: 95_000, close: 96_000 },
@@ -110,10 +109,9 @@ describe('Black-76 IV Walls & Historical Reaction Tracker (UX21 / M-6)', () => {
             { timestampMs: day1, close: 49 },
         ];
         const rawCorridor = buildHistoricalDvolCorridor(rawBars, dvol, 'ALL');
-        const calibrated = calibrateHistoricalDvolCorridorToLive(rawCorridor, liveAnchored, (day1 + 3_600_000));
-        expect(calibrated.at(-1)?.upper1Sigma).toBe(liveAnchored.upper1Sigma);
-        expect(calibrated.at(-1)?.lower1Sigma).toBe(liveAnchored.lower1Sigma);
-
+        expect(rawCorridor.map(x=>x.dvolPct)).toEqual([48,49]);
+        expect(buildHistoricalDvolCorridor(rawBars, dvol.slice(1), 'ALL')).toEqual(rawCorridor.slice(1));
+        expect(buildHistoricalDvolCorridor(rawBars,[...dvol,{timestampMs:day1+3600000,close:88}],'ALL').slice(0,2)).toEqual(rawCorridor);
         // Zero-OI strikes near spot must not dilute weighted ATM IV when OI-bearing strikes exist
         const modifiedContract = structuredClone(contract);
         const firstRow = modifiedContract.surfaceGrid[0];

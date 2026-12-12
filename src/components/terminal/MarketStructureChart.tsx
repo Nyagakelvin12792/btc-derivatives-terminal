@@ -29,7 +29,6 @@ import { JumpToLatestIcon } from '../icons/TerminalIcons';
 import { computeMultiBandAvwapFromPrefixSums } from '../../lib/indicators/avwap-prefix-sums';
 import {
     buildIvWallSnapshotFromContract,
-    calibrateHistoricalDvolCorridorToLive,
     type HistoricalDvolPoint,
     type IvWallHistoricalAnalysisV1,
     type IvWallShiftEventV1,
@@ -709,7 +708,7 @@ export default function MarketStructureChart({
     const setTpoLocalRange = setTpoRange;
     const [avwapSettings, setAvwapSettings] = useState<AvwapSettings>(() => loadPersistedAvwapSettings());
     const [ivHistory, setIvHistory] = useState<{
-        snapshots: IvWallSnapshotV1[];
+        observedWalls: Pick<IvWallSnapshotV1,'timestampMs'|'callIvWall'|'putIvWall'>[];
         reactions: IvWallHistoricalAnalysisV1;
         dvolCorridor?: HistoricalDvolPoint[];
         wallShifts?: IvWallShiftEventV1[];
@@ -1229,6 +1228,7 @@ export default function MarketStructureChart({
                 .then((r) => (r.ok ? r.json() : null))
                 .then((json: {
                     snapshots?: IvWallSnapshotV1[];
+                    observedWalls?: Pick<IvWallSnapshotV1,'timestampMs'|'callIvWall'|'putIvWall'>[];
                     reactions?: IvWallHistoricalAnalysisV1;
                     dvolCorridor?: HistoricalDvolPoint[];
                     wallShifts?: IvWallShiftEventV1[];
@@ -1236,7 +1236,7 @@ export default function MarketStructureChart({
                     if (!active) return;
                     if (json?.snapshots) {
                         setIvHistory({
-                            snapshots: json.snapshots,
+                            observedWalls: json.observedWalls ?? json.snapshots.filter(s=>s.source==='DERIBIT_LIVE'),
                             reactions: json.reactions ?? { events: [], totalTests: 0, heldCount: 0, wallHoldRatePct: 0 },
                             dvolCorridor: json.dvolCorridor ?? [],
                             wallShifts: json.wallShifts ?? [],
@@ -2230,8 +2230,8 @@ export default function MarketStructureChart({
             lines.push(candles.createPriceLine({ price: ivWallSnapshot.lower1Sigma, color: 'rgba(56, 189, 248, 0.55)', lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: '-1σ EM' }));
         } else {
             if (chartLayers.walls) {
-                lines.push(candles.createPriceLine({ price: callWall, color: '#2fd8af', lineWidth: 2, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: 'CALL WALL' }));
-                lines.push(candles.createPriceLine({ price: putWall, color: '#f05c73', lineWidth: 2, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: 'PUT WALL' }));
+                lines.push(candles.createPriceLine({ price: callWall, color: '#2fd8af', lineWidth: 2, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: 'CALL GEX · OI −8h' }));
+                lines.push(candles.createPriceLine({ price: putWall, color: '#f05c73', lineWidth: 2, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: 'PUT GEX · OI −8h' }));
             }
             if (chartLayers.secondaryWalls) secondaryLevels.forEach((level) => lines.push(candles.createPriceLine({
                 price: level.price, color: 'rgba(180, 192, 209, 0.7)', lineWidth: 1,
@@ -2601,35 +2601,10 @@ export default function MarketStructureChart({
             return;
         }
 
-        const lastBarRaw = Number(currentBars[currentBars.length - 1].time);
-        const latestBarMs = lastBarRaw > 1e11 ? lastBarRaw : lastBarRaw * 1000;
-        const mergedSnapsByHour = new Map<number, IvWallSnapshotV1>();
-        for (const s of ivHistory.snapshots ?? []) {
-            mergedSnapsByHour.set(Math.floor(s.timestampMs / 3_600_000), s);
-        }
-        const anchoredLiveSnap: IvWallSnapshotV1 = {
-            ...ivWallSnapshot,
-            timestampMs: Math.min(ivWallSnapshot.timestampMs, latestBarMs),
-        };
-        mergedSnapsByHour.set(Math.floor(anchoredLiveSnap.timestampMs / 3_600_000), anchoredLiveSnap);
-        const MAX_SNAPSHOT_STALENESS_MS = 12 * 3_600_000;
-        const allSnaps = [...mergedSnapsByHour.values()].sort((a, b) => a.timestampMs - b.timestampMs);
-        // Keep only the contiguous trailing snapshot chain from live backward so multi-day recording gaps do not stretch stale walls.
-        const contiguousSnaps: IvWallSnapshotV1[] = [];
-        for (let i = allSnaps.length - 1; i >= 0; i--) {
-            const snap = allSnaps[i];
-            if (contiguousSnaps.length === 0) {
-                if (latestBarMs - snap.timestampMs <= MAX_SNAPSHOT_STALENESS_MS) {
-                    contiguousSnaps.unshift(snap);
-                }
-                continue;
-            }
-            if (contiguousSnaps[0].timestampMs - snap.timestampMs > MAX_SNAPSHOT_STALENESS_MS) break;
-            contiguousSnaps.unshift(snap);
-        }
-
-        const callPts: Array<{ time: DemoMarketBar['time']; value: number }> = [];
-        const putPts: Array<{ time: DemoMarketBar['time']; value: number }> = [];
+        const contiguousSnaps = [...ivHistory.observedWalls]
+            .sort((a,b)=>a.timestampMs-b.timestampMs);
+        const callPts: Array<{ time: DemoMarketBar['time']; value: number } | { time: DemoMarketBar['time'] }> = [];
+        const putPts: Array<{ time: DemoMarketBar['time']; value: number } | { time: DemoMarketBar['time'] }> = [];
 
         if (contiguousSnaps.length > 0) {
             const firstSnapMs = contiguousSnaps[0].timestampMs;
@@ -2640,7 +2615,11 @@ export default function MarketStructureChart({
                 if (barMs < firstSnapMs) continue; // Strict forward projection only
                 while (sIdx + 1 < contiguousSnaps.length && contiguousSnaps[sIdx + 1].timestampMs <= barMs) sIdx++;
                 const active = contiguousSnaps[sIdx];
-                if (!active) continue;
+                if (!active || barMs - active.timestampMs > 90 * 60000) {
+                    callPts.push({time:bar.time});
+                    putPts.push({time:bar.time});
+                    continue;
+                }
                 if (active.callIvWall > 0) callPts.push({ time: bar.time, value: active.callIvWall });
                 if (active.putIvWall > 0) putPts.push({ time: bar.time, value: active.putIvWall });
             }
@@ -2648,13 +2627,9 @@ export default function MarketStructureChart({
         callSeries.setData(callPts);
         putSeries.setData(putPts);
 
-        const corridor = calibrateHistoricalDvolCorridorToLive(
-            [...(ivHistory.dvolCorridor ?? [])].sort((a, b) => a.timestampMs - b.timestampMs),
-            ivWallSnapshot,
-            latestBarMs,
-        );
-        const dvolUpPts: Array<{ time: DemoMarketBar['time']; value: number }> = [];
-        const dvolLowPts: Array<{ time: DemoMarketBar['time']; value: number }> = [];
+        const corridor = [...(ivHistory.dvolCorridor ?? [])].sort((a,b)=>a.timestampMs-b.timestampMs);
+        const dvolUpPts: Array<{ time: DemoMarketBar['time']; value: number } | { time: DemoMarketBar['time'] }> = [];
+        const dvolLowPts: Array<{ time: DemoMarketBar['time']; value: number } | { time: DemoMarketBar['time'] }> = [];
         if (corridor.length > 0) {
             const firstDvolMs = corridor[0].timestampMs;
             let dIdx = 0;
@@ -2664,7 +2639,11 @@ export default function MarketStructureChart({
                 if (barMs < firstDvolMs) continue;
                 while (dIdx + 1 < corridor.length && corridor[dIdx + 1].timestampMs <= barMs) dIdx++;
                 const pt = corridor[dIdx];
-                if (!pt) continue;
+                if (!pt || barMs - pt.timestampMs >= 3600000) {
+                    dvolUpPts.push({time:bar.time});
+                    dvolLowPts.push({time:bar.time});
+                    continue;
+                }
                 if (pt.upper1Sigma > 0) dvolUpPts.push({ time: bar.time, value: pt.upper1Sigma });
                 if (pt.lower1Sigma > 0) dvolLowPts.push({ time: bar.time, value: pt.lower1Sigma });
             }
@@ -2707,9 +2686,9 @@ export default function MarketStructureChart({
         if ((showHistoricalIvWalls || ivWallsOnlyMode) && ivHistory) {
             const shifts = (ivHistory.wallShifts ?? []).slice(-6);
             for (const sh of shifts) {
-                const sec = Math.floor(sh.timestampMs / 1000);
-                if (sec < firstTime - 86_400 || sec > lastTime + 86_400) continue;
-                const nearest = currentBars[nearestBarIndex(currentBars, sec)];
+                const sec = Math.ceil(sh.timestampMs / 1000);
+                if (sec < firstTime || sec > lastTime) continue;
+                const nearest = currentBars.find(bar=>Number(bar.time)>=sec);
                 if (!nearest) continue;
                 const upShift = sh.deltaStrike > 0;
                 const wallShort = sh.wallType === 'CALL_IV_WALL' ? 'C-WALL' : 'P-WALL';
@@ -2724,9 +2703,9 @@ export default function MarketStructureChart({
 
             const recentEvents = (ivHistory.reactions?.events ?? []).slice(-12);
             for (const ev of recentEvents) {
-                const sec = Math.floor(ev.timestampMs / 1000);
-                if (sec < firstTime - 86_400 || sec > lastTime + 86_400) continue;
-                const nearest = currentBars[nearestBarIndex(currentBars, sec)];
+                const sec = Math.ceil(ev.timestampMs / 1000);
+                if (sec < firstTime || sec > lastTime) continue;
+                const nearest = currentBars.find(bar=>Number(bar.time)>=sec);
                 if (!nearest) continue;
                 const isCall = ev.wallType === 'CALL_IV_WALL';
                 const shortLabel =
@@ -5123,8 +5102,8 @@ export default function MarketStructureChart({
                     <div ref={gammaBottomRef} className={cn('absolute inset-x-0 bottom-0 border-t border-rose-400/20 bg-rose-400/[0.035]', !positiveGamma && 'bg-rose-400/[0.07]')} style={{ top: Math.max(0, overlayLayout.flipY) }}><span className="absolute bottom-8 left-3 rounded border border-rose-400/20 bg-[#140a0e]/90 px-2 py-1 text-[10px] font-bold text-rose-300">{localPinActive ? 'NEGATIVE GAMMA · LOCAL PIN' : 'MODEL · NEGATIVE GAMMA'}</span></div>
                 </div>}
 
-                {!hideChartTools && !ivWallsOnlyMode && chartLayers.walls && overlayLayout.callY !== null && <div ref={callWallBannerRef} className="pointer-events-none absolute inset-x-0 z-20 h-2 -translate-y-1/2 border-y border-emerald-300/35 bg-emerald-400/15" style={{ top: overlayLayout.callY }}><span className="absolute right-16 -top-5 rounded bg-[#07130f]/95 px-2 py-0.5 text-[9px] font-bold text-emerald-300">CALL WALL {money(callWall)} · {dteFilter}</span></div>}
-                {!hideChartTools && !ivWallsOnlyMode && chartLayers.walls && overlayLayout.putY !== null && <div ref={putWallBannerRef} className="pointer-events-none absolute inset-x-0 z-20 h-2 -translate-y-1/2 border-y border-rose-300/35 bg-rose-400/15" style={{ top: overlayLayout.putY }}><span className="absolute right-16 top-2 rounded bg-[#160a0f]/95 px-2 py-0.5 text-[9px] font-bold text-rose-300">PUT WALL {money(putWall)} · {dteFilter}</span></div>}
+                {!hideChartTools && !ivWallsOnlyMode && chartLayers.walls && overlayLayout.callY !== null && <div ref={callWallBannerRef} className="pointer-events-none absolute inset-x-0 z-20 h-2 -translate-y-1/2 border-y border-emerald-300/35 bg-emerald-400/15" style={{ top: overlayLayout.callY }}><span className="absolute right-16 -top-5 rounded bg-[#07130f]/95 px-2 py-0.5 text-[9px] font-bold text-emerald-300">CALL GEX {money(callWall)} · {dteFilter} · OI −8h</span></div>}
+                {!hideChartTools && !ivWallsOnlyMode && chartLayers.walls && overlayLayout.putY !== null && <div ref={putWallBannerRef} className="pointer-events-none absolute inset-x-0 z-20 h-2 -translate-y-1/2 border-y border-rose-300/35 bg-rose-400/15" style={{ top: overlayLayout.putY }}><span className="absolute right-16 top-2 rounded bg-[#160a0f]/95 px-2 py-0.5 text-[9px] font-bold text-rose-300">PUT GEX {money(putWall)} · {dteFilter} · OI −8h</span></div>}
                 {!hideChartTools && !ivWallsOnlyMode && chartLayers.secondaryWalls && overlayLayout.secondaryRows.map((level) => <div key={`${level.price}-${level.dte}`} className="pointer-events-none absolute inset-x-0 z-20 border-t border-dashed border-zinc-400/45" style={{ top: level.y }}><span className="absolute right-16 -top-4 text-[8px] font-semibold text-zinc-400">{money(level.price)} · {level.dte}D</span></div>)}
                 {!hideChartTools && !ivWallsOnlyMode && chartLayers.maxPain && overlayLayout.maxPainY !== null && <div ref={maxPainBannerRef} className="pointer-events-none absolute inset-x-0 z-20 border-t border-dotted border-zinc-300/45" style={{ top: overlayLayout.maxPainY }}><span className="absolute left-[52%] -top-4 text-[8px] font-semibold text-zinc-300">MAX PAIN {money(maxPain)}</span></div>}
 
