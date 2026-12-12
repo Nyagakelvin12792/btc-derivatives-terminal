@@ -33,6 +33,7 @@ interface DeribitChainCacheEntry {
 }
 
 let chainCache: DeribitChainCacheEntry | null = null;
+let chainEpoch = -1;
 let inFlightChain: Promise<NormalizedDeribitChain> | null = null;
 
 function requestSignal(): AbortSignal | undefined {
@@ -48,9 +49,7 @@ async function fetchJson(url: string): Promise<unknown> {
         headers: {
             accept: 'application/json',
         },
-        next: {
-            revalidate: REVALIDATE_SECONDS,
-        },
+        cache:'no-store',
         signal: requestSignal(),
     } satisfies NextFetchInit);
 
@@ -72,6 +71,8 @@ async function fetchJson(url: string): Promise<unknown> {
 
 export async function fetchDeribitOptionChain(now: Date): Promise<NormalizedDeribitChain> {
     const requestTimeMs = Date.now();
+    const epoch = Math.floor((+now-8*3600000)/86400000);
+    if(epoch!==chainEpoch){chainEpoch=epoch; chainCache=null; inFlightChain=null;}
     if (chainCache && chainCache.expiresAtMs > requestTimeMs) {
         return chainCache.chain;
     }
@@ -80,14 +81,14 @@ export async function fetchDeribitOptionChain(now: Date): Promise<NormalizedDeri
 
     inFlightChain = fetchFreshDeribitOptionChain(now)
         .then((chain) => {
-            chainCache = {
+            if(epoch===chainEpoch) chainCache = {
                 chain,
                 expiresAtMs: requestTimeMs + CHAIN_CACHE_TTL_MS,
             };
             return chain;
         })
         .finally(() => {
-            inFlightChain = null;
+            if(epoch===chainEpoch) inFlightChain = null;
         });
 
     return inFlightChain;
@@ -165,7 +166,7 @@ export async function fetchDeribitDvolHistory(
     resolutionSeconds = 3600,
     nowMs = Date.now(),
 ): Promise<DeribitDvolCandle[]> {
-    const safeHours = Math.max(12, Math.min(720, Math.round(hours)));
+    const safeHours = Math.max(12, Math.min(resolutionSeconds === 86400 ? 367*24 : 720, Math.round(hours)));
     const cacheKey = `${safeHours}:${resolutionSeconds}`;
     const cached = dvolHistoryCache.get(cacheKey);
     if (cached && cached.expiresAtMs > nowMs && cached.candles.length > 0) {
@@ -173,7 +174,7 @@ export async function fetchDeribitDvolHistory(
     }
 
     const startMs = nowMs - safeHours * 3_600_000;
-    const url = `${DERIBIT_BASE_URL}/get_volatility_index_data?currency=BTC&start_timestamp=${startMs}&end_timestamp=${nowMs}&resolution=${resolutionSeconds}`;
+    const url = `${DERIBIT_BASE_URL}/get_volatility_index_data?currency=BTC&start_timestamp=${startMs}&end_timestamp=${nowMs}&resolution=${resolutionSeconds===86400?"1D":resolutionSeconds}`;
 
     const parsePayload = (payload: { result?: { data?: unknown } } | null): DeribitDvolCandle[] => {
         const rawRows = Array.isArray(payload?.result?.data) ? payload.result.data : [];

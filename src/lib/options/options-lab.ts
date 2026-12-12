@@ -97,13 +97,24 @@ export function optionsLab(rows: Exposure[], spot: number, asOf: number) {
         terms,
         call: side('call'),
         put: side('put'),
+        factors: rows
+            .filter(({ option: o }) => o.tte > 0 && o.ivDecimal > 0)
+            .map(({ option: o }) => [
+                o.strike,
+                Number(o.type === 'put'),
+                +o.expiryDate,
+                o.openInterest,
+                o.ivDecimal,
+                (o.underlyingPrice ?? spot) / spot,
+                o.tte,
+            ]),
         interest: ladder.map((r) => [r.strike, round(r.call), round(r.put)]),
         stress: [stress(0.99, 0, 0), stress(1.01, 0, 0), stress(1, 0.05, 0), stress(1, 0, 1)],
         spotFallback: rows.filter((r) => !r.option.underlyingPrice).length,
     };
 }
 export type Lab = ReturnType<typeof optionsLab>;
-export type Observation = ReturnType<typeof observe>;
+export type Observation = ReturnType<typeof observe> & { evidence?: import('./wall-history').Evidence };
 export function observe(lab: Lab, expiry: string) {
     const term = lab.terms.find((t) => t.expiry === expiry);
     return {

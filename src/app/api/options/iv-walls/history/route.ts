@@ -1,3 +1,4 @@
+import { recentWalls } from '@/lib/options/shared-history.server';
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchBinanceHistoryPage } from '../../../../../lib/binance/client.server';
 import {
@@ -15,9 +16,7 @@ import {
     analyzeIvWallReactions,
     buildHistoricalDvolCorridor,
     buildIvWallSnapshotFromContract,
-    calibrateHistoricalDvolCorridorToLive,
     detectObservedWallShifts,
-    type IvWallSnapshotV1,
 } from '../../../../../lib/options/iv-walls';
 import { queryIvWallSnapshots, upsertIvWallSnapshots } from '../../../../../lib/supabase/client.server';
 import { buildDemoTerrainDataContract, buildTerrainDataContract } from '../../../../../lib/terrain/engine';
@@ -89,42 +88,53 @@ export async function GET(request: NextRequest) {
     let pending = ivHistoryInFlight.get(cacheKey);
     if (!pending) {
         pending = (async () => {
-            const [{ rows: storedRows, source: storageSource }, liveContract, klines, dvolCandles] = await Promise.all([
-                queryIvWallSnapshots(dteParam, limit),
-                buildLiveOrFallbackContract(dteParam, now),
-                fetchBinanceHistoryPage('1h', Math.min(240, limit + 24)).catch(() => null),
-                fetchDeribitDvolHistory(Math.min(720, Math.max(48, limit)), 3600, now.getTime()).catch(() => []),
-            ]);
+            const [{ rows: storedRows, source: storageSource }, liveContract, klines, dvolCandles, shared] =
+                await Promise.all([
+                    queryIvWallSnapshots(dteParam, limit),
+                    buildLiveOrFallbackContract(dteParam, now),
+                    fetchBinanceHistoryPage('1h', Math.min(240, limit + 24)).catch(() => null),
+                    fetchDeribitDvolHistory(Math.min(720, Math.max(48, limit)), 3600, now.getTime()).catch(() => []),
+                    recentWalls(+now, limit, dteParam),
+                ]);
 
             const candles = klines?.candles ?? [];
             const todayUtcOpen = extractLatestUtcDayOpen(candles);
             const current = buildIvWallSnapshotFromContract(liveContract, dteParam, todayUtcOpen);
 
-            if (current.source === 'DERIBIT_LIVE') {
+            const slot = (ms: number) => Math.floor(ms / 3_600_000);
+            if (
+                current.source === 'DERIBIT_LIVE' &&
+                !storedRows.some((r) => slot(r.timestampMs) === slot(current.timestampMs))
+            ) {
                 await upsertIvWallSnapshots([current]);
             }
 
-            const mergedByHour = new Map<number, IvWallSnapshotV1>();
-            for (const row of storedRows) {
-                mergedByHour.set(Math.floor(row.timestampMs / 3_600_000), row);
-            }
-            mergedByHour.set(Math.floor(current.timestampMs / 3_600_000), current);
-
-            const snapshots = [...mergedByHour.values()]
+            const snapshots = [...storedRows, current]
+                .filter((row) => row.source === 'DERIBIT_LIVE' && row.timestampMs <= +now)
                 .sort((a, b) => a.timestampMs - b.timestampMs)
+                .filter((row, i, all) => i === 0 || slot(row.timestampMs) !== slot(all[i - 1].timestampMs))
                 .slice(-limit);
-
-            const latestBarRaw = candles.length > 0 ? candles[candles.length - 1].time : undefined;
-            const latestBarMs = latestBarRaw !== undefined ? (latestBarRaw > 1e11 ? latestBarRaw : latestBarRaw * 1000) : undefined;
-            const rawCorridor = buildHistoricalDvolCorridor(candles, dvolCandles, dteParam);
-            const dvolCorridor = calibrateHistoricalDvolCorridorToLive(rawCorridor, current, latestBarMs);
-            const wallShifts = detectObservedWallShifts(snapshots);
-            const reactions = analyzeIvWallReactions(candles, snapshots, dvolCorridor);
+            // Deribit labels hourly DVOL by open time. Its close is only known one hour later.
+            const dvolCorridor = buildHistoricalDvolCorridor(
+                candles,
+                dvolCandles.map((x) => ({ ...x, timestampMs: x.timestampMs + 3600000 })),
+                dteParam,
+            );
+            const observations = [...snapshots, ...shared]
+                .sort((a, b) => a.timestampMs - b.timestampMs)
+                .filter((r, i, all) => !i || r.timestampMs !== all[i - 1].timestampMs);
+            const wallShifts = detectObservedWallShifts(observations);
+            const reactions = analyzeIvWallReactions(candles, observations, dvolCorridor);
 
             return {
                 dteBucket: dteParam,
                 current,
                 snapshots,
+                observedWalls: observations.map(({ timestampMs, callIvWall, putIvWall }) => ({
+                    timestampMs,
+                    callIvWall,
+                    putIvWall,
+                })),
                 reactions,
                 dvolCorridor,
                 wallShifts,

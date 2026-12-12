@@ -107,7 +107,7 @@ function recordMemoryIvSnapshots(snapshots: readonly IvWallSnapshotV1[]): void {
         const hourKey = Math.floor(snap.timestampMs / 3_600_000);
         const existingIndex = list.findIndex((item) => Math.floor(item.timestampMs / 3_600_000) === hourKey);
         if (existingIndex >= 0) {
-            list[existingIndex] = snap;
+            if (snap.timestampMs < list[existingIndex].timestampMs) list[existingIndex] = snap;
         } else {
             list.push(snap);
             list.sort((a, b) => a.timestampMs - b.timestampMs);
@@ -150,7 +150,10 @@ export async function queryIvWallSnapshots(
                 const dbRows = (payload as SupabaseIvWallDbRow[]).map(mapDbRowToSnapshot);
                 const mergedByHour = new Map<number, IvWallSnapshotV1>();
                 for (const r of dbRows) mergedByHour.set(Math.floor(r.timestampMs / 3_600_000), r);
-                for (const r of memRows) mergedByHour.set(Math.floor(r.timestampMs / 3_600_000), r);
+                for (const r of memRows) {
+                    const slot = Math.floor(r.timestampMs / 3_600_000);
+                    if ((mergedByHour.get(slot)?.timestampMs ?? Infinity) > r.timestampMs) mergedByHour.set(slot,r);
+                }
                 const sorted = [...mergedByHour.values()]
                     .sort((a, b) => a.timestampMs - b.timestampMs)
                     .slice(-safeLimit);
@@ -177,9 +180,9 @@ export async function upsertIvWallSnapshots(
     }
 
     const dbPayload = snapshots.map((s) => {
-        const truncatedHourIso = new Date(Math.floor(s.timestampMs / 3_600_000) * 3_600_000).toISOString();
+        const capturedAt = new Date(s.timestampMs).toISOString();
         return {
-            captured_at: truncatedHourIso,
+            captured_at: capturedAt,
             dte_bucket: s.dteBucket,
             spot_price: s.spotPrice,
             atm_iv: s.atmIvPct,

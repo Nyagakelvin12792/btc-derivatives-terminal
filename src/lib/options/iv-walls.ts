@@ -30,6 +30,7 @@ export interface IvWallSnapshotV1 {
 export type IvWallReactionType = 'BOUNCE' | 'SWEEP_RECLAIM' | 'BREAKOUT_CLOSE';
 
 export interface IvWallReactionEventV1 {
+    touchedAtMs?:number;
     timestampMs: number;
     wallType: 'CALL_IV_WALL' | 'PUT_IV_WALL';
     wallStrike: number;
@@ -240,6 +241,7 @@ export function buildHistoricalDvolCorridor(
         while (dIdx + 1 < sortedDvol.length && sortedDvol[dIdx + 1].timestampMs <= barMs) {
             dIdx++;
         }
+        if(sortedDvol[dIdx].timestampMs > barMs || barMs-sortedDvol[dIdx].timestampMs>=3600000) continue;
         const dvolPct = sortedDvol[dIdx].close;
         const expectedMove = dailyOpenAnchor * (dvolPct / 100) * sqrtTimeFactor;
 
@@ -255,64 +257,6 @@ export function buildHistoricalDvolCorridor(
 
     return corridor;
 }
-
-/**
- * Calibrates a 30D historical Deribit DVOL +-1 sigma corridor onto the active DTE bucket's
- * term-structure IV regime and locks the current UTC day's corridor boundaries identically
- * to the live `upper1Sigma` / `lower1Sigma` levels so historical and current IV lines converge.
- */
-export function calibrateHistoricalDvolCorridorToLive(
-    corridor: readonly HistoricalDvolPoint[],
-    liveSnapshot: Pick<IvWallSnapshotV1, 'atmIvPct' | 'upper1Sigma' | 'lower1Sigma' | 'spotPrice' | 'dteBucket'>,
-    latestBarMs?: number,
-): HistoricalDvolPoint[] {
-    if (corridor.length === 0) return [];
-    const latestDvol = corridor[corridor.length - 1]?.dvolPct ?? 0;
-    const rawRatio = latestDvol > 0 && liveSnapshot.atmIvPct > 0 ? liveSnapshot.atmIvPct / latestDvol : 1;
-    const volRatio = Math.min(2.0, Math.max(0.5, rawRatio));
-
-    const targetTs = latestBarMs && Number.isFinite(latestBarMs)
-        ? latestBarMs
-        : corridor[corridor.length - 1].timestampMs;
-    const dtCurrent = new Date(targetTs);
-    const currentDayKey = `${dtCurrent.getUTCFullYear()}-${dtCurrent.getUTCMonth()}-${dtCurrent.getUTCDate()}`;
-
-    const calibrated: HistoricalDvolPoint[] = corridor.map((pt) => {
-        const dt = new Date(pt.timestampMs);
-        const dayKey = `${dt.getUTCFullYear()}-${dt.getUTCMonth()}-${dt.getUTCDate()}`;
-        if (dayKey === currentDayKey) {
-            return {
-                ...pt,
-                dvolPct: Number((pt.dvolPct * volRatio).toFixed(2)),
-                upper1Sigma: liveSnapshot.upper1Sigma,
-                lower1Sigma: liveSnapshot.lower1Sigma,
-            };
-        }
-        const rawEm = Math.max(0, pt.upper1Sigma - pt.referenceSpot);
-        const scaledEm = rawEm * volRatio;
-        return {
-            ...pt,
-            dvolPct: Number((pt.dvolPct * volRatio).toFixed(2)),
-            upper1Sigma: Number((pt.referenceSpot + scaledEm).toFixed(2)),
-            lower1Sigma: Number((pt.referenceSpot - scaledEm).toFixed(2)),
-        };
-    });
-
-    const lastPt = calibrated[calibrated.length - 1];
-    if (latestBarMs && Number.isFinite(latestBarMs) && lastPt && latestBarMs > lastPt.timestampMs) {
-        calibrated.push({
-            timestampMs: latestBarMs,
-            dvolPct: Number((liveSnapshot.atmIvPct || lastPt.dvolPct).toFixed(2)),
-            referenceSpot: lastPt.referenceSpot,
-            upper1Sigma: liveSnapshot.upper1Sigma,
-            lower1Sigma: liveSnapshot.lower1Sigma,
-            horizonDays: lastPt.horizonDays,
-        });
-    }
-
-    return calibrated;
-}
-
 /**
  * Detects discrete Call/Put OI wall strike migrations across recorded snapshots.
  */
@@ -391,13 +335,17 @@ export function analyzeIvWallReactions(
     let dvolIdx = 0;
     let lastCallEventBar = -10;
     let lastPutEventBar = -10;
-    const MAX_OBSERVED_SNAPSHOT_STALENESS_MS = 12 * 3_600_000;
+    const MAX_OBSERVED_SNAPSHOT_STALENESS_MS = 90 * 60_000;
     const MIN_EVENT_COOLDOWN_BARS = 6;
 
     for (let i = 0; i < bars.length - 2; i++) {
         const bar = bars[i];
         const barMs = bar.time > 1e11 ? bar.time : bar.time * 1000;
         const nextClose = bars[i + 2].close;
+        // Outcome is first knowable at the open of the following bar.
+        const confirmation=bars[i+3]?.time;
+        if(confirmation==null) continue;
+        const confirmedMs=confirmation>1e11?confirmation:confirmation*1000;
 
         while (snapIdx + 1 < sortedSnaps.length && sortedSnaps[snapIdx + 1].timestampMs <= barMs) {
             snapIdx++;
@@ -413,10 +361,10 @@ export function analyzeIvWallReactions(
             dvolIdx++;
         }
         const activeDvol = sortedDvol[dvolIdx];
-        const hasDvolForBar = Boolean(activeDvol && activeDvol.timestampMs <= barMs);
+        const hasDvolForBar = Boolean(activeDvol && activeDvol.timestampMs <= barMs && barMs-activeDvol.timestampMs<3600000);
 
         if (hasObservedSnapForBar && activeSnap) {
-            if (activeSnap.callIvWall > 0 && bar.high >= activeSnap.callIvWall * 0.999 && i - lastCallEventBar >= MIN_EVENT_COOLDOWN_BARS) {
+            if (activeSnap.callIvWall > 0 && bar.low <= activeSnap.callIvWall * 1.001 && bar.high >= activeSnap.callIvWall * 0.999 && i - lastCallEventBar >= MIN_EVENT_COOLDOWN_BARS) {
                 const held = bar.close < activeSnap.callIvWall && nextClose <= activeSnap.callIvWall;
                 const swept = bar.high > activeSnap.callIvWall && bar.close < activeSnap.callIvWall;
                 const reaction: IvWallReactionType = held
@@ -431,14 +379,15 @@ export function analyzeIvWallReactions(
                 observedTests++;
                 lastCallEventBar = i;
                 events.push({
-                    timestampMs: barMs,
+                    timestampMs: confirmedMs,
+                    touchedAtMs: barMs,
                     wallType: 'CALL_IV_WALL',
                     wallStrike: activeSnap.callIvWall,
                     reaction,
                     movePct: Number((((nextClose - activeSnap.callIvWall) / activeSnap.callIvWall) * 100).toFixed(2)),
                     source: 'OBSERVED_OI',
                 });
-            } else if (activeSnap.putIvWall > 0 && bar.low <= activeSnap.putIvWall * 1.001 && i - lastPutEventBar >= MIN_EVENT_COOLDOWN_BARS) {
+            } else if (activeSnap.putIvWall > 0 && bar.high >= activeSnap.putIvWall * 0.999 && bar.low <= activeSnap.putIvWall * 1.001 && i - lastPutEventBar >= MIN_EVENT_COOLDOWN_BARS) {
                 const held = bar.close > activeSnap.putIvWall && nextClose >= activeSnap.putIvWall;
                 const swept = bar.low < activeSnap.putIvWall && bar.close > activeSnap.putIvWall;
                 const reaction: IvWallReactionType = held
@@ -453,7 +402,8 @@ export function analyzeIvWallReactions(
                 observedTests++;
                 lastPutEventBar = i;
                 events.push({
-                    timestampMs: barMs,
+                    timestampMs: confirmedMs,
+                    touchedAtMs: barMs,
                     wallType: 'PUT_IV_WALL',
                     wallStrike: activeSnap.putIvWall,
                     reaction,
@@ -462,7 +412,7 @@ export function analyzeIvWallReactions(
                 });
             }
         } else if (hasDvolForBar && activeDvol) {
-            if (activeDvol.upper1Sigma > 0 && bar.high >= activeDvol.upper1Sigma * 0.9985 && i - lastCallEventBar >= MIN_EVENT_COOLDOWN_BARS) {
+            if (activeDvol.upper1Sigma > 0 && bar.low <= activeDvol.upper1Sigma * 1.001 && bar.high >= activeDvol.upper1Sigma * 0.9985 && i - lastCallEventBar >= MIN_EVENT_COOLDOWN_BARS) {
                 const held = bar.close < activeDvol.upper1Sigma && nextClose <= activeDvol.upper1Sigma;
                 const swept = bar.high > activeDvol.upper1Sigma && bar.close < activeDvol.upper1Sigma;
                 const reaction: IvWallReactionType = held
@@ -477,14 +427,15 @@ export function analyzeIvWallReactions(
                 dvolTests++;
                 lastCallEventBar = i;
                 events.push({
-                    timestampMs: barMs,
+                    timestampMs: confirmedMs,
+                    touchedAtMs: barMs,
                     wallType: 'CALL_IV_WALL',
                     wallStrike: activeDvol.upper1Sigma,
                     reaction,
                     movePct: Number((((nextClose - activeDvol.upper1Sigma) / activeDvol.upper1Sigma) * 100).toFixed(2)),
                     source: 'DVOL_CORRIDOR',
                 });
-            } else if (activeDvol.lower1Sigma > 0 && bar.low <= activeDvol.lower1Sigma * 1.0015 && i - lastPutEventBar >= MIN_EVENT_COOLDOWN_BARS) {
+            } else if (activeDvol.lower1Sigma > 0 && bar.high >= activeDvol.lower1Sigma * 0.999 && bar.low <= activeDvol.lower1Sigma * 1.0015 && i - lastPutEventBar >= MIN_EVENT_COOLDOWN_BARS) {
                 const held = bar.close > activeDvol.lower1Sigma && nextClose >= activeDvol.lower1Sigma;
                 const swept = bar.low < activeDvol.lower1Sigma && bar.close > activeDvol.lower1Sigma;
                 const reaction: IvWallReactionType = held
@@ -499,7 +450,8 @@ export function analyzeIvWallReactions(
                 dvolTests++;
                 lastPutEventBar = i;
                 events.push({
-                    timestampMs: barMs,
+                    timestampMs: confirmedMs,
+                    touchedAtMs: barMs,
                     wallType: 'PUT_IV_WALL',
                     wallStrike: activeDvol.lower1Sigma,
                     reaction,

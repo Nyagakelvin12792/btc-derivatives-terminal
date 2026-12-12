@@ -112,7 +112,7 @@ export async function GET(request: NextRequest) {
             wallLevels: chainResult && allowedExpiries?.size ? summary.wallLevels : [],
         },
         {
-            headers: { 'Cache-Control': CACHE_CONTROL },
+            headers: { 'Cache-Control': exactExpiry||dteParam!=='ALL'?'no-store':CACHE_CONTROL },
         },
     );
 }

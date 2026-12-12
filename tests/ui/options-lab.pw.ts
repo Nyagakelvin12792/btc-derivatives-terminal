@@ -30,7 +30,16 @@ test('Deribit evidence, competing strikes, observed migration and reload', async
                 json: {
                     dteBucket: url.searchParams.get('dte'),
                     tradeCount: 3,
-                    series: [],
+                    requestedEndMs: anchor,
+                    coveredFromMs: anchor - 600000,
+                    series: Array.from({ length: 10 }, (_, i) => ({
+                        timestampMs: anchor - (9 - i) * 60000,
+                        callDriftUsd: 2 * i,
+                        putDriftUsd: i,
+                        netDriftUsd: i,
+                        tradeCount: 1,
+                        spotPrice: 53000,
+                    })),
                     wallLevels: [],
                     recentPrints: [],
                     fetchedAt: new Date().toISOString(),
@@ -71,7 +80,32 @@ test('Deribit evidence, competing strikes, observed migration and reload', async
     await page.reload();
     await open();
     await expect(panel).toContainText('50,000 → 52,000');
+    await expect(panel.getByText(/Why the gap changed/).first()).toBeVisible();
     await panel.getByLabel('Wall observation').selectOption({ index: 1 });
     await expect(panel).not.toContainText('50,000 → 52,000');
+    await panel.getByRole('button', { name: 'Archive' }).click();
+    await expect(panel).toContainText('hourly observations');
+    await expect(panel.getByRole('button', { name: 'Export JSON' })).toBeEnabled();
+    await panel.getByRole('button', { name: 'Close' }).click();
+    await page.getByText('Net Drift ▾', { exact: true }).click();
+    const drift = page.getByLabel('Floating Net Drift', { exact: true });
+    const plot = drift.locator('svg[data-time-scale]');
+    for (const width of [1600, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect(plot).toBeVisible();
+        await plot.scrollIntoViewIfNeeded();
+        for (const axis of ['time', 'premium']) {
+            const b = (await plot.boundingBox())!;
+            const x = b.x + b.width * (axis === 'time' ? 0.5 : 0.96),
+                y = b.y + b.height * (axis === 'time' ? 0.96 : 0.5);
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            await page.mouse.move(x + (axis === 'time' ? 40 : 0), y - (axis === 'time' ? 0 : 40), { steps: 5 });
+            await page.mouse.up();
+            await expect(plot).not.toHaveAttribute('data-' + axis + '-scale', '1', { timeout: 2500 });
+        }
+        await drift.getByRole('button', { name: 'Reset scales' }).click();
+        await expect(plot).toHaveAttribute('data-time-scale', '1');
+    }
     expect(errors).toEqual([]);
 });

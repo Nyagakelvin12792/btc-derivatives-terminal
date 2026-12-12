@@ -1,6 +1,9 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { appendObservation, inspectWall, observe, realized, type Observation } from '../../lib/options/options-lab';
+import { Archive, Breakdown, DvolHistory } from './OptionsHistory';
+import { validFlow } from '../../lib/options/flow-freshness';
+import { capture } from '../../lib/options/observations';
+import { inspectWall, observe, realized, type Observation } from '../../lib/options/options-lab';
 import type { NetDriftSummaryV1 } from '../../lib/options/net-drift';
 import type { TerrainDataContractV2 } from '../../lib/terrain/types';
 import { TIMEFRAME_SECONDS, type ChartTimeframe } from './types';
@@ -33,30 +36,39 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
     const lab = !replay && data.dataMode !== 'DEGRADED' ? data.lab : null;
     const live = data.dataMode === 'LIVE';
     const key = 'btc-wall-c1:' + scope;
-    const [history, setHistory] = useState<{ key: string; rows: Observation[] }>({ key: '', rows: [] });
+    const [history, setHistory] = useState<{ key: string; rows: Observation[]; hours?: Observation[] }>({
+        key: '',
+        rows: [],
+    });
     const [error, setError] = useState(false);
     const [clock, setClock] = useState(() => Date.now());
     useEffect(() => {
         const id = setInterval(() => setClock(Date.now()), 15000);
         return () => clearInterval(id);
     }, []);
-    const stale = !!lab && live && (clock - lab.asOf > 90000 || lab.asOf - Date.now() > 90000);
+    const stale = !!lab && live && !validFlow(new Date(lab.asOf).toISOString(), Math.max(clock, Date.now()), true);
     useEffect(() => {
         if (!lab || !live || stale || !lab.terms.length || Date.now() - lab.asOf > 90000) return;
-        try {
-            const prior = JSON.parse(localStorage.getItem(key) ?? '[]') as Observation[];
-            const rows = appendObservation(prior, observe(lab, lab.terms[0].expiry));
-            setHistory({ key, rows });
-            if (rows !== prior) localStorage.setItem(key, JSON.stringify(rows));
-            setError(false);
-        } catch {
-            setError(true);
-        }
+        let active = true;
+        void capture(key, lab)
+            .then(({ rows, hours }) => {
+                if (active) {
+                    setHistory({ key, rows, hours });
+                    setError(false);
+                }
+            })
+            .catch(() => {
+                if (active) setError(true);
+            });
+        return () => {
+            active = false;
+        };
     }, [key, lab, live, stale]);
     const first = lab?.terms[0];
     const log = history.key === key && live ? history.rows : [];
-    const now = lab && first ? observe(lab, first.expiry) : null;
-    const rows = now ? [...log.filter((x) => x.at < now.at), now] : [];
+    const now: Observation | null =
+        lab && first ? (log.find((x) => x.at === lab.asOf) ?? observe(lab, first.expiry)) : null;
+    const rows: Observation[] = now ? [...log.filter((x) => x.at < now.at), now] : [];
 
     const baseline = rows.find((x) => x.expiry === first?.expiry && x.move && x.forward);
     const consume = (base?: Observation | null) =>
@@ -69,7 +81,7 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
     const [tab, setTab] = useState('Walls');
     const [pick, setPick] = useState<number | null>(null);
     useEffect(() => setPick(null), [key]);
-    const snapshot = rows.find((r) => r.at === pick) ?? now;
+    const snapshot: Observation | null = rows.find((r) => r.at === pick) ?? now;
     const prior = snapshot ? rows.filter((x) => x.at < snapshot.at).at(-1) : undefined;
     const summary = data.summary;
     const volSamples = rows.filter((r) => r.expiry === first?.expiry && r.atm != null);
@@ -111,7 +123,7 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
                             {utc(lab.asOf)} · Spot {moneyFull(lab.spot)} · {num(summary.contractsCount)} contracts
                         </p>
                         <nav className="flex flex-wrap gap-1 border-b border-[var(--border-strong)]">
-                            {['Walls', 'Volatility', 'Gamma', 'Drift'].map((k) => (
+                            {['Walls', 'Volatility', 'Gamma', 'Drift', 'Archive'].map((k) => (
                                 <button
                                     key={k}
                                     aria-pressed={tab === k}
@@ -200,6 +212,14 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
                                                         GEX gap {pct(wall.margin)} · {money(wall.leader.score)} vs{' '}
                                                         {money(wall.runner?.score)}
                                                     </p>
+                                                    {snapshot.evidence?.[side] ? (
+                                                        <Breakdown value={snapshot.evidence[side]} />
+                                                    ) : snapshot === now && log.at(-1)?.evidence?.[side] ? (
+                                                        <div>
+                                                            Last sample {utc(log.at(-1)!.at)}
+                                                            <Breakdown value={log.at(-1)?.evidence?.[side]} />
+                                                        </div>
+                                                    ) : null}
                                                     {snapshot === now && (
                                                         <p>
                                                             Largest {side} OI · {num(lab[side].oiWall)} ·{' '}
@@ -246,8 +266,17 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
                                     </p>
                                 </>
                             )}
+                            {tab === 'Archive' && live && (
+                                <Archive
+                                    key={key}
+                                    hours={history.key === key ? (history.hours ?? []) : []}
+                                    scope={scope}
+                                />
+                            )}
+                            {tab === 'Archive' && !live && <p>Archive requires live mode.</p>}
                             {tab === 'Volatility' && (
                                 <>
+                                    {live && <DvolHistory />}
                                     <div className="overflow-x-auto">
                                         <table className="w-full whitespace-nowrap text-right">
                                             <thead>
