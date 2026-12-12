@@ -296,9 +296,8 @@ function medianBarStep(barTimes: readonly number[], fallbackIntervalSeconds: num
 export function timeToLogicalIndex(barTimes: readonly number[], time: number, fallbackIntervalSeconds: number): number | null {
     if (!barTimes.length || !Number.isFinite(time)) return null;
     const lastIndex = barTimes.length - 1;
-    const interval = medianBarStep(barTimes, fallbackIntervalSeconds);
-    if (time <= barTimes[0]) return (time - barTimes[0]) / interval;
-    if (time >= barTimes[lastIndex]) return lastIndex + (time - barTimes[lastIndex]) / interval;
+    if (time <= barTimes[0]) return (time - barTimes[0]) / medianBarStep(barTimes, fallbackIntervalSeconds);
+    if (time >= barTimes[lastIndex]) return lastIndex + (time - barTimes[lastIndex]) / medianBarStep(barTimes, fallbackIntervalSeconds);
     let low = 0;
     let high = lastIndex;
     while (high - low > 1) {

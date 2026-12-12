@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import {FlowDesk,RangePicker,Reading} from './FlowDesk';
+import { useContext,useEffect,useMemo, useState } from 'react';
 import { Maximize2, Minimize2, PanelBottom, X } from 'lucide-react';
 import type { NetDriftSummaryV1 } from '../../lib/options/net-drift';
 import type { LowerStudyStyleSettings as Style } from './study-pane-settings';
@@ -8,14 +9,17 @@ import { FlowLegend, flowFlags, flowColors, premium, priceAt, type PriceTick } f
 const utc=(ms:number)=>new Date(ms).toISOString().slice(11,16);
 const keys={Calls:'callDriftUsd',Puts:'putDriftUsd',Net:'netDriftUsd'} as const;
 const label=(v?:number|null)=>v==null?'—':premium.format(v);
-export default function DriftWindow({data,unavailable,onClose,onDock,prices,venue,light,style,change,hover,time,bounds}:{
+export default function DriftWindow({data:live,unavailable,onClose,onDock,prices,venue,light,style,change,hover,time,bounds}:{
     data:NetDriftSummaryV1|null; unavailable:string; onClose:()=>void;onDock:()=>void;
     prices:readonly PriceTick[];venue:string;light:boolean;style:Style;change:(patch:Partial<Style>)=>void;
     hover:(sec:number|null)=>void;time:number|null;bounds?:{fromSec:number;toSec:number}|null;
 }){
+    const desk=useContext(FlowDesk);
+    const data=desk?.days?desk.archive??null:live;
     const [large,expand]=useState(false);
     const [relative,setRelative]=useState(false);
     const [minutes,zoom]=useState(240);
+    useEffect(()=>{zoom(desk?.days?0:240);setRelative(false)},[desk?.days]);
     const flags=flowFlags(style),colors=flowColors(style,light);
     const series=useMemo(()=>displayFlow(data),[data]);
     const cadence=intervalMs(data);
@@ -24,19 +28,20 @@ export default function DriftWindow({data,unavailable,onClose,onDock,prices,venu
     const last=sync?bounds.toSec*1000:data?.requestedEndMs??series.at(-1)?.timestampMs??0;
     const first=sync?bounds.fromSec*1000:minutes>0?last-minutes*60000:series[0]?.timestampMs??last-3600000;
     const span=Math.max(1,last-first);
-    const visible=series.filter(p=>p.timestampMs>=first&&p.timestampMs<=last);
+    const visible=useMemo(()=>series.filter(p=>p.timestampMs>=first&&p.timestampMs<=last),[series,first,last]);
     // Use the first plotted balance as the common reference. Never rebase BTC.
     const base=visible[0];
-    const points=relative?visible.map(p=>({...p,
+    const acrossGap=useMemo(()=>visible.some((p,i)=>i&&p.timestampMs-visible[i-1].timestampMs>cadence),[visible,cadence]);
+    const points=useMemo(()=>relative&&!acrossGap?visible.map(p=>({...p,
         callDriftUsd:p.callDriftUsd-base.callDriftUsd,
         putDriftUsd:p.putDriftUsd-base.putDriftUsd,
         netDriftUsd:p.netDriftUsd-base.netDriftUsd,
-    })):visible;
+    })):visible,[base,visible,relative,acrossGap]);
     const windowCovered=data?.coveredFromMs!=null&&first>=data.coveredFromMs&&last<=(data.requestedEndMs??0);
     const ticks=prices.filter(p=>p.time*1000>=first&&p.time*1000<=Math.min(last,data?.requestedEndMs??last));
     const names=(['Calls','Puts','Net'] as const).filter(k=>flags[k]);
     const values=points.flatMap(p=>names.map(k=>p[keys[k]]));
-    const lo=Math.min(0,...values),hi=Math.max(0,...values);
+    const lo=values.reduce((a,b)=>Math.min(a,b),0),hi=values.reduce((a,b)=>Math.max(a,b),0);
     const quotes=ticks.map(p=>p.close);
     const min=quotes.length?Math.min(...quotes):0,max=quotes.length?Math.max(...quotes):0;
     const W=large?810:524,H=large?278:178,L=flags.Price?64:8,R=W-(names.length?65:8);
@@ -50,7 +55,13 @@ export default function DriftWindow({data,unavailable,onClose,onDock,prices,venu
     const pt=p&&cursor<=asOf&&((time===null&&!sync)||cursor-p.timestampMs<cadence)?p:null;
     const quote=inside&&cursor<=asOf?priceAt(ticks,cursor/1000):null;
     const stale=data&&Date.now()-Date.parse(data.fetchedAt)>120000;
-    const step=(i:number)=>!i||(points[i].timestampMs-points[i-1].timestampMs>cadence);
+    const sampled=useMemo(()=>{
+        if(points.length<W*3)return points;
+        const stride=Math.ceil(points.length/(W*2));
+        return points.filter((p,i)=>i%stride===0||i===points.length-1||p.timestampMs-points[i-1].timestampMs>cadence||points[i+1].timestampMs-p.timestampMs>cadence);
+    },[points,W,cadence]);
+    const starts=useMemo(()=>new Set(points.filter((p,i)=>!i||p.timestampMs-points[i-1].timestampMs>cadence)),[points,cadence]);
+    const step=(i:number)=>starts.has(sampled[i]);
     return <section aria-label="Floating Net Drift" className="absolute right-2 top-2 z-40 max-h-[96%] overflow-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 text-xs tabular-nums text-[var(--text-primary)] shadow-2xl" style={{width:'min(calc(100% - 16px), '+(W+26)+'px)'}}>
         <div className="mb-2 flex flex-wrap items-center gap-3">
             <strong className="mr-auto text-[13px]">Net Drift <span className="text-[11px] font-normal text-[var(--text-secondary)]">· USD</span></strong>
@@ -58,7 +69,8 @@ export default function DriftWindow({data,unavailable,onClose,onDock,prices,venu
             <button className="flex items-center gap-1" onClick={onDock}><PanelBottom size={14}/>Dock below</button>
             <button aria-label="Close floating Net Drift" onClick={onClose}><X size={16}/></button>
         </div>
-        {unavailable||!data?<p className="pt-3">{unavailable||'Deribit flow unavailable. Retrying automatically.'}</p>:<>
+        {!unavailable&&<div className="mb-2 flex flex-wrap items-center gap-2"><RangePicker/><Reading data={data} time={time} price={quote}/></div>}
+        {unavailable||!data?<p className="pt-3">{unavailable||(desk?.days?'Waiting for all-expiry data':'Deribit flow unavailable. Retrying automatically.')}</p>:<>
             <FlowLegend {...{style,change,light,price:quote,point:pt}}/>
             <div className="my-2 flex flex-wrap items-center gap-1">
                 <span className="mr-auto">{new Date(cursor).toISOString().slice(5,16).replace('T',' ')} UTC</span>
@@ -80,10 +92,10 @@ export default function DriftWindow({data,unavailable,onClose,onDock,prices,venu
                     <text x={L+n*(R-L)} y={H+13} fill="var(--text-secondary)" textAnchor="middle">{span>86400000?new Date(first+n*span).toISOString().slice(5,10):utc(first+n*span)}</text>
                 </g>)}
                 {!!values.length&&<path d={'M'+L+' '+y(0)+'H'+R} stroke="var(--text-muted)" strokeDasharray="4 5"/>}
-                {flags.Price&&<path data-series="Price" stroke={colors.Price} strokeWidth={1.55} fill="none" d={ticks.map((b,i)=>(!i||b.time-ticks[i-1].time>60?'M':'L')+x(b.time*1000)+' '+py(b.close)).join(' ')}/>}
+                {flags.Price&&<path data-series="Price" stroke={colors.Price} strokeWidth={1.55} fill="none" d={ticks.map((b,i)=>(!i||b.time-ticks[i-1].time>(ticks[i-1].step??60)?'M':'L')+x(b.time*1000)+' '+py(b.close)).join(' ')}/>}
                 {names.map(k=><g key={k} fill={colors[k]}>
-                    <path data-series={k} stroke={colors[k]} strokeLinejoin="round" strokeWidth={k==='Net'?2.35:1.7} fill="none" d={points.map((b,i)=>step(i)?'M'+x(b.timestampMs)+' '+y(b[keys[k]]):'H'+x(b.timestampMs)+'V'+y(b[keys[k]])).join(' ')}/>
-                    {points.map((b,i)=>step(i)?<circle key={b.timestampMs} cx={x(b.timestampMs)} cy={y(b[keys[k]])} r="1.8"/>:null)}
+                    <path data-series={k} stroke={colors[k]} strokeLinejoin="round" strokeWidth={k==='Net'?2.35:1.7} fill="none" d={sampled.map((b,i)=>step(i)?'M'+x(b.timestampMs)+' '+y(b[keys[k]]):'H'+x(b.timestampMs)+'V'+y(b[keys[k]])).join(' ')}/>
+                    {sampled.map((b,i)=>step(i)?<circle key={b.timestampMs} cx={x(b.timestampMs)} cy={y(b[keys[k]])} r="1.8"/>:null)}
                     {pt&&<circle cx={x(time===null?pt.timestampMs:cursor)} cy={y(pt[keys[k]])} r="3"/>}
                 </g>)}
                 {inside&&time!==null&&<path d={'M'+x(cursor)+' 4V'+H} stroke="var(--text-secondary)" strokeDasharray="3 3"/>}
@@ -93,10 +105,11 @@ export default function DriftWindow({data,unavailable,onClose,onDock,prices,venu
                 {!!names.length&&!points.length&&<p>No measured options flow in this window.</p>}
                 {flags.Price&&!ticks.length&&<p>BTC minute prices unavailable for this window.</p>}
             </>}
-            <div className="mt-2 flex flex-wrap gap-x-4 font-semibold"><span>Net 15m {label(data.recent15mDriftUsd)}</span><span>60m {label(data.recent60mDriftUsd)}</span>{watch&&<strong role="status">Watch · {watch.level.label} {watch.level.strike.toLocaleString()} · Net rising</strong>}</div>
-            {relative&&base&&<p className="text-[var(--flow-blue)]">Premium change since {utc(base.timestampMs)} UTC · BTC shown in USD</p>}
+            {!desk?.days&&<div className="mt-2 flex flex-wrap gap-x-4 font-semibold"><span>Net 15m {label(data.recent15mDriftUsd)}</span><span>60m {label(data.recent60mDriftUsd)}</span>{watch&&<strong role="status">Watch · {watch.level.label} {watch.level.strike.toLocaleString()} · Net rising</strong>}</div>}
+            {relative&&acrossGap&&<p>Showing totals. Change requires continuous coverage.</p>}
+            {relative&&!acrossGap&&base&&<p className="text-[var(--flow-blue)]">Premium change since {utc(base.timestampMs)} UTC · BTC shown in USD</p>}
             {pt?.tradeCount===0&&<span className="text-[var(--text-secondary)]">No trades in this interval · balance unchanged</span>}
-            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">{stale?'Stale · ':''}Deribit · {data.dteBucket} · {windowCovered?'Window covered':data.historyComplete?'Range fetched':'Partial flow'} · {cadence/60000}m flow {flags.Price&&' · '+venue+' 1m'} · UTC{flags.Price&&ticks.length>0&&ticks[0].time*1000-first>60000?' · Partial price':''}</p>
+            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">{stale?'Stale · ':''}Deribit · {data.dteBucket} · {windowCovered?'Window covered':data.historyComplete?'Range fetched':'Partial flow'} · {cadence/60000}m flow {flags.Price&&' · '+venue+(desk?.days?' 1h closes + 1m':' 1m')} · UTC{flags.Price&&ticks.length>0&&ticks[0].time*1000-first>60000?' · Partial price':''}</p>
         </>}
     </section>;
 }
