@@ -1,6 +1,6 @@
-BTC TERMINAL | FIVE RELEASES | 10 December 2026
+BTC TERMINAL | FIVE RELEASES | 12 December 2026
 
-P0 | R21 | VISUAL ORDER PLANNING AND AUTOMATIC RISK SIZING | OPEN
+P0 | R21 | VISUAL ORDER PLANNING AND AUTOMATIC RISK SIZING | PARTIAL
 
 First trading priority within Release A. Carry the same draft model into Release B chart tools and Release E journal. Keep the five grouped releases. Apply to simulated long and short market, limit and stop entries, including stop-limit where supported. No live brokerage or automatic submission.
 
@@ -28,7 +28,7 @@ ACTIVE PLAN · This release order replaces the individual queue order below.
 
 R01–R21 remain engineering acceptance criteria. One user review per release.
 
-All five releases are open. Estimates are planning ranges in active working days, assuming two available coding sessions, working credentials and existing infrastructure. Re-estimate after release A. Historical observation takes additional calendar time.
+All five releases have open acceptance items. Release B is deployed. Estimates are planning ranges in active working days, assuming two available coding sessions, working credentials and existing infrastructure. Re-estimate after release A. Historical observation takes additional calendar time.
 
 
 
@@ -110,13 +110,23 @@ This queue supersedes the earlier work order. The original 20 specifications rem
 
 
 
-PROGRESS BASELINE
+PROGRESS BASELINE | 12 December 2026
 
-Through main f1a2e30, PRs 3–11. Earlier releases delivered level context, stream repairs, Net Drift layout and cursor revisions, TDI, prior-period markers, New York clock, local profile persistence, linked files and drawing alignment. The last reported suite passed 621 tests. These checks establish selected behaviors only. No overall completion percentage until each legacy criterion has evidence.
+Production verified on main 28021c6236e171027954b7f78bfae5b9f6dd3f44, merged PR #14. Vercel reports READY. The production alias is https://beatcoin-terminal.vercel.app/. The pre-merge draft status in KIMI_HANDOFF.md is historical.
 
-Legacy 01 core sync shipped, retain regression checks. 02,04,05,09,12–17 partial. 03 requires durable coverage verification. 06,10,11,18 require audit. 07,08,19 remain open. 20 ongoing. Do not treat earlier delegation instructions below as current assignments.
+A | Partial. R01 capture and R02 workspace transfer have scaffolding. Hosted Supabase setup and two-device account isolation remain deferred. R21 simulated order planning shipped in part. Full fill, risk and journal acceptance remains open.
 
+B | Deployed with outstanding acceptance work. R03–R06 and R10 shipped multiple anchored studies, duplication and linked groups, object controls, comparison grids, stacked panes, profile trails and session tools. Comparison tiles share the main timeframe. Verify remaining per-instance controls, linked indicator transfer, timeframe filters, pane dragging, historical alignment and suggested swing anchors. Keep these follow-ups in B.
+Evidence from PR #14 and deployment checks includes a passing production build, 644 unit tests across 119 files, isolated browser checks for copies, reload, cursor timestamps and fixture replay. Seven complete 4H candles matched hourly OHLCV. This sample does not establish continuous feed accuracy.
 
+C | OPTIONS AND NET DRIFT | Existing release, partial foundations, acceptance open
+R07 | Partial. Production 24h check at 02:55 UTC on 12 December returned 7,988 trades, 1,098 minutes and historyComplete=false. The 18h18m span leaves 5h42m outside the observed span. Coverage varies with activity. The fetch loop permits eight pages of 1,000 with a 12-second soft budget. First reconcile trade IDs and signed premiums, backfill missing intervals, check expiry rollover and label gaps. Incremental collection and local caching remain proposed. Never fill missing trades with synthetic values.
+R08 | Audit pending. Existing Greeks and exposure calculations require independent fixtures, finite differences, sign scenarios, unit checks and multiple or absent flip cases. Disclose venue coverage and inferred dealer positioning.
+R09 | Partial. Existing snapshot comparison detects observed changes in leading strikes. Verify original and runner-up rankings, OI changes, competition alerts and attribution. Replay 50,000 to 52,000 without backdating touches.
+R17 | Partial foundations. Vanna and Charm calculations exist. Verify ATM IV, signed 10/25 delta reversals, smiles, matched RV, term structure, percentiles, expiry scenarios and frozen versus recalculated expected moves.
+C exit evidence must include trade reconciliation, reproducible wall migration from saved snapshots, unchanged past candles and visible uncertainty. No complete Release C deployment verified.
+
+D and E | Acceptance open. Keep order flow, alerts, replay, journal and release QA in their original groups. No completion percentage assigned.
 
 DEEPCHARTS COMPARISON
 
@@ -138,23 +148,23 @@ Our distinctive priorities are synchronized anchors, point-in-time options walls
 
 P0 · START TWO TRACKS IN PARALLEL
 
-[ ] R01 Data capture and integrity. Legacy 02–04,18. Start with a feed inventory, licensing, venue coverage, free quotas, retention and projected storage. Record event and receipt times, trade IDs, expiry, strike OI, IV, Greeks, wall rankings and calculation version. Deduplicate, recover reconnects, flag gaps, monitor stale feeds. Prioritize compact snapshots over full depth. Pass a restart, duplicate replay, expiry rollover and coverage reconciliation. Never label bounded history complete without evidence.
+[~] R01 Data capture and integrity. Legacy 02–04,18. Start with a feed inventory, licensing, venue coverage, free quotas, retention and projected storage. Record event and receipt times, trade IDs, expiry, strike OI, IV, Greeks, wall rankings and calculation version. Deduplicate, recover reconnects, flag gaps, monitor stale feeds. Prioritize compact snapshots over full depth. Pass a restart, duplicate replay, expiry rollover and coverage reconciliation. Never label bounded history complete without evidence.
 
-[ ] R02 Private accounts and cloud layouts. Assess existing Supabase configuration, free limits and authentication. Email first, optional Google. Design a versioned object schema with R03 before migration. Enforce account isolation in database policies. Keep service keys server-side. Import local layouts with preview, backup and rollback. Autosave changes, queue offline edits, detect conflicts, restore versions, support export and account deletion. Separate simulated records from chart state. Verify two users cannot read or overwrite each other. Verify laptop to phone restore, logout isolation and concurrent edits. Keep file fallback.
+[~] R02 Private accounts and cloud layouts. Assess existing Supabase configuration, free limits and authentication. Email first, optional Google. Design a versioned object schema with R03 before migration. Enforce account isolation in database policies. Keep service keys server-side. Import local layouts with preview, backup and rollback. Autosave changes, queue offline edits, detect conflicts, restore versions, support export and account deletion. Separate simulated records from chart state. Verify two users cannot read or overwrite each other. Verify laptop to phone restore, logout isolation and concurrent edits. Keep file fallback.
 
 
 
 P1 · DAILY WORKSPACE
 
-[ ] R03 Independent indicator instances. Stable IDs, source, anchors, style, pane, visibility and settings per instance. Migrate singletons without losing positions. Start AVWAP and FRVP, then Delta Profile, TPO, anchored CVD, VWAP and remaining studies. Test five anchors and three profiles across reload, replay and timeframe changes.
+[~] R03 Independent indicator instances. Stable IDs, source, anchors, style, pane, visibility and settings per instance. Migrate singletons without losing positions. Start AVWAP and FRVP, then Delta Profile, TPO, anchored CVD, VWAP and remaining studies. Test five anchors and three profiles across reload, replay and timeframe changes.
 
-[ ] R04 Duplicate and link tools. Ctrl/Command drag creates an independent copy. Support keyboard duplicate, context menu, paste across charts, grouped duplication and cancel. Optional shared timestamp for VWAP, FRVP, Delta Profile and CVD. Preserve end rules. Unlink without moving. Undo each operation once. Explicitly select which instance feeds JEV.
+[~] R04 Duplicate and link tools. Ctrl/Command drag creates an independent copy. Support keyboard duplicate, context menu, paste across charts, grouped duplication and cancel. Optional shared timestamp for VWAP, FRVP, Delta Profile and CVD. Preserve end rules. Unlink without moving. Undo each operation once. Explicitly select which instance feeds JEV.
 
-[ ] R05 Object Manager. Rename, search, group, reorder, hide, lock, delete, restore and select by timeframe. Add favorites, presets, style defaults, exact coordinates, magnet targets, constrained dragging, multi-select, keyboard shortcuts, zone extension and invalidation. Verify a locked original survives edits to copies.
+[~] R05 Object Manager. Rename, search, group, reorder, hide, lock, delete, restore and select by timeframe. Add favorites, presets, style defaults, exact coordinates, magnet targets, constrained dragging, multi-select, keyboard shortcuts, zone extension and invalidation. Verify a locked original survives edits to copies.
 
-[ ] R06 Linked chart grids and stacked studies. One, two and four charts. Optional sync by time, cursor, drawings, levels and replay. Independent zoom and vertical scales. Stack, drag, resize, maximize and collapse CVD, Delta, TDI and Drift. Save templates. Verify Daily/4H/15m/5m alignment without future exposure.
+[~] R06 Linked chart grids and stacked studies. One, two and four charts. Optional sync by time, cursor, drawings, levels and replay. Independent zoom and vertical scales. Stack, drag, resize, maximize and collapse CVD, Delta, TDI and Drift. Save templates. Verify Daily/4H/15m/5m alignment without future exposure.
 
-[ ] R07 Drift accounting and display. Legacy 01–05. Reconcile signed premiums against raw trades, filter expiry consistently, document combo ambiguity and distinguish change from cumulative level. Match approved mockup, independent price scale, coverage strip, cursor and clearly labeled gaps. Test sparse DTE, midnight, stale sources, cross-device zoom and full-window recovery.
+[~] R07 Drift accounting and display. Legacy 01–05. Reconcile signed premiums against raw trades, filter expiry consistently, document combo ambiguity and distinguish change from cumulative level. Match approved mockup, independent price scale, coverage strip, cursor and clearly labeled gaps. Test sparse DTE, midnight, stale sources, cross-device zoom and full-window recovery.
 
 
 
@@ -162,13 +172,13 @@ P1 · OPTIONS RESEARCH, BEGIN AS SOON AS CAPTURE RUNS
 
 [ ] R08 Definitions and quantitative audit. Legacy 06,10–12. Separate expected moves, OI walls and gamma concentrations. Document units, multipliers, forwards, rates, expiries, signs and venue scope. Independently reproduce Greeks and finite-difference checks. Stress alternative dealer signs, spot, volatility and time. Show multiple flips or no flip. Distinguish exchange totals from inferred inventory. Verify ETF data rights before inclusion.
 
-[ ] R09 Wall history and competition. Legacy 07–09. Preserve original, current and runner-up strikes, rank margin, OI changes, duration and first observation. Explain movements from spot, IV, time, expiry, filters and OI with residual uncertainty. Replay the 50k to 52k example. A later wall must never generate an earlier touch. Alert on competition before migration when observed.
+[~] R09 Wall history and competition. Legacy 07–09. Preserve original, current and runner-up strikes, rank margin, OI changes, duration and first observation. Explain movements from spot, IV, time, expiry, filters and OI with residual uncertainty. Replay the 50k to 52k example. A later wall must never generate an earlier touch. Alert on competition before migration when observed.
 
 
 
 P2 · AUCTION AND ORDER FLOW
 
-[ ] R10 Developing auction tools. Legacy 13. Trace developing POC, VAH, VAL, Delta POC and VWAP. Track naked and tested levels. Merge and split composite profiles. Add session profiles, opening ranges, initial balance and extensions with DST handling. Classify acceptance, exploration, balance and failed auctions using explicit rules. Preserve old anchors when suggesting a new swing origin.
+[~] R10 Developing auction tools. Legacy 13. Trace developing POC, VAH, VAL, Delta POC and VWAP. Track naked and tested levels. Merge and split composite profiles. Add session profiles, opening ranges, initial balance and extensions with DST handling. Classify acceptance, exploration, balance and failed auctions using explicit rules. Preserve old anchors when suggesting a new swing origin.
 
 [ ] R11 Footprint repair. Reconcile trade totals to candles. Add bid/ask cells, diagonal and stacked imbalances, intrabar delta extremes, candle POC, unfinished auctions and size filters. Collapse detail at low zoom. Suppress confirmation on missing tape.
 
@@ -186,7 +196,7 @@ P2 · OBSERVATION AND ALERTS
 
 [ ] R16 Conditional alerts. Right-click any static or dynamic object. Combine conditions, sequence, timeframe, close versus intrabar, proximity, cooldown and expiry. Include migration and feed-health events. Start in-app, browser and sound. Evaluate opt-in Telegram, email and push. Verify server monitoring before promising closed-browser delivery. Test duplicate suppression and alert history navigation.
 
-[ ] R17 Volatility workspace. ATM IV, 10/25 delta risk reversals with sign convention, smiles, term structure, matched-horizon RV, spreads, percentiles, Vanna, Charm and expiry scenarios. Track original versus recalculated expected move consumption. Explain assumptions on hover.
+[~] R17 Volatility workspace. ATM IV, 10/25 delta risk reversals with sign convention, smiles, term structure, matched-horizon RV, spreads, percentiles, Vanna, Charm and expiry scenarios. Track original versus recalculated expected move consumption. Explain assumptions on hover.
 
 
 
