@@ -1,5 +1,6 @@
 'use client';
 
+import {JevFlowHint} from './FlowResearch';
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import type { BinanceMarketBar } from '../../lib/binance/types';
@@ -66,6 +67,7 @@ export default function JevAssistantInspector({ dataMode,
     ];
     return (
         <aside aria-label="JEV level assistant" className="w-full lg:w-[348px] shrink-0 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] flex flex-col overflow-hidden">
+            {!replayActive&&dataMode==='LIVE'&&<JevFlowHint venue={venue} now={nowMs}/>}
             <div className="flex items-center justify-between p-3 border-b border-[var(--border-subtle)]">
                 <div><h2 className="font-semibold">JEV Setup Card</h2><p className="text-xs text-[var(--text-muted)]">Study basis 1H · Confirmation 15m · Manual paper review</p><p className="text-xs">Deribit OI delayed 8h · Modeled GEX</p></div>
                 <button type="button" onClick={onClose} aria-label="Close Jev Assistant"><X className="w-4 h-4" /></button>

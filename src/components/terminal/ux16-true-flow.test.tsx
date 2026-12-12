@@ -338,12 +338,18 @@ describe('UX16.2 Child A: True-Flow Presentation Components', () => {
 
     describe('LeftFootprintExecutionPane (Synchronized Left Skeleton Candle & Delta Ladder Pane)', () => {
         it('builds skeleton execution bars with Bid×Ask ladders, POC, and renders FOOTPRINT / DELTA LADDER / HEATMAP + IMB controls', () => {
-            const demoBars = createDemoMarketBars(77900, 24, 60);
+            // Align visible candles to the measured fixture. Unrelated candles must stay blank.
+            const demoBars = createDemoMarketBars(100, 24, 60).map((b,i)=>({
+                ...b, time: (BASE_TIME/1000+(i-14)*60) as typeof b.time,
+                open:100,low:100,high:101,close:101,volume:3,takerBuyVolume:i===14?1:3,
+            }));
             const snapshot = createTestSnapshot(false);
             const { executionBars, bucketStep } = buildSkeletonExecutionBars(demoBars, 10, 60, snapshot, [], 14);
 
             expect(executionBars).toHaveLength(10);
             expect(bucketStep).toBeGreaterThan(0);
+            expect(executionBars[0].source).toBe('LIVE_TAPE');
+            expect(executionBars[2].cells).toEqual([]);
             expect(executionBars[0].cells.length).toBeGreaterThan(0);
             expect(executionBars[0].cells.some((c) => c.isPoc)).toBe(true);
 

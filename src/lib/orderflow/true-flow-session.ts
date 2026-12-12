@@ -1,3 +1,4 @@
+import {calculateDiagonalImbalance} from './microstructure';
 import {
     ClassifiedTradeV1Schema,
     FootprintBarV1Schema,
@@ -333,7 +334,7 @@ export class TrueFlowSessionAccumulator {
                             closeTime: bar.openTime + intervalMs,
                             interval: this.options.interval,
                             priceBucket: this.options.priceBucket,
-                            cells,
+                            cells: calculateDiagonalImbalance(cells),
                             totalNotionalUsd: barTotals.totalNotionalUsd,
                             deltaNotionalUsd: barTotals.deltaNotionalUsd,
                             pocPrice: poc?.priceMid ?? null,

@@ -1,5 +1,6 @@
 'use client';
 
+import {matchesCandle} from '../../lib/orderflow/desk-metrics';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BarChart3, Columns2, Eye, Flame, Layers, Lock, RefreshCw, Unlock, ZoomIn, ZoomOut } from 'lucide-react';
 import type { DemoMarketBar } from '../../lib/ui/market-fixtures';
@@ -34,7 +35,7 @@ export interface SkeletonExecutionBar {
     vahPrice: number;
     valPrice: number;
     maxLevelVolume: number;
-    source: 'LIVE_TAPE' | 'INTRABAR_PROFILE';
+    source: 'LIVE_TAPE' | 'PARTIAL' | 'UNAVAILABLE';
     cells: SkeletonExecutionCell[];
 }
 
@@ -132,22 +133,9 @@ export function buildSkeletonExecutionBars(
     const capturedByTime = new Map<number, TrueFlowSnapshotV1['footprintBars'][number]>();
     if (trueFlowSnapshot?.footprintBars) {
         for (const fb of trueFlowSnapshot.footprintBars) {
+            if(fb.footprint.closeTime-fb.footprint.openTime!==timeframeSeconds*1000)continue;
             const sec = Math.floor(fb.footprint.openTime / 1_000);
             capturedByTime.set(sec, fb);
-        }
-    }
-
-    // Build resting liquidity lookup map by bucketed price
-    const latestDepthByBucket = new Map<number, number>();
-    let maxDepthQty = 1e-6;
-    if (liquidityFrames && liquidityFrames.length > 0) {
-        const latestFrame = liquidityFrames[liquidityFrames.length - 1];
-        for (const lvl of latestFrame.levels ?? []) {
-            const bucket = Math.round(lvl.price / bucketStep) * bucketStep;
-            const totalQty = lvl.quantity ?? 0;
-            const nextQty = (latestDepthByBucket.get(bucket) ?? 0) + totalQty;
-            latestDepthByBucket.set(bucket, nextQty);
-            if (nextQty > maxDepthQty) maxDepthQty = nextQty;
         }
     }
 
@@ -155,19 +143,21 @@ export function buildSkeletonExecutionBars(
         const timeSec = Number(bar.time);
         const captured = capturedByTime.get(timeSec);
 
-        const barLowBucket = Math.floor(bar.low / bucketStep) * bucketStep;
-        const barHighBucket = Math.ceil(bar.high / bucketStep) * bucketStep;
-
-        const cellMap = new Map<number, { buy: number; sell: number; buyImb: boolean; sellImb: boolean }>();
-        for (let p = barLowBucket; p <= barHighBucket; p += bucketStep) {
-            cellMap.set(p, { buy: 0, sell: 0, buyImb: false, sellImb: false });
+        const latestDepthByBucket = new Map<number,number>();
+        let maxDepthQty=1e-6;
+        const frame=liquidityFrames?.findLast(f=>f.eventTime>=timeSec*1000&&f.eventTime<(timeSec+timeframeSeconds)*1000);
+        for(const lvl of frame?.levels??[]){
+            const bucket=Math.floor(lvl.price/bucketStep)*bucketStep;
+            const qty=(latestDepthByBucket.get(bucket)??0)+lvl.quantity;
+            latestDepthByBucket.set(bucket,qty);
+            maxDepthQty=Math.max(maxDepthQty,qty);
         }
-
-        let source: 'LIVE_TAPE' | 'INTRABAR_PROFILE' = 'INTRABAR_PROFILE';
+        const cellMap = new Map<number, { buy: number; sell: number; buyImb: boolean; sellImb: boolean }>();
+        let source: 'LIVE_TAPE' | 'PARTIAL' | 'UNAVAILABLE' = 'UNAVAILABLE';
         if (captured && captured.footprint.cells.length > 0) {
-            source = 'LIVE_TAPE';
+            source = matchesCandle(captured.footprint.cells,bar)?'LIVE_TAPE':'PARTIAL';
             for (const c of captured.footprint.cells) {
-                const bucket = Math.round(c.priceMid / bucketStep) * bucketStep;
+                const bucket = Math.floor(c.priceMid / bucketStep) * bucketStep;
                 const existing = cellMap.get(bucket) ?? { buy: 0, sell: 0, buyImb: false, sellImb: false };
                 existing.buy += c.buyVolumeBtc;
                 existing.sell += c.sellVolumeBtc;
@@ -175,32 +165,6 @@ export function buildSkeletonExecutionBars(
                 existing.sellImb = existing.sellImb || c.sellImbalance;
                 cellMap.set(bucket, existing);
             }
-        } else {
-            // Deterministic high-resolution intrabar price ladder distribution from candle anatomy
-            const prices = Array.from(cellMap.keys()).sort((a, b) => a - b);
-            const isBull = bar.close >= bar.open;
-            const bodyLow = Math.min(bar.open, bar.close);
-            const bodyHigh = Math.max(bar.open, bar.close);
-            const typicalPrice = (bar.high + bar.low + bar.close) / 3;
-            const totalBuy = bar.takerBuyVolume ?? bar.volume * (isBull ? 0.56 : 0.44);
-            const totalSell = Math.max(0, bar.volume - totalBuy);
-
-            const weights = prices.map((p) => {
-                const distFromTypical = Math.abs(p - typicalPrice) / Math.max(bucketStep, bar.high - bar.low);
-                const inBody = p >= bodyLow - bucketStep * 0.5 && p <= bodyHigh + bucketStep * 0.5;
-                return (inBody ? 1.65 : 0.65) * Math.exp(-distFromTypical * 1.9);
-            });
-            const weightSum = weights.reduce((s, w) => s + w, 0) || 1;
-
-            prices.forEach((p, idx) => {
-                const share = weights[idx] / weightSum;
-                const relPos = prices.length > 1 ? idx / (prices.length - 1) : 0.5;
-                const buyBias = isBull ? 0.38 + relPos * 0.32 : 0.62 - relPos * 0.32;
-                const levelVol = bar.volume * share;
-                const buy = levelVol * Math.max(0.12, Math.min(0.88, buyBias + (totalBuy / Math.max(bar.volume, 1e-6) - 0.5)));
-                const sell = Math.max(0, levelVol - buy);
-                cellMap.set(p, { buy, sell, buyImb: false, sellImb: false });
-            });
         }
 
         const sortedPrices = Array.from(cellMap.keys()).sort((a, b) => b - a); // High to low
@@ -216,29 +180,19 @@ export function buildSkeletonExecutionBars(
             }
         }
 
-        // Compute diagonal imbalances (ATAS standard: Ask[p] >= 2.8 * Bid[p - step])
         const cells: SkeletonExecutionCell[] = sortedPrices.map((p) => {
             const curr = cellMap.get(p)!;
             const lower = cellMap.get(p - bucketStep);
             const upper = cellMap.get(p + bucketStep);
             const totalVolume = curr.buy + curr.sell;
-            const minImbalanceThreshold = Math.max(0.15, bar.volume * 0.045);
-
-            const diagBuyImb = curr.buyImb || (
-                lower !== undefined
-                && curr.buy >= minImbalanceThreshold
-                && curr.buy >= Math.max(0.05, lower.sell) * 2.8
-            );
-            const diagSellImb = curr.sellImb || (
-                upper !== undefined
-                && curr.sell >= minImbalanceThreshold
-                && curr.sell >= Math.max(0.05, upper.buy) * 2.8
-            );
-
+            const qualifies=(qty:number,other:number)=>source==='LIVE_TAPE' && other>0 &&
+                qty>=3*other && qty*p>=50000 && (qty-other)*p>=25000;
+            const diagBuyImb = qualifies(curr.buy,lower?.sell??0);
+            const diagSellImb = qualifies(curr.sell,upper?.buy??0);
             const depthQty = latestDepthByBucket.get(p) ?? 0;
             const heatIntensity = depthQty > 0
                 ? Math.min(1, depthQty / maxDepthQty)
-                : Math.min(0.85, totalVolume / Math.max(maxCellVol, 1e-6));
+                : 0;
 
             return {
                 price: p,
@@ -582,7 +536,7 @@ export default function LeftFootprintExecutionPane({
                     }
                 } else {
                     // HEATMAP_IMBALANCE mode: Resting Liquidity Heatmap + Stacked Imbalances
-                    const heatAlpha = 0.08 + cell.heatIntensity * 0.58;
+                    const heatAlpha = cell.heatIntensity * 0.66;
                     ctx.fillStyle = `rgba(229, 168, 59, ${heatAlpha.toFixed(2)})`;
                     ctx.fillRect(colLeft, top + 0.5, innerW, h - 1);
 
@@ -639,7 +593,7 @@ export default function LeftFootprintExecutionPane({
             ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
             ctx.textAlign = 'center';
             ctx.fillStyle = bar.delta >= 0 ? '#2CC7A0' : '#F06152';
-            ctx.fillText(`Δ ${formatSignedDelta(bar.delta)}`, centerX, footerTop + 12);
+            ctx.fillText(bar.source === "UNAVAILABLE" ? "No tape" : bar.source === "PARTIAL" ? "Partial" : `Δ ${formatSignedDelta(bar.delta)}`, centerX, footerTop + 12);
 
             ctx.font = '8.5px "JetBrains Mono", monospace';
             ctx.fillStyle = '#7E8B9B';
@@ -987,7 +941,7 @@ export default function LeftFootprintExecutionPane({
                         </span>
                     )}
                     <span className="hidden rounded border border-[#2CC7A0]/30 bg-[#2CC7A0]/10 px-1.5 py-0.5 text-[#2CC7A0] xl:inline">
-                        {liveTapeCount > 0 ? `LIVE TAPE (${liveTapeCount}b)` : 'SKELETON LADDER'}
+                        {liveTapeCount > 0 ? `MATCHED (${liveTapeCount}b)` : 'NO MATCHED CANDLES'}
                     </span>
 
                     <div className="flex items-center rounded border border-[#18212C] bg-[#0B111A]">

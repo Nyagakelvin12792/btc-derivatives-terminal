@@ -72,3 +72,16 @@ describe('fetchBinanceDepthSnapshot', () => {
         await expect(fetchBinanceDepthSnapshot(500)).rejects.toThrow(BinanceUpstreamError);
     });
 });
+
+it('retains prints sharing the page boundary and clips the first later print', async () => {
+    const { fetchBinanceHistoricalAggTrades } = await import('./client.server');
+    const row = (a: number, T: number) => ({ a, T, p: '100', q: '1', m: true });
+    const mock = vi.fn()
+        .mockResolvedValueOnce(Response.json(Array.from({length: 100}, (_, i) => row(i + 1, 120))))
+        .mockResolvedValueOnce(Response.json([row(101,120), row(102, 201)]));
+    vi.stubGlobal('fetch', mock);
+    const result = await fetchBinanceHistoricalAggTrades({ startTime: 100, endTime: 200, limit: 100 });
+    expect(result).toHaveLength(101);
+    expect(result.at(-1)?.aggregateTradeId).toBe(101);
+    expect(mock.mock.calls[1][0]).toContain('fromId=101');
+});
