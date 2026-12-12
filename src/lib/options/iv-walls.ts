@@ -165,7 +165,7 @@ export function buildIvWallSnapshotFromContract(
         atmIvPct,
         callIvWall: callWallStrike,
         putIvWall: putWallStrike,
-        gammaFlip: contract?.keyLevels?.gammaFlip?.strike || contract?.summary?.gammaFlip || spot,
+        gammaFlip: contract?.keyLevels?.gammaFlip?.strike ?? contract?.summary?.gammaFlip ?? 0,
         expectedMove1SigmaUsd,
         expectedMove2SigmaUsd,
         upper1Sigma: Number((refPrice + expectedMove1SigmaUsd).toFixed(2)),

@@ -81,6 +81,7 @@ export interface GammaFlipCurvePoint {
 }
 
 export interface GammaFlipLevel {
+    closestApproach?: number;
     strike: number;
     gexExposure: number;
     curve: GammaFlipCurvePoint[];
@@ -197,6 +198,7 @@ export interface TerrainKeyContract {
 }
 
 export interface TerrainDataContractV2 {
+    lab?: import('../options/options-lab').Lab;
     schemaVersion: TerrainSchemaVersion;
     timestamp: string;
     dataMode: TerrainDataMode;

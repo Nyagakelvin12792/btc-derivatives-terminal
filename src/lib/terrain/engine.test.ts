@@ -464,8 +464,9 @@ describe('Terrain Data Contract V2', () => {
         ];
         const putOnlyFlip = calculatePortfolioGammaFlip(purePutBook, 68_000);
         expect(putOnlyFlip.crossings).toEqual([]);
-        expect(putOnlyFlip.strike).toBeGreaterThanOrEqual(64_000);
-        expect(putOnlyFlip.strike).toBeLessThanOrEqual(66_000);
+        expect(putOnlyFlip.strike).toBe(0);
+        expect(putOnlyFlip.closestApproach).toBeGreaterThanOrEqual(64_000);
+        expect(putOnlyFlip.closestApproach).toBeLessThanOrEqual(66_000);
     });
 });
 

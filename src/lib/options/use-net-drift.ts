@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DeribitDteFilter } from '../deribit/dte-filter';
 import type { NetDriftSummaryV1 } from './net-drift';
 export interface UseNetDriftResult { data: NetDriftSummaryV1 | null; loading: boolean; error: string | null; refresh: () => void; }
-export function useNetDrift(dteFilter: DeribitDteFilter, enabled: boolean): UseNetDriftResult {
+export function useNetDrift(dteFilter: DeribitDteFilter, enabled: boolean,exactExpiry:string|null=null): UseNetDriftResult {
   const [data, setData] = useState<NetDriftSummaryV1 | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -17,7 +17,7 @@ export function useNetDrift(dteFilter: DeribitDteFilter, enabled: boolean): UseN
     const fetchDrift = async () => {
       if (busy) return; busy = true; setLoading(true);
       try {
-        const res = await fetch(`/api/options/net-drift?dte=${encodeURIComponent(dteFilter)}&range=24h`, { signal: controller.signal });
+        const res = await fetch(`/api/options/net-drift?dte=${encodeURIComponent(dteFilter)}&range=24h${exactExpiry?'&expiry='+encodeURIComponent(exactExpiry):''}`, { signal: controller.signal });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = await res.json() as NetDriftSummaryV1;
         if (active && key.current === dteFilter) { setData(json); setError(null); }
@@ -28,6 +28,6 @@ export function useNetDrift(dteFilter: DeribitDteFilter, enabled: boolean): UseN
     void fetchDrift();
     const timer = setInterval(() => { if (document.visibilityState === 'visible') void fetchDrift(); }, 15_000);
     return () => { active = false; controller.abort(); clearInterval(timer); };
-  }, [dteFilter, enabled, revision]);
-  return { data, loading, error, refresh };
+  }, [dteFilter, enabled, revision,exactExpiry]);
+  return { data:enabled&&data?.dteBucket===dteFilter&&(data.exactExpiry??null)===exactExpiry?data:null, loading, error, refresh };
 }

@@ -1,4 +1,5 @@
 'use client';
+import OptionsLab from './OptionsLab';
 import LayoutFile from './LayoutFile';
 
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -714,7 +715,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         replayTrades,
     ]);
 
-    const netDrift = useNetDrift(dteFilter, dataMode === 'LIVE');
+    const exactFlow=selectedExpiryFilter&&!DERIBIT_DTE_FILTERS.includes(selectedExpiryFilter as DeribitDteFilter)?selectedExpiryFilter:null;
+    const netDrift = useNetDrift(dteFilter, dataMode === 'LIVE'&&!replayActive,exactFlow);
     const activeTrueFlow = trueFlowSnapshot
         ?? (dataMode === 'LIVE' && aggregateTradeFeed.capability === 'ENABLED'
             ? aggregateTradeFeed.trueFlow
@@ -1244,6 +1246,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                             </Popover.Portal>
                         </Popover.Root>
 
+                        <OptionsLab data={effectiveOptionsData} replay={replayActive} scope={exactFlow?dteFilter+" · "+exactFlow:dteFilter} drift={netDrift.data} bars={marketFeed.candles} tf={timeframe} venue={marketVenue}/>
                         <WorkspaceAccount />
                         <button
                             type="button"
