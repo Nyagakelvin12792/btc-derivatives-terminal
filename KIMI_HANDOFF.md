@@ -1,6 +1,6 @@
 # Release D | 12 December 2026
 
-Read docs/ai-coordination/MASTER_PLAN.md and .agents/handoffs/release-d.md first. Code fde9aaf3bbe21532fd56ba8542705b1ef0e72409. Release E is next. Preserve the distinction between captured and reconciled prints, displayed depth and executions, and inferred absorption and confirmed price response. Verify production and field evidence separately. Hosted accounts remain deferred. No live trading.
+Read docs/ai-coordination/MASTER_PLAN.md, .agents/handoffs/release-d.md and the release-d-crosshair.md follow-up first. Code fde9aaf3bbe21532fd56ba8542705b1ef0e72409. Release E is next. Preserve the distinction between captured and reconciled prints, displayed depth and executions, and inferred absorption and confirmed price response. Verify production and field evidence separately. Hosted accounts remain deferred. No live trading.
 
 # Release C follow-up | 12 December 2026
 
