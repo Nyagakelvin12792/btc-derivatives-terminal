@@ -1,12 +1,12 @@
 import type { LowerStudyStyleSettings as Style } from './study-pane-settings';
 import type { NetDriftPoint } from '../../lib/options/net-drift';
 
-export type PriceTick = {time:number;close:number};
+export type PriceTick = {time:number;close:number;step?:number};
 export const premium = new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1,style:'currency',currency:'USD',signDisplay:'exceptZero'});
 export const btc = new Intl.NumberFormat('en-US',{minimumFractionDigits:1,maximumFractionDigits:1});
 export const priceAt = (bars:readonly PriceTick[],sec:number) => {
     const bar=bars.findLast(b=>b.time<=sec);
-    return bar&&sec-bar.time<60 ? bar.close : null;
+    return bar&&sec-bar.time<(bar.step??60) ? bar.close : null;
 };
 export function flowFlags(style:Partial<Style>){
     const legs=style.showCallPutBreakdown!==false;
