@@ -711,7 +711,7 @@ export default function LowerStudyPane({
                     className="size-full"
                     style={{
                         display: !timeframeVisible || studyHidden ? 'none' : 'block',
-                        opacity: studySettings.style.opacityPct / 100,
+                        opacity: theme === 'light' && studySettings.style.opacityPct === 90 ? 1 : studySettings.style.opacityPct / 100,
                     }}
                 >
                     {activeStudy === 'CVD' && (

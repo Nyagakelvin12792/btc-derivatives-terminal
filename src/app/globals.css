@@ -34,15 +34,15 @@
   --border-subtle: #E2E8F0;
   --border-strong: #CBD5E1;
   --text-primary: #0F172A;
-  --text-secondary: #475569;
-  --text-muted: #64748B;
-  --bull: #089981;
+  --text-secondary: #172337;
+  --text-muted: #334155;
+  --bull: #006344;
   --bull-soft: rgba(8, 153, 129, 0.12);
-  --bear: #F23645;
+  --bear: #B0163D;
   --bear-soft: rgba(242, 54, 69, 0.12);
-  --accent: #2962FF;
+  --accent: #114CB2;
   --accent-soft: rgba(41, 98, 255, 0.10);
-  --gold: #D97706;
+  --gold: #884000;
   --gold-soft: rgba(217, 119, 6, 0.12);
   color-scheme: light;
 }
@@ -79,11 +79,11 @@
 }
 [data-theme="light"] .ux21-theme-shell .text-\[\#8390A0\],
 [data-theme="light"] .ux21-theme-shell .text-zinc-400 {
-  color: #475569 !important;
+  color: #172337 !important;
 }
 [data-theme="light"] .ux21-theme-shell .text-\[\#5C697A\],
 [data-theme="light"] .ux21-theme-shell .text-zinc-500 {
-  color: #64748B !important;
+  color: #334155 !important;
 }
 [data-theme="light"] * {
   scrollbar-color: #CBD5E1 #F5F7FA;

@@ -1858,7 +1858,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                 {((dataMode === 'LIVE' && (marketFeed.state === 'OFFLINE' || isError || data.dataMode !== 'LIVE')) || replayActive) && (
                     <div
                         data-testid="degraded-feed-notice"
-                        className="flex h-6 shrink-0 items-center justify-between border-t border-amber-500/25 bg-amber-500/10 px-3 font-sans text-[12px] text-amber-200"
+                        className="flex h-6 shrink-0 items-center justify-between border-t border-amber-500/25 bg-amber-500/10 px-3 font-sans text-[12px] text-[var(--gold)] font-semibold"
                     >
                         <span>
                             {replayActive
@@ -1870,7 +1870,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                         <button
                             type="button"
                             onClick={() => setDiagnosticsOpen(true)}
-                            className="font-medium underline underline-offset-2 hover:text-white"
+                            className="font-medium underline underline-offset-2 hover:text-[var(--text-primary)]"
                         >
                             Diagnostics
                         </button>

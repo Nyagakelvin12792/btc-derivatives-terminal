@@ -147,7 +147,7 @@ export function Momentum({
               textAnchor="end"
               x="99%"
               y={y(n) + "%"}
-              fill="#93a5bf"
+              fill="var(--text-secondary)" fontWeight="600"
               fontSize="10"
             >
               {n}

@@ -49,7 +49,7 @@ function StudyLegendRow({
     <div
       data-testid={rowTestId}
       className={`group flex items-center justify-between gap-2 px-2 py-1 text-[10.5px] transition-colors hover:bg-[var(--bg-hover)]/75 ${
-        visible ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)] opacity-65'
+        visible ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
       }`}
     >
       <div className="flex min-w-0 items-center gap-1.5">
@@ -78,7 +78,7 @@ function StudyLegendRow({
             type="button"
             onClick={onFit}
             title={`Fit ${label} to visible chart`}
-            className="rounded p-1 text-[var(--text-muted)] opacity-75 hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] hover:opacity-100 cursor-pointer"
+            className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] hover:opacity-100 cursor-pointer"
           >
             <Maximize2 className="h-2.5 w-2.5" />
           </button>
