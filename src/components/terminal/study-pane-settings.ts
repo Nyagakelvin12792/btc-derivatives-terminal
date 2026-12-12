@@ -37,7 +37,7 @@ export const DEFAULT_LOWER_STUDY_SETTINGS: LowerStudySettings = {
         showZeroLine: true,
         showGapShading: true,
         showPriceOverlay: true,
-        showCallPutBreakdown: false,
+        showCallPutBreakdown: true,
     },
     visibility: {
         '1m': true,
@@ -54,13 +54,15 @@ export function loadPersistedStudySettings(): LowerStudySettings {
     try {
         const raw = window.localStorage.getItem(STUDY_SETTINGS_STORAGE_KEY);
         if (!raw) return DEFAULT_LOWER_STUDY_SETTINGS;
-        const parsed = JSON.parse(raw) as Partial<LowerStudySettings>;
+        const parsed = JSON.parse(raw) as Partial<LowerStudySettings> & { driftDisplayVersion?: number };
         return {
             cvdAnchor: parsed.cvdAnchor ?? DEFAULT_LOWER_STUDY_SETTINGS.cvdAnchor,
             cvdSourceMode: parsed.cvdSourceMode === 'CAPTURED' ? 'CAPTURED' : 'HISTORICAL',
             style: {
                 ...DEFAULT_LOWER_STUDY_SETTINGS.style,
                 ...(parsed.style ?? {}),
+                // v1 stored false by default even when the user never touched the switch.
+                showCallPutBreakdown: parsed.driftDisplayVersion === 2 ? parsed.style?.showCallPutBreakdown ?? true : true,
                 opacityPct:
                     typeof parsed.style?.opacityPct === 'number' && Number.isFinite(parsed.style.opacityPct)
                         ? Math.max(30, Math.min(100, Math.round(parsed.style.opacityPct)))
@@ -79,7 +81,7 @@ export function loadPersistedStudySettings(): LowerStudySettings {
 export function savePersistedStudySettings(settings: LowerStudySettings): void {
     if (typeof window === 'undefined') return;
     try {
-        window.localStorage.setItem(STUDY_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+        window.localStorage.setItem(STUDY_SETTINGS_STORAGE_KEY, JSON.stringify({ ...settings, driftDisplayVersion: 2 }));
     } catch {
         // Ignore storage quota errors.
     }

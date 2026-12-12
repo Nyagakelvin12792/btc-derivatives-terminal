@@ -327,7 +327,7 @@ const chartOptions = {
         background: { type: ColorType.Solid, color: '#080d14' },
         textColor: '#8a97aa',
         fontFamily: '"IBM Plex Mono", ui-monospace, monospace',
-        fontSize: 10,
+        fontSize: 12,
         attributionLogo: false,
     },
     grid: {
@@ -1962,7 +1962,7 @@ export default function MarketStructureChart({
         const themeOptions = {
             layout: {
                 background: { type: ColorType.Solid, color: palette.canvas },
-                textColor: palette.textSecondary,
+                textColor: theme === 'light' ? palette.textPrimary : palette.textSecondary,
             },
             grid: {
                 vertLines: { color: gridColor },
@@ -5906,7 +5906,7 @@ export default function MarketStructureChart({
                     </div>
                 )}
             </div>
-            {Array.from({length:layout.grid-1},(_,i)=><ComparisonChart asOf={replayActive?(replayCursorMs??0)/1000:Infinity} key={i} tile={i+2} venue={marketVenue} clipboard={drawingClipboard} onCopy={copyDrawings} main={priceChartRef} bars={bars} linkTime={layout.time} followReplay={layout.replay||!replayActive} context={chartContextKey} cursor={sharedCrosshairTimeSec} hover={handleHoverTimeFromLowerPane} linkCursor={layout.cursor} drawings={layout.drawings?drawings:[]} levels={layout.levels?amtInputLevels:[]}/>)}
+            {Array.from({length:layout.grid-1},(_,i)=><ComparisonChart theme={theme} asOf={replayActive?(replayCursorMs??0)/1000:Infinity} key={i} tile={i+2} venue={marketVenue} clipboard={drawingClipboard} onCopy={copyDrawings} main={priceChartRef} bars={bars} linkTime={layout.time} followReplay={layout.replay||!replayActive} context={chartContextKey} cursor={sharedCrosshairTimeSec} hover={handleHoverTimeFromLowerPane} linkCursor={layout.cursor} drawings={layout.drawings?drawings:[]} levels={layout.levels?amtInputLevels:[]}/>)}
             </div>
             </div>
 

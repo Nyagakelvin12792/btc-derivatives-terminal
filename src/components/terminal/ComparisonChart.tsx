@@ -19,6 +19,7 @@ import {
 
 type Bar = { time: number; open: number; high: number; low: number; close: number };
 interface Props {
+    theme: 'light' | 'dark';
     asOf: number;
     tile: number;
     venue: string;
@@ -36,6 +37,7 @@ interface Props {
     linkCursor: boolean;
 }
 export default function ComparisonChart({
+    theme,
     asOf,
     tile,
     venue,
@@ -77,6 +79,14 @@ export default function ComparisonChart({
             view.chart.remove();
         };
     }, []);
+    useEffect(() => {
+        const light = theme === 'light';
+        state.current!.chart.applyOptions({
+            layout: { background: { type: ColorType.Solid, color: light ? '#FFFFFF' : '#080d14' },
+                textColor: light ? '#0F172A' : '#94a3b8' },
+            grid: { horzLines: { color: light ? '#E2E8F0' : '#162333' } },
+        });
+    }, [theme]);
     useEffect(() => {
         state.current!.candles.setData(
             bars.map((b) => ({ time: b.time as UTCTimestamp, open: b.open, high: b.high, low: b.low, close: b.close })),
