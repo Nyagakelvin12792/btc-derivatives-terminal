@@ -48,13 +48,17 @@ test('A chart price opens the alert editor and a repaired candle reconciles', as
     const demo = await (await request.get('/api/deribit?mode=demo')).json();
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.route('**/*', (r) => {
+    // Deliver the first candles while the pointer is over the initializing panes.
+    let deliver!: () => void;
+    const gate = new Promise<void>(resolve => { deliver = resolve });
+    await page.route('**/*', async (r) => {
         const u = new URL(r.request().url());
         const venue = u.searchParams.get('venue'),
             interval = u.searchParams.get('interval') || '1h';
         if (u.pathname === '/api/deribit')
             return r.fulfill({ json: { ...demo, dataMode: 'LIVE', timestamp: new Date().toISOString() } });
         if (u.pathname === '/api/binance/market') {
+            await gate;
             const step = Number.parseInt(interval) * ({ h: 3600, m: 60, d: 86400 }[interval.slice(-1)] || 60);
             const end = Math.floor(Date.now() / 1000 / step) * step;
             const candles = Array.from({ length: 200 }, (_, i) => {
@@ -118,6 +122,8 @@ test('A chart price opens the alert editor and a repaired candle reconciles', as
     const open = page.getByRole('button', { name: 'Order flow', exact: true });
     await open.click({ timeout: 10000 });
     const panel = page.getByRole('complementary', { name: 'Order flow research' });
+    await page.mouse.move(950, 300);
+    deliver();
     await expect(panel).toContainText('Reconciled');
     await expect(panel).toContainText('3 / 3 BTC');
     await panel.getByLabel('Close order flow').click();

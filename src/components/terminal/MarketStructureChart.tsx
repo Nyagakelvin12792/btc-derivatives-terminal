@@ -1,4 +1,5 @@
 'use client';
+import { syncCrosshair } from '../../lib/chart-coordination/sync-crosshair';
 import {matchesCandle} from '../../lib/orderflow/desk-metrics';
 import FlowResearch from './FlowResearch';
 import {FlowDesk,useDesk} from './FlowDesk';
@@ -1897,11 +1898,11 @@ export default function MarketStructureChart({
             const targetSec = Number(param.time);
             const cvdPoint = findByTime(cvdBarsRef.current, targetSec);
             if (cvdPoint && isCvdBar(cvdPoint) && cvdSeriesRef.current && cvdChartRef.current) {
-                cvdChartRef.current.setCrosshairPosition(cvdPoint.close, param.time, cvdSeriesRef.current);
+                syncCrosshair(cvdChartRef.current, cvdPoint.close, param.time, cvdSeriesRef.current);
             }
             const deltaPoint = findByTime(deltaBarsRef.current, targetSec);
             if (deltaPoint && deltaSeriesRef.current && deltaChartRef.current) {
-                deltaChartRef.current.setCrosshairPosition(deltaPoint.value, param.time, deltaSeriesRef.current);
+                syncCrosshair(deltaChartRef.current, deltaPoint.value, param.time, deltaSeriesRef.current);
             }
             queueMicrotask(() => { crosshairSyncRef.current = false; });
         };
@@ -3042,7 +3043,7 @@ export default function MarketStructureChart({
             if (!bar) return;
             lowerPaneHoverActiveRef.current = true;
             crosshairSyncRef.current = true;
-            main.setCrosshairPosition(bar.close, param.time, candles);
+            syncCrosshair(main, bar.close, param.time, candles);
             if (chartSurfaceRef.current) chartSurfaceRef.current.dataset.crosshairTime = String(param.time);
             if (orderFlowPaneRef.current) orderFlowPaneRef.current.dataset.crosshairTime = String(param.time);
             setCrosshairFromLowerPane(true);
@@ -3571,18 +3572,18 @@ export default function MarketStructureChart({
 
         crosshairSyncRef.current = true;
         if (point.price !== null && point.time !== null) {
-            main.setCrosshairPosition(point.price, point.time as any, candles);
+            syncCrosshair(main, point.price, point.time as any, candles);
             if (chartSurfaceRef.current) chartSurfaceRef.current.dataset.crosshairTime = String(point.time);
             if (orderFlowPaneRef.current) orderFlowPaneRef.current.dataset.crosshairTime = String(point.time);
 
             const targetSec = Number(point.time);
             const cvdPoint = findByTime(cvdBarsRef.current, targetSec);
             if (cvdPoint && isCvdBar(cvdPoint) && cvdSeriesRef.current && cvdChartRef.current) {
-                cvdChartRef.current.setCrosshairPosition(cvdPoint.close, point.time as any, cvdSeriesRef.current);
+                syncCrosshair(cvdChartRef.current, cvdPoint.close, point.time as any, cvdSeriesRef.current);
             }
             const deltaPoint = findByTime(deltaBarsRef.current, targetSec);
             if (deltaPoint && deltaSeriesRef.current && deltaChartRef.current) {
-                deltaChartRef.current.setCrosshairPosition(deltaPoint.value, point.time as any, deltaSeriesRef.current);
+                syncCrosshair(deltaChartRef.current, deltaPoint.value, point.time as any, deltaSeriesRef.current);
             }
         }
         queueMicrotask(() => { crosshairSyncRef.current = false; });
