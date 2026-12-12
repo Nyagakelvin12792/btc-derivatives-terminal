@@ -1,14 +1,14 @@
 # Release B implementation handoff | 12 December 2026
 
-Current implementation c13b25d76a5c8ce83d8caf3d1743f31476a17920 on agent/core-r21, draft PR #14. The user asked Codex to finish B first. No parallel writer. Fetch the PR head before continuing. Preserve local changes. Keep Supabase deferred and all execution simulated. Production signoff remains open.
+Current implementation b0f3a337e7a77fcbbf1b4d112a6fb237b3f0d773 on agent/core-r21, draft PR #14. The user asked Codex to finish B first. No parallel writer. Fetch the PR head before continuing. Preserve local changes. Keep Supabase deferred and all execution simulated. Production signoff remains open.
 
 ## Current evidence
 
-- R03 and R04. Objects adds VWAP, volume, delta and TPO profiles and anchored bar CVD. Extra price studies have explicit JEV opt-in. Added group selection, copy and paste, Escape cancellation and per-study overrides. Primary settings still supply defaults. Check source and period independence, copying across independent charts and bar coverage before signoff.
-- R05. Drawing search, rename, favorites, multi-select, bulk visibility and lock, styles, ordering, coordinate editing for non-position tools and optional OHLC snapping. Check extension and invalidation behavior for each drawing.
+- R03 and R04. Objects adds VWAP, volume, delta and TPO profiles and anchored bar CVD. Extra price studies have explicit JEV opt-in. Added group selection, copy and paste, Escape cancellation and per-study overrides. Primary settings still supply defaults. VWAP sources and TPO periods have per-instance overrides. Confirm live feed coverage before signoff.
+- R05. Drawing search, rename, favorites, multi-select, bulk visibility and lock, styles, ordering, coordinate editing for non-position tools and optional OHLC snapping. Trendlines extend right. Lines and rectangles support directional close invalidation. Tile drawing transfer supports independent copies.
 - R06. Objects opens grid, link, template and pin controls. Comparison tiles use the main BTC feed and timeframe with independent price scales. Drawing projections are read-only. Unlinking replay freezes the comparison horizon. Pin studies to stack, resize and reorder lower panes. Verify restored scales and cursor accuracy during pan and replay.
-- R10. Developing HLC3 VWAP and estimated delta POC join POC and value trails. Profile split and composite span preserve sources. Fixed POC labels track subsequent touches. Session ranges use local clocks and continuous 1m, 5m or 15m bars. Classification shows price relative to initial balance. Full auction classification and all untouched levels still need review.
-- Local production build and TypeScript passed. Vitest passed 642 tests across 118 files. Two isolated Chromium demo tests in tests/ui/release-b.pw.ts passed. They checked saved records through 1D, 4H, 15m, 5m and reload, four panes, four charts, returning to one chart, grouped moves, undo and cancel. These checks do not prove live calculations, replay isolation or pixel alignment. No production release claimed.
+- R10. Developing HLC3 VWAP and estimated delta POC join POC and value trails. Profile split and composite span preserve sources. Fixed POC, value edges and delta POC labels track subsequent touches. Session ranges use local clocks and continuous 1m, 5m or 15m bars. Classification describes closed-bar extensions, two-sided expansion, returns and consecutive closes outside initial balance.
+- Local production build and TypeScript passed. Vitest passed 644 tests across 119 files. Three isolated Chromium demo tests in tests/ui/release-b.pw.ts passed. They checked saved records through 1D, 4H, 15m, 5m and reload, four panes, four charts, returning to one chart, grouped moves, undo, cancel, tile transfer and hiding a future drawing during fixture replay. These checks do not prove live calculations, replay isolation or pixel alignment. No production release claimed.
 
 ## Original acceptance checklist
 
@@ -19,7 +19,7 @@ Current implementation c13b25d76a5c8ce83d8caf3d1743f31476a17920 on agent/core-r2
 
 ### Evidence and release gates
 
-Prior session reported TypeScript passing and 639 Vitest tests across 117 files. Desktop demo checked two extra AVWAP IDs, persistence, independent movement and creation of a profile record. Rendering, numerical accuracy and full acceptance remain open. Re-run checks on current HEAD. Start with tests/ui/workspace-copies.pw.ts and r21-draft.pw.ts. Use isolated demo fixtures, block external and backend traffic, allow local development assets.
+Historical baseline only. Prior session reported TypeScript passing and 639 Vitest tests across 117 files. Desktop demo checked two extra AVWAP IDs, persistence, independent movement and creation of a profile record. Rendering, numerical accuracy and full acceptance remain open. Re-run checks on current HEAD. Start with tests/ui/workspace-copies.pw.ts and r21-draft.pw.ts. Use isolated demo fixtures, block external and backend traffic, allow local development assets.
 
 Test five anchors and three profiles across reload, timeframe changes and replay. Check linked duplication, undo, hidden objects, chart alignment and layout restoration. Compare daily, 4H, 15m and 5m against fixed inputs without future leakage. Capture screenshots and numerical assertions. Run full tests, type checks and production build. Verify preview against exact commit. Resolve regressions before merge. Deploy via existing Vercel project btc-terminal-codex, verify production alias, asset version and smoke tests. Record previous good deployment for rollback. PR preview alone proves no production change.
 
