@@ -75,6 +75,8 @@ export interface DeltaProfileCalcOptions {
 export const MAX_PROFILE_ROWS = 2000;
 
 export interface DevelopingVolumeProfilePoint {
+    deltaPoc?: number | null;
+    vwap?: number | null;
     time: number;
     poc: number;
     vah: number;
@@ -218,11 +220,17 @@ export function calculateDevelopingVolumeProfile(
     // Each historical grid uses only the range observable at its sample time.
     const stride = Math.max(1, Math.ceil((hiIdx - loIdx + 1) / 100));
     const points: DevelopingVolumeProfilePoint[] = [];
+    let weighted = 0, volume = 0;
     for (let i = loIdx; i <= hiIdx; i++) {
+        const b = bars[i];
+        if (b.volume > 0) {
+            weighted += (b.high + b.low + b.close) / 3 * b.volume;
+            volume += b.volume;
+        }
         if ((i-loIdx)%stride !== 0 && i !== hiIdx) continue;
         const rows = calculateBarApproximatedVolumeProfile(bars,loIdx,i,rowCountOrOptions);
         const levels = calculateVolumeProfileLevels(rows,valueAreaFraction);
-        if (levels) points.push({time:Number(bars[i].time),poc:levels.poc,vah:levels.vah,val:levels.val});
+        if (levels) points.push({deltaPoc:rows.some(r=>r.delta!==0)?calculateDeltaProfile(rows,levels).deltaPocPrice:null,vwap:volume?weighted/volume:null,time:Number(bars[i].time),poc:levels.poc,vah:levels.vah,val:levels.val});
     }
     return points;
 }

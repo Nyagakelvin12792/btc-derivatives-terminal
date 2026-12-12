@@ -54,6 +54,8 @@ import {
 } from '../../lib/chart-coordination/chart-scale-persistence';
 import { Copy, Eye, EyeOff, Lock, Move, Settings, Trash2, Type as TypeIcon, Undo2, Unlock } from 'lucide-react';
 import type { TerrainDataContractV2 } from '../../lib/terrain/types';
+import {auctionWindow,sessions as auctionSessions} from '../../lib/indicators/auction-window';
+import ComparisonChart from './ComparisonChart';
 import { buildCvdBars, buildDeltaHistogram, selectLiquidityLevels, type CvdAnchor } from '../../lib/binance/analytics';
 import { useBinanceMarketFeed, type BinanceMarketFeed } from '../../lib/binance/use-market-feed';
 import { buildPreviousExtremes, attachHistoricalReferences } from '../../lib/amt/previous-extremes';
@@ -599,7 +601,7 @@ export default function MarketStructureChart({
     const [crosshairFromLowerPane, setCrosshairFromLowerPane] = useState<boolean>(false);
     const [visibleTimeBounds, setVisibleTimeBounds] = useState<{ fromSec: number; toSec: number } | null>(null);
     const [workspaceHeight, setWorkspaceHeight] = useState<number>(640);
-    const [studyHidden, setStudyHidden] = useState<boolean>(false);
+    const [hiddenPanes, setHiddenPanes] = useState<Record<string,boolean>>({});
     const [studyMaximized, setStudyMaximized] = useState<boolean>(false);
     const [studySettings, setStudySettings] = useState<LowerStudySettings>(() => loadPersistedStudySettings());
     const [visibleLogicalRangeState, setVisibleLogicalRangeState] = useState<{ from: number; to: number } | null>(null);
@@ -881,6 +883,22 @@ export default function MarketStructureChart({
         savePersistedStudySettings(next);
     }, []);
 
+    type Study=typeof activeOrderFlowStudy;
+    const [layout,setLayout]=useState({grid:1,replay:true,snap:true,session:"New York" as keyof typeof auctionSessions,time:true,cursor:true,drawings:false,levels:false,stack:[] as Study[],sizes:{} as Record<string,number>});
+    const [templateName,setTemplateName]=useState('Default');
+    const [loadedLayout,loadLayout]=useState(false);
+    const [maxPane,maximize]=useState<Study|null>(null);
+    useEffect(()=>{
+        try{
+            const l=JSON.parse(localStorage.getItem('btc-chart-layout-b1')||'null');
+            if(l&&[1,2,4].includes(l.grid)&&Array.isArray(l.stack)&&l.sizes)setLayout(current=>({...current,...l}));
+        }catch{}
+        loadLayout(true);
+    },[]);
+    useEffect(()=>{if(loadedLayout)try{localStorage.setItem('btc-chart-layout-b1',JSON.stringify(layout))}catch{setDrawingStatus('Layout storage unavailable')}},[layout,loadedLayout]);
+    const paneList=Array.from(new Set([...layout.stack,activeOrderFlowStudy]));
+    const shownPanes=maxPane&&paneList.includes(maxPane)?[maxPane]:paneList;
+    const paneKey=shownPanes.join(',');
     const handleResizeStudyPane = useCallback((nextHeight: number) => {
         const containerHeight = workspaceContainerRef.current?.clientHeight;
         if (studyMaximized) setStudyMaximized(false);
@@ -1786,10 +1804,10 @@ export default function MarketStructureChart({
                     }
                 });
             }
-            const flowChart = cvdChartRef.current ?? deltaChartRef.current;
-            if (rangeValue && flowChart && !rangeSyncRef.current) {
+            if (rangeValue && !rangeSyncRef.current) {
                 rangeSyncRef.current = true;
-                flowChart.timeScale().setVisibleLogicalRange(rangeValue);
+                cvdChartRef.current?.timeScale().setVisibleLogicalRange(rangeValue);
+                deltaChartRef.current?.timeScale().setVisibleLogicalRange(rangeValue);
                 queueMicrotask(() => { rangeSyncRef.current = false; });
             }
         };
@@ -2020,8 +2038,8 @@ export default function MarketStructureChart({
                 rangeSyncRef.current = true;
                 chart.timeScale().setVisibleLogicalRange(restored);
                 lastKnownLogicalRangeRef.current = restored;
-                const flowChart = cvdChartRef.current ?? deltaChartRef.current;
-                if (flowChart) flowChart.timeScale().setVisibleLogicalRange(restored);
+                cvdChartRef.current?.timeScale().setVisibleLogicalRange(restored);
+                deltaChartRef.current?.timeScale().setVisibleLogicalRange(restored);
                 queueMicrotask(() => { rangeSyncRef.current = false; });
                 if (
                     !savedScale.autoScale &&
@@ -2220,7 +2238,7 @@ export default function MarketStructureChart({
         lowerBand3SeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band3.enabled ? sample(multiBandAvwap.band3Lower) : []);
     }, [replayActive,replayCursorMs,barTimes, timeframe, anchorIndex, avwapSettings, chartContextKey, chartLayers.avwap, hideChartTools, ivWallsOnlyMode, multiBandAvwap, showAvwapBands]);
 
-    type ExtraAnchor={id:string,venue:string,time:number,hidden:boolean,end?:number,profile?:boolean,locked?:boolean,name?:string,color?:string,bands?:boolean,group?:string,deleted?:boolean,rows?:number};
+    type ExtraAnchor={id:string,venue:string,time:number,hidden:boolean,end?:number,profile?:boolean,locked?:boolean,name?:string,color?:string,bands?:boolean,group?:string,deleted?:boolean,clock?:boolean,rows?:number,kind?:"delta"|"tpo"|"cvd",va?:number,sd?:number,watch?:boolean,favorite?:boolean,trail?:boolean};
     const [extras,setExtras]=useState<ExtraAnchor[]>([]);
     const [anchorsReady,setAnchorsReady]=useState(false);
     useEffect(()=>{
@@ -2233,6 +2251,16 @@ export default function MarketStructureChart({
     useEffect(()=>{if(!anchorsReady)return;try{localStorage.setItem('btc-extra-anchors-v1',JSON.stringify(extras));}
         catch{setDrawingStatus('Could not save additional VWAP anchors');}},[extras,anchorsReady]);
     const [pickAnchor,setPickAnchor]=useState<string|null>(null);
+    const session=useMemo(()=>auctionWindow(bars,layout.session,TIMEFRAME_SECONDS[timeframe]),[bars,layout.session,timeframe]);
+    const [selection,selectStudies]=useState<string[]>([]);
+    const [drawingIds,setDrawingIds]=useState<string[]>([]);
+    const [favorites,showFavorites]=useState(false);
+    const [clipboard,copyStudies]=useState<ExtraAnchor[]>([]);
+    useEffect(()=>{
+        const cancel=(e:KeyboardEvent)=>{if(e.key==='Escape')setPickAnchor(null)};
+        window.addEventListener('keydown',cancel);
+        return ()=>window.removeEventListener('keydown',cancel);
+    },[]);
     const [objectSearch,setObjectSearch]=useState('');
     const [pastExtras,setPastExtras]=useState<ExtraAnchor[][]>([]);
     function editExtras(next:ExtraAnchor[]){
@@ -2242,13 +2270,19 @@ export default function MarketStructureChart({
     const updateExtra=(id:string,patch:Partial<ExtraAnchor>)=>editExtras(extras.map(x=>x.id===id?{...x,...patch}:x));
     const profileCanvas=useRef<HTMLCanvasElement>(null);
     const extraProfiles=useMemo(()=>extras.filter(x=>x.profile && !x.deleted && !x.hidden && x.venue===marketVenue && !hideChartTools && !ivWallsOnlyMode).flatMap(x=>{
-        if(!hasAnchoredCoverage(studyBars,x.time))return [];
-        const selected=studyBars.filter(b=>Number(b.time)>=x.time && Number(b.time)<=(x.end??Infinity) && (!replayActive || Number(b.time)*1000<=(replayCursorMs??0)));
+        const profileBars=x.clock?bars:studyBars; if(!hasAnchoredCoverage(profileBars,x.time))return [];
+        const selected=profileBars.filter(b=>Number(b.time)>=x.time && Number(b.time)<=(x.end??Infinity) && (!replayActive || Number(b.time)*1000<=(replayCursorMs??0)));
         if(!selected.length)return [];
-        const rows=calculateBarApproximatedVolumeProfile(selected,0,selected.length-1,x.rows??48);
-        const levels=computeProfileLevels(rows,storeVpSettings.valueAreaPercent/100);
-        return levels?[{x,rows,levels,max:Math.max(1,...rows.map(r=>r.volume))}]:[];
-    }),[extras,marketVenue,hideChartTools,ivWallsOnlyMode,studyBars,replayActive,replayCursorMs,storeVpSettings.valueAreaPercent]);
+        const va=x.va??storeVpSettings.valueAreaPercent;
+        const tpo=x.kind==='tpo'?calculateFixedRangeTpoProfile(selected,0,selected.length-1,{...tpoSettings,valueAreaPercent:va}):null;
+        if(x.kind==='tpo'&&!tpo)return [];
+        const rows=tpo?tpo.rows.map(row=>({...row,volume:row.tpoCount,delta:0,upShare:0,upVolume:0,downVolume:0})):calculateBarApproximatedVolumeProfile(selected,0,selected.length-1,x.rows??48);
+        const levels=tpo?{poc:tpo.tpoPoc,vah:tpo.tpoVah,val:tpo.tpoVal}:computeProfileLevels(rows,va/100);
+        const dominant=rows.reduce<typeof rows[number]|undefined>((a,b)=>Math.abs(b.delta)>Math.abs(a?.delta??0)?b:a,undefined);
+        const trail=x.trail&&!tpo?calculateDevelopingVolumeProfile(selected,0,selected.length-1,x.rows??48,va/100):[];
+        const tested=x.end&&levels?profileBars.some(b=>Number(b.time)>x.end!&&(!replayActive||Number(b.time)*1000<=(replayCursorMs??0))&&b.low<=levels.poc&&b.high>=levels.poc):false;
+        return levels?[{x,rows,levels,trail,tested,dominant,max:Math.max(1,...rows.map(r=>x.kind==="delta"?Math.abs(r.delta):r.volume))}]:[];
+    }),[bars,tpoSettings,extras,marketVenue,hideChartTools,ivWallsOnlyMode,studyBars,replayActive,replayCursorMs,storeVpSettings.valueAreaPercent]);
     useEffect(()=>{
         const canvas=profileCanvas.current;
         const ctx=canvas?.getContext('2d');
@@ -2264,7 +2298,7 @@ export default function MarketStructureChart({
             if(last===signature)return;
             last=signature;
             canvas.width=w*d;canvas.height=h*d;ctx.scale(d,d);
-            for(const {x,rows,levels,max} of extraProfiles){
+            for(const {x,rows,levels,max,trail,dominant,tested} of extraProfiles){
                 const index=barTimes.findLastIndex(t=>t<=x.time);
                 const left=chart.timeScale().logicalToCoordinate(Math.max(0,index) as import('lightweight-charts').Logical);
                 if(left===null)continue;
@@ -2277,19 +2311,38 @@ export default function MarketStructureChart({
                     const y=series.priceToCoordinate(r.high),bottom=series.priceToCoordinate(r.low);
                     if(y===null||bottom===null)continue;
                     ctx.globalAlpha=r.price>=levels.val&&r.price<=levels.vah?.55:.23;
-                    ctx.fillRect(start,y,width*r.volume/max,Math.max(1,bottom-y-1));
+                    const delta=x.kind==='delta';
+                    ctx.fillStyle=delta?(r.delta<0?'#f87171':'#2dd4bf'):color;
+                    ctx.fillRect(start,y,width*(delta?Math.abs(r.delta):r.volume)/max,Math.max(1,bottom-y-1));
                 }
                 ctx.globalAlpha=1;ctx.font='11px sans-serif';
-                for(const [label,value] of [['VAH',levels.vah],['POC',levels.poc],['VAL',levels.val]] as const){
+                ctx.fillStyle=color;
+                for(const field of ['poc','vah','val','deltaPoc','vwap'] as const){
+                    if(!trail.length)break;
+                    ctx.strokeStyle=field==='deltaPoc'?'#fb923c':field==='vwap'?'#a78bfa':color;
+                    ctx.beginPath();
+                    for(const point of trail){
+                        const price=point[field];
+                        if(price==null)continue;
+                        const px=chart.timeScale().logicalToCoordinate(barTimes.findLastIndex(t=>t<=point.time) as import('lightweight-charts').Logical);
+                        const py=series.priceToCoordinate(price);
+                        if(px!==null&&py!==null)ctx.lineTo(px,py);
+                    }
+                    ctx.stroke();
+                }
+                const labels:[string,number][]=[['VAH',levels.vah],['POC',levels.poc],['VAL',levels.val]];
+                if(x.kind==='delta'&&dominant)labels.push(['Δ POC',dominant.price]);
+                for(const [label,value] of labels){
                     const y=series.priceToCoordinate(value);
                     if(y===null)continue;
-                    ctx.fillRect(start,y,right-start,label==='POC'?2:1);
-                    ctx.fillText((x.name||'VP')+' '+label+' '+value.toFixed(1),start+3,y-3);
+                    if(!trail.length)ctx.fillRect(start,y,right-start,label==='POC'?2:1);
+                    ctx.fillText((x.name||x.kind?.toUpperCase()||'VP')+' '+label+' '+value.toFixed(1)+(label==='POC'&&x.end&&x.end<=barTimes.at(-1)!?(tested?' tested':' untouched'):''),start+3,y-3);
                 }
             }
         }
         draw();return ()=>cancelAnimationFrame(frame);
     },[extraProfiles,barTimes,chartContextKey]);
+    const extraAvwap=(item:ExtraAnchor,idx:number)=>computeMultiBandAvwapFromPrefixSums(avwapPrefixSums,idx,{...avwapSettings,bandsEnabled:true,band1:{...avwapSettings.band1,multiplier:item.sd??avwapSettings.band1.multiplier}},studyBars);
     const extraLines=useRef(new Map<string,LineSeriesApi>());
     useEffect(()=>{
         const chart=priceChartRef.current;
@@ -2308,7 +2361,8 @@ export default function MarketStructureChart({
             if(item.profile||item.deleted||item.hidden||item.venue!==marketVenue||hideChartTools||ivWallsOnlyMode)continue;
             const idx=studyBars.findIndex(b=>Number(b.time)>=item.time);
             if(idx<0 || !hasAnchoredCoverage(studyBars,item.time))continue;
-            const values=computeMultiBandAvwapFromPrefixSums(avwapPrefixSums,idx,{...avwapSettings,bandsEnabled:true},studyBars);
+            if(item.kind==='cvd')continue;
+            const values=extraAvwap(item,idx);
             const keys: (keyof typeof values)[]=['center'];
             if(item.bands){
                 if(avwapSettings.band1.enabled)keys.push('band1Upper','band1Lower');
@@ -2336,7 +2390,13 @@ export default function MarketStructureChart({
         return Number.isFinite(t)&&t>0?t:null;
     }
     function saveExtra(id:string,time:number){
-        if(id.startsWith('end:')){
+        if(id.startsWith('split:')){
+            const x=extras.find(r=>r.id===id.slice(6));
+            if(!x||x.locked||time<=x.time||time>(x.end??Infinity)){setDrawingStatus('Pick a candle inside this profile');return;}
+            const before=(x.clock?bars:studyBars).findLast(b=>Number(b.time)<time&&Number(b.time)>=x.time);
+            if(!before){setDrawingStatus('Select a later split');return;}
+            editExtras([...extras,{...x,id:crypto.randomUUID(),end:Number(before.time),group:undefined,watch:false,name:'Split A'},{...x,id:crypto.randomUUID(),time,group:undefined,watch:false,name:'Split B'}]);
+        }else if(id.startsWith('end:')){
             const x=extras.find(r=>r.id===id.slice(4));
             if(x && time>=x.time)updateExtra(x.id,{end:time});
             else {setDrawingStatus('Choose an end after the anchor');return;}
@@ -2346,7 +2406,7 @@ export default function MarketStructureChart({
                 const linked=extras.filter(x=>x.id===id || (old.group && x.group===old.group));
                 if(linked.some(x=>x.locked)){setDrawingStatus('Unlock linked anchors first');setPickAnchor(null);return;}
                 editExtras(extras.map(x=>linked.includes(x)?{...x,time,end:x.end?time+x.end-x.time:undefined}:x));
-            }else editExtras([...extras,{id,time,venue:marketVenue,hidden:false,profile:id.startsWith('vp:')}]);
+            }else editExtras([...extras,{id,time,venue:marketVenue,hidden:false,profile:/^(vp|delta|tpo):/.test(id),kind:id.startsWith('delta:')?'delta':id.startsWith('tpo:')?'tpo':id.startsWith('cvd:')?'cvd':undefined}]);
         }
         setPickAnchor(null);
     }
@@ -2796,6 +2856,11 @@ export default function MarketStructureChart({
             if (!rangeValue || !main || rangeSyncRef.current) return;
             rangeSyncRef.current = true;
             main.timeScale().setVisibleLogicalRange(rangeValue);
+            for(const chart of [cvdChartRef.current,deltaChartRef.current]){
+                const r=chart?.timeScale().getVisibleLogicalRange();
+                if(r&&(Math.abs(r.from-rangeValue.from)>0.001||Math.abs(r.to-rangeValue.to)>0.001))
+                    chart?.timeScale().setVisibleLogicalRange(rangeValue);
+            }
             queueMicrotask(() => { rangeSyncRef.current = false; });
         };
         const syncMainCrosshair: Parameters<IChartApi['subscribeCrosshairMove']>[0] = (param) => {
@@ -2826,7 +2891,8 @@ export default function MarketStructureChart({
             queueMicrotask(() => { crosshairSyncRef.current = false; });
         };
 
-        if (activeOrderFlowStudy === 'CVD' && cvdHostRef.current) {
+        const cleanups:Array<()=>void>=[];
+        if (shownPanes.includes('CVD') && cvdHostRef.current) {
             const palette = getChartThemeColors(useUx21Store.getState().theme);
             const chart = createChart(cvdHostRef.current, {
                 ...chartOptions,
@@ -2882,7 +2948,7 @@ export default function MarketStructureChart({
             chart.timeScale().subscribeVisibleLogicalRangeChange(handleCvdRange);
             chart.subscribeCrosshairMove(syncMainCrosshair);
             requestAnimationFrame(updateResetMarkers);
-            return () => {
+            cleanups.push(() => {
                 resizeObserver.disconnect();
                 chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleCvdRange);
                 chart.unsubscribeCrosshairMove(syncMainCrosshair);
@@ -2893,9 +2959,9 @@ export default function MarketStructureChart({
                 prevCvdContextRef.current = { sig: '', len: 0, first: 0, last: 0 };
                 updateCvdResetMarkersRef.current = () => undefined;
                 setCvdResetMarkers([]);
-            };
+            });
         }
-        if (activeOrderFlowStudy === 'DELTA' && deltaHostRef.current) {
+        if (shownPanes.includes('DELTA') && deltaHostRef.current) {
             const palette = getChartThemeColors(useUx21Store.getState().theme);
             const chart = createChart(deltaHostRef.current, {
                 ...chartOptions,
@@ -2922,7 +2988,7 @@ export default function MarketStructureChart({
             }
             chart.timeScale().subscribeVisibleLogicalRangeChange(syncMainRange);
             chart.subscribeCrosshairMove(syncMainCrosshair);
-            return () => {
+            cleanups.push(() => {
                 chart.timeScale().unsubscribeVisibleLogicalRangeChange(syncMainRange);
                 chart.unsubscribeCrosshairMove(syncMainCrosshair);
                 chart.remove();
@@ -2930,9 +2996,22 @@ export default function MarketStructureChart({
                 deltaSeriesRef.current = null;
                 previousDeltaCountRef.current = 0;
                 prevDeltaContextRef.current = { sig: '', len: 0, first: 0, last: 0 };
-            };
+            });
         }
-    }, [activeOrderFlowStudy, studyPaneOpen]);
+        return ()=>cleanups.forEach(f=>f());
+    }, [paneKey, studyPaneOpen]);
+
+    useEffect(()=>{
+        const chart=cvdChartRef.current;
+        if(!chart||useCapturedCvdInPane||hideChartTools||ivWallsOnlyMode)return;
+        const lines=extras.filter(x=>x.kind==='cvd'&&x.venue===marketVenue&&!x.hidden&&!x.deleted&&bars.length&&Number(bars[0].time)<=x.time).map(x=>{
+            const line=chart.addSeries(LineSeries,{title:x.name||'Anchored Δ · bars',color:x.color??'#a78bfa',lineWidth:2,priceLineVisible:false});
+            let sum=0;
+            line.setData(deltaBars.filter(b=>Number(b.time)>=x.time&&(!replayActive||Number(b.time)*1000<=(replayCursorMs??0))).map(b=>({time:b.time,value:sum+=b.value})));
+            return line;
+        });
+        return ()=>{if(chart===cvdChartRef.current)lines.forEach(l=>chart.removeSeries(l))};
+    },[paneKey,studyPaneOpen,useCapturedCvdInPane,hideChartTools,ivWallsOnlyMode,extras,marketVenue,bars,deltaBars,replayActive,replayCursorMs]);
 
     useEffect(() => {
         const series = cvdSeriesRef.current;
@@ -3301,10 +3380,10 @@ export default function MarketStructureChart({
                 .map((candidate) => ({ candidate, coordinate: candles.priceToCoordinate(candidate) }))
                 .filter((candidate) => candidate.coordinate !== null)
                 .sort((left, right) => Math.abs(Number(left.coordinate) - y) - Math.abs(Number(right.coordinate) - y))[0];
-            if (magnet && Math.abs(Number(magnet.coordinate) - y) <= 8) price = magnet.candidate;
+            if (layout.snap && magnet && Math.abs(Number(magnet.coordinate) - y) <= 8) price = magnet.candidate;
         }
         return { time: resolvedTime, price };
-    }, [bars, timeframe]);
+    }, [bars, timeframe,layout.snap]);
 
     const handleLeftPaneCrosshair = useCallback((point: { price: number | null; time: number | null }) => {
         setSyncedHoverPrice(point.price);
@@ -3510,9 +3589,22 @@ export default function MarketStructureChart({
                 });
             }
         }
+        for(const {x,levels} of extraProfiles){
+            if(!x.watch)continue;
+            for(const source of ['POC','VAL','VAH'] as const){
+                out.push({id:x.id+source,source,label:(x.name||x.kind||'VP')+' '+source,price:levels[source.toLowerCase() as 'poc'|'val'|'vah'],anchorLabel:'Extra profile · bar estimate',userSelected:true});
+            }
+        }
+        for(const x of extras){
+            if(!x.watch||x.deleted||x.hidden||x.venue!==marketVenue||x.profile||x.kind||hideChartTools||ivWallsOnlyMode||!hasAnchoredCoverage(studyBars,x.time))continue;
+            const idx=studyBars.findIndex(b=>Number(b.time)>=x.time);
+            if(idx<0)continue;
+            const price=multiBandAvwap && computeMultiBandAvwapFromPrefixSums(avwapPrefixSums,idx,avwapSettings,studyBars).center.findLast(p=>!replayActive||Number(p.time)*1000<=(replayCursorMs??0))?.value;
+            if(price)out.push({id:x.id,source:'AVWAP',label:x.name||'Extra AVWAP',price,anchorLabel:'Manual AVWAP',userSelected:true});
+        }
         out.push(...jevMarketContext.levels);
         return out.map((level) => attachHistoricalReferences(level, previousExtremes));
-    }, [previousExtremes, jevMarketContext.levels, avwapSettings.anchorMode, chartLayers.avwap, chartLayers.volumeProfile, drawings, multiBandAvwap, profile, profileLevels, selectedAmtLevelId, selectedDrawingId, vpApproachMode]);
+    }, [extras,extraProfiles,marketVenue,hideChartTools,ivWallsOnlyMode,studyBars,avwapPrefixSums,avwapSettings,replayActive,replayCursorMs,previousExtremes, jevMarketContext.levels, avwapSettings.anchorMode, chartLayers.avwap, chartLayers.volumeProfile, drawings, multiBandAvwap, profile, profileLevels, selectedAmtLevelId, selectedDrawingId, vpApproachMode]);
 
     const amtTradeFeed = observationTradeFeed ?? aggregateTradeFeed;
     const causalReplayTrades = useMemo(() => {
@@ -4405,9 +4497,10 @@ export default function MarketStructureChart({
                     </>
                 )}
 
+            <div className="grid min-w-0 flex-1" style={{gridTemplateColumns:layout.grid===1?'1fr':'repeat(2,minmax(0,1fr))',gridTemplateRows:layout.grid===4?'repeat(2,minmax(0,1fr))':'1fr'}}>
             <div
                 ref={chartSurfaceRef}
-                className="relative min-h-[240px] min-w-0 flex-1 overflow-hidden"
+                className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
                 role="group"
                 aria-label={`${dataMode === 'LIVE' ? 'Live' : 'Demo'} BTC price chart with options structure overlays`}
                 data-drawing-count={drawings.length}
@@ -4420,18 +4513,67 @@ export default function MarketStructureChart({
                     onPointerDown={handleBlankChartPointerDown}
                 />
                 {extraProfiles.length>0 && <canvas ref={profileCanvas} className="absolute inset-0 z-10 h-full w-full pointer-events-none"/>}
-                {anchorsReady && !hideChartTools && <details className="absolute bottom-9 left-2 z-40 rounded bg-slate-950/95 p-2 text-xs text-slate-200">
+                {anchorsReady && !hideChartTools && <details className="absolute bottom-9 left-2 z-40 open:top-1 open:bottom-auto open:max-h-[95%] open:overflow-auto rounded bg-slate-950/95 p-2 text-xs text-slate-200">
                     <summary className="cursor-pointer">Objects</summary>
                     <div className="max-h-64 w-80 max-w-[85vw] overflow-auto space-y-2 pt-2">
+                        <div className="flex flex-wrap gap-2 border-b border-slate-700 pb-2">
+                            <input placeholder="Template name" className="w-24" value={templateName} onChange={e=>setTemplateName(e.target.value)}/>
+                            <button disabled={!templateName.trim()} onClick={()=>{
+                                try{localStorage.setItem('btc-template-b1:'+templateName.trim(),JSON.stringify({layout,activeOrderFlowStudy,studyPaneOpen}));setDrawingStatus('Saved layout '+templateName)}
+                                catch{setDrawingStatus('Could not save layout')}
+                            }}>Save layout</button>
+                            <button onClick={()=>{
+                                try{
+                                    const t=JSON.parse(localStorage.getItem('btc-template-b1:'+templateName.trim())||'null');
+                                    if(!t?.layout?.sizes||![1,2,4].includes(t.layout.grid)||!Array.isArray(t.layout.stack))throw Error();
+                                    maximize(null);setLayout(t.layout);setActiveOrderFlowStudy(t.activeOrderFlowStudy);setStudyPaneOpen(t.studyPaneOpen);
+                                }catch{setDrawingStatus('Template unavailable')}
+                            }}>Load layout</button>
+                            {[1,2,4].map(n=><button key={n} className={layout.grid===n?'text-sky-300':''} onClick={()=>setLayout({...layout,grid:n})}>{n} chart{n>1?'s':''}</button>)}
+                            {(['time','cursor','drawings','levels','replay'] as const).map(k=><label key={k}><input type="checkbox" checked={layout[k]} onChange={()=>setLayout({...layout,[k]:!layout[k]})}/> {k}</label>)}
+                            <span className="w-full text-slate-400">Pin studies · replay off freezes comparison bars</span>
+                            {(['CVD','DELTA','TDI','NET_DRIFT'] as Study[]).map(k=><button key={k} aria-pressed={layout.stack.includes(k)} className={layout.stack.includes(k)?'text-sky-300':''} onClick={()=>{maximize(null);setStudyPaneOpen(true);setLayout({...layout,stack:layout.stack.includes(k)?layout.stack.filter(x=>x!==k):[...layout.stack,k]})}}>{k}</button>)}
+                        </div>
                         <button onClick={e=>{setPickAnchor(crypto.randomUUID());e.currentTarget.closest('details')?.removeAttribute('open');}}>+ Anchored VWAP · center line</button>
                         <button className="block" onClick={e=>{setPickAnchor('vp:'+crypto.randomUUID());e.currentTarget.closest('details')?.removeAttribute('open');}}>+ Volume Profile · bar estimate</button>
-                        <input placeholder="Search studies" value={objectSearch} onChange={e=>setObjectSearch(e.target.value)}/>
+                        {['delta','tpo','cvd'].map(k=><button key={k} className="block" onClick={e=>{setPickAnchor(k+':'+crypto.randomUUID());e.currentTarget.closest('details')?.removeAttribute('open');}}>+ {k==='delta'?'Delta Profile · bar estimate':k==='cvd'?'Anchored CVD · CVD pane':'TPO · bar estimate'}</button>)}
+                        <div className="flex flex-wrap gap-2 text-sky-300">
+                        <button onClick={()=>showFavorites(!favorites)}>{favorites?'Show all':'Favorites'}</button>
+                        <button onClick={()=>copyStudies(extras.filter(x=>selection.includes(x.id)&&!x.deleted&&x.venue===marketVenue))}>Copy selected</button>
+                        <button disabled={!clipboard.length} onClick={()=>{
+                            const groups=new Map<string,string>();
+                            const pasted=clipboard.map(x=>{
+                                if(x.group&&!groups.has(x.group))groups.set(x.group,crypto.randomUUID());
+                                return {...x,id:crypto.randomUUID(),group:x.group?groups.get(x.group):undefined,watch:false,locked:false,venue:marketVenue};
+                            });
+                            editExtras([...extras,...pasted]);selectStudies([]);
+                        }}>Paste ({clipboard.length})</button>
+                        <button onClick={()=>editExtras(extras.map(x=>selection.includes(x.id)&&x.venue===marketVenue&&!x.locked?{...x,hidden:!x.hidden}:x))}>Toggle selected</button>
+                        </div>
+                        <button className="block text-sky-300" onClick={()=>{
+                            const selected=extras.filter(x=>selection.includes(x.id)&&x.profile&&!x.deleted&&x.venue===marketVenue);
+                            if(selected.length<2){setDrawingStatus('Select at least two profiles');return;}
+                            const end=Math.max(...selected.map(x=>x.end??Infinity));
+                            editExtras([...extras,{id:crypto.randomUUID(),profile:true,venue:marketVenue,hidden:false,name:'Composite VP',time:Math.min(...selected.map(x=>x.time)),end:Number.isFinite(end)?end:undefined}]);
+                        }}>Merge span into new VP · includes gaps</button>
+                        <label><input type="checkbox" checked={layout.snap} onChange={()=>setLayout({...layout,snap:!layout.snap})}/> Snap drawings to OHLC</label>
+                        <div className="flex flex-wrap gap-2 border-y border-slate-700 py-2">
+                            <select aria-label="Session clock" value={layout.session} onChange={e=>setLayout({...layout,session:e.target.value as keyof typeof auctionSessions})}>{Object.keys(auctionSessions).map(n=><option key={n}>{n}</option>)}</select>
+                            {session?<><span>{session.state}</span>
+                            <span>15m open {session.opening?session.opening.low+' – '+session.opening.high:'pending'}</span>
+                            <span>1h balance {session.balance?session.balance.low+' – '+session.balance.high:'pending'}</span>
+                            <button onClick={()=>editExtras([...extras,{id:crypto.randomUUID(),venue:marketVenue,time:session.start,end:session.end,clock:true,profile:true,hidden:false,name:layout.session+' snapshot'}])}>Save session VP range</button></>:<span>Requires continuous 1m, 5m or 15m bars from open</span>}
+                        </div>
+                        <input placeholder="Search studies or drawings" value={objectSearch} onChange={e=>setObjectSearch(e.target.value)}/>
                         <button disabled={!pastExtras.length} onClick={()=>{setExtras(pastExtras[pastExtras.length-1]);setPastExtras(pastExtras.slice(0,-1));}}>Undo study edit</button>
                         {extras.map((x,i)=>{
-                            const label=x.name||(x.profile?'Profile ':'AVWAP ')+(i+1);
+                            if(favorites&&!x.favorite)return null;const label=x.name||(x.kind?x.kind.toUpperCase()+' ':x.profile?'Profile ':'AVWAP ')+(i+1);
                             if(x.venue!==marketVenue||!label.toLowerCase().includes(objectSearch.toLowerCase()))return null;
                             if(x.deleted)return <button key={x.id} className="block" onClick={()=>updateExtra(x.id,{deleted:false})}>Restore {label}</button>;
                             return <div key={x.id} className="grid grid-cols-3 gap-2 border-t border-slate-700 pt-2">
+                                <input type="checkbox" aria-label={'Select '+label} checked={selection.includes(x.id)} onChange={e=>selectStudies(e.target.checked?[...selection,x.id]:selection.filter(id=>id!==x.id))}/>
+                                <button onClick={()=>updateExtra(x.id,{favorite:!x.favorite})}>{x.favorite?'★ Favorite':'☆ Favorite'}</button>
+                                {x.kind!=='cvd'&&<button disabled={x.locked} aria-pressed={!!x.watch} onClick={()=>updateExtra(x.id,{watch:!x.watch})}>{x.watch?'JEV on':'JEV off'}</button>}
                                 <input aria-label="Study name" placeholder={label} disabled={x.locked} value={x.name??''} onChange={e=>updateExtra(x.id,{name:e.target.value})}/>
                                 <input type="color" aria-label="Study color" disabled={x.locked} value={x.color??(x.profile?'#38bdf8':'#c084fc')} onChange={e=>updateExtra(x.id,{color:e.target.value})}/>
                                 <button onClick={()=>updateExtra(x.id,{locked:!x.locked})}>{x.locked?'Unlock':'Lock'}</button>
@@ -4441,27 +4583,66 @@ export default function MarketStructureChart({
                                 <button disabled={x.locked} onClick={()=>updateExtra(x.id,{deleted:true})}>Remove</button>
                                 {x.group&&<button onClick={()=>{
                                     const group=crypto.randomUUID();
-                                    const copies=extras.filter(r=>r.group===x.group&&!r.deleted).map(r=>({...r,id:crypto.randomUUID(),group,locked:false,name:(r.name||(r.profile?'Profile':'VWAP'))+' copy'}));
+                                    const copies=extras.filter(r=>r.group===x.group&&!r.deleted).map(r=>({...r,id:crypto.randomUUID(),group,watch:false,locked:false,name:(r.name||(r.profile?'Profile':'VWAP'))+' copy'}));
                                     editExtras([...extras,...copies]);
                                 }}>Copy group</button>}
                                 <button disabled={!i} onClick={()=>{const next=extras.slice();[next[i-1],next[i]]=[next[i],next[i-1]];editExtras(next);}}>Move up</button>
-                                <button onClick={()=>editExtras([...extras,{...x,id:crypto.randomUUID(),locked:false,group:undefined,name:label+' copy'}])}>Copy</button>
+                                <button onClick={()=>editExtras([...extras,{...x,id:crypto.randomUUID(),watch:false,locked:false,group:undefined,name:label+' copy'}])}>Copy</button>
                                 <button disabled={x.locked} onClick={()=>{
                                     const group=x.group||crypto.randomUUID();
                                     editExtras([...extras.map(r=>r===x?{...r,group}:r),{id:crypto.randomUUID(),venue:x.venue,time:x.time,profile:!x.profile,group,hidden:false}]);
                                 }}>Link {x.profile?'VWAP':'profile'}</button>
                                 {x.group&&<button disabled={x.locked} onClick={()=>updateExtra(x.id,{group:undefined})}>Unlink</button>}
+                                {x.profile&&<button disabled={x.locked} onClick={e=>{setPickAnchor('split:'+x.id);e.currentTarget.closest('details')?.removeAttribute('open')}}>Split copies</button>}
+                                {x.profile&&<select aria-label="Value area" disabled={x.locked} value={x.va??storeVpSettings.valueAreaPercent} onChange={e=>updateExtra(x.id,{va:Number(e.target.value)})}>{[50,68,70,75,80,90,storeVpSettings.valueAreaPercent].filter((v,i,a)=>a.indexOf(v)===i).map(n=><option key={n} value={n}>{n}% VA</option>)}</select>}
+                                {x.profile&&x.kind!=='tpo'&&<button disabled={x.locked} onClick={()=>updateExtra(x.id,{trail:!x.trail})}>{x.trail?'Static levels':'Developing trail'}</button>}
+                                {!x.profile&&!x.kind&&x.bands&&<select aria-label="Band 1 multiplier" disabled={x.locked} value={x.sd??avwapSettings.band1.multiplier} onChange={e=>updateExtra(x.id,{sd:Number(e.target.value)})}>{[0.5,1,1.5,2,2.5,3].map(n=><option key={n} value={n}>{n} ×</option>)}</select>}
                                 {x.profile?<><button disabled={x.locked} onClick={e=>{setPickAnchor('end:'+x.id);e.currentTarget.closest('details')?.removeAttribute('open');}}>Set end</button>
                                 <button disabled={x.locked} onClick={()=>updateExtra(x.id,{end:undefined})}>Extend live</button>
-                                <select aria-label="Profile rows" disabled={x.locked} value={x.rows??48} onChange={e=>updateExtra(x.id,{rows:Number(e.target.value)})}>{[24,48,96,144].map(n=><option key={n} value={n}>{n} rows</option>)}</select></>:<button disabled={x.locked} onClick={()=>updateExtra(x.id,{bands:!x.bands})}>{x.bands?'Hide bands':'Show bands'}</button>}
+                                {x.kind!=='tpo'&&<select aria-label="Profile rows" disabled={x.locked} value={x.rows??48} onChange={e=>updateExtra(x.id,{rows:Number(e.target.value)})}>{[24,48,96,144].map(n=><option key={n} value={n}>{n} rows</option>)}</select>}</>:x.kind==='cvd'?<span>Bar CVD pane only</span>:<button disabled={x.locked} onClick={()=>updateExtra(x.id,{bands:!x.bands})}>{x.bands?'Hide bands':'Show bands'}</button>}
                             </div>;
                         })}
-                        {drawings.map((d,i)=><div key={d.id} className="flex gap-3">
-                            <button onClick={()=>setSelectedDrawingId(d.id)}>{drawingLabel(d.type)} {i+1}</button>
-                            <button onClick={()=>setDrawings(rows=>rows.map(r=>r.id===d.id?{...r,hidden:!r.hidden}:r))}>{d.hidden?'Show':'Hide'}</button>
-                            <button onClick={()=>setDrawings(rows=>rows.map(r=>r.id===d.id?{...r,locked:!r.locked}:r))}>{d.locked?'Unlock':'Lock'}</button>
+                        {drawingIds.length>0&&<div className="flex gap-2">
+                            {(['hidden','locked'] as const).map(k=><button key={k} onClick={()=>{
+                                setHistory(h=>pushHistory(h,drawings));
+                                const value=!drawings.filter(d=>drawingIds.includes(d.id)).every(d=>d[k]);
+                                setDrawings(drawings.map(d=>drawingIds.includes(d.id)?{...d,[k]:value}:d))
+                            }}>Toggle {k}</button>)}
+                            <button onClick={()=>setDrawingIds([])}>Deselect</button>
+                        </div>}
+                        {drawings.map((d,i)=>{
+                            const label=d.name||drawingLabel(d.type)+' '+(i+1);
+                            if((favorites&&!d.favorite)||!label.toLowerCase().includes(objectSearch.toLowerCase()))return null;
+                            const edit=(patch:Partial<DrawingObject>)=>{
+                                setHistory(h=>pushHistory(h,drawings));
+                                setDrawings(rows=>rows.map(r=>r.id===d.id?{...r,...patch}:r));
+                            };
+                            return <div key={d.id} className="grid grid-cols-3 gap-2 border-t border-slate-700 py-2">
+                            <input type="checkbox" aria-label={'Select '+label} checked={drawingIds.includes(d.id)} onChange={e=>setDrawingIds(e.target.checked?[...drawingIds,d.id]:drawingIds.filter(id=>id!==d.id))}/>
+                            <button onClick={()=>setSelectedDrawingId(d.id)}>{label}</button>
+                            <input disabled={d.locked} aria-label="Drawing name" placeholder="Rename" value={d.name??''} onChange={e=>edit({name:e.target.value})}/>
+                            <button onClick={()=>edit({favorite:!d.favorite})}>{d.favorite?'★':'☆'} Favorite</button>
+                            <button onClick={()=>edit({hidden:!d.hidden})}>{d.hidden?'Show':'Hide'}</button>
+                            <button onClick={()=>edit({locked:!d.locked})}>{d.locked?'Unlock':'Lock'}</button>
                             <button onClick={()=>{setHistory(h=>pushHistory(h,drawings));setDrawings(rows=>[...rows,duplicateDrawing(d,crypto.randomUUID(),TIMEFRAME_SECONDS[timeframe]*2)]);}}>Copy</button>
-                        </div>)}
+                            <button disabled={d.locked} onClick={()=>removeDrawing(d.id)}>Remove</button>
+                            <button disabled={!i||d.locked} onClick={()=>{const next=drawings.slice();[next[i-1],next[i]]=[next[i],next[i-1]];setHistory(h=>pushHistory(h,drawings));setDrawings(next)}}>Move up</button>
+                            {['horizontal','horizontal-ray','vertical','trendline'].includes(d.type)&&<input aria-label="Line color" type="color" disabled={d.locked} value={d.color??'#79d5ff'} onChange={e=>edit({color:e.target.value})}/>}
+                            <button onClick={()=>{
+                                const {color,rectangle,fibonacci,positionDisplay}=d;
+                                try{localStorage.setItem('btc-style-b1:'+d.type,JSON.stringify({color,rectangle,fibonacci,positionDisplay}));setDrawingStatus('Style saved')}catch{setDrawingStatus('Style unavailable')}
+                            }}>Save style</button>
+                            <button disabled={d.locked} onClick={()=>{
+                                try{
+                                    const {color,rectangle,fibonacci,positionDisplay}=JSON.parse(localStorage.getItem('btc-style-b1:'+d.type)||'null');
+                                    edit({color,rectangle,fibonacci,positionDisplay})
+                                }catch{setDrawingStatus('No saved style')}
+                            }}>Apply style</button>
+                            {!isPositionType(d.type)&&d.points.map((pt,j)=><div className="col-span-3 flex gap-2" key={j+':'+pt.time+':'+pt.price}>
+                                <input aria-label="Time UTC" disabled={d.locked} type="datetime-local" defaultValue={new Date(pt.time*1000).toISOString().slice(0,16)} onBlur={e=>{const time=e.target.valueAsNumber/1000;if(time>0&&time!==pt.time)edit({points:d.points.map((v,k)=>k===j?{...v,time}:v)})}}/>
+                                <input className="w-24" aria-label="Price" disabled={d.locked} type="number" defaultValue={pt.price} onBlur={e=>{const price=e.target.valueAsNumber;if(price>0&&price!==pt.price)edit({points:d.points.map((v,k)=>k===j?{...v,price}:v)})}}/>
+                            </div>)}
+                        </div>})}
                     </div>
                 </details>}
                 {pickAnchor && <div className="absolute inset-0 z-50 cursor-crosshair" onClick={e=>{const t=anchorAt(e.clientX);if(t)saveExtra(pickAnchor,t);}}>
@@ -5705,14 +5886,22 @@ export default function MarketStructureChart({
                     </div>
                 )}
             </div>
+            {Array.from({length:layout.grid-1},(_,i)=><ComparisonChart key={i} main={priceChartRef} bars={bars} linkTime={layout.time} followReplay={layout.replay||!replayActive} context={chartContextKey} cursor={sharedCrosshairTimeSec} hover={handleHoverTimeFromLowerPane} linkCursor={layout.cursor} drawings={layout.drawings?drawings:[]} levels={layout.levels?amtInputLevels:[]}/>)}
+            </div>
             </div>
 
-            {studyPaneOpen && (
+            {studyPaneOpen && <div className="shrink-0 overflow-y-auto" style={{maxHeight:maxPane?'75%':'55%'}}>
+            {shownPanes.map((pane,index)=>(
+                <div key={pane} className="relative">
+                {shownPanes.length>1&&<button aria-label={'Move '+pane+' up'} className="absolute right-1 top-7 z-40 bg-slate-900 px-2 text-xs" onClick={()=>{
+                    const stack=paneList.slice();const to=index?index-1:stack.length-1;
+                    stack.splice(index,1);stack.splice(to,0,pane);setLayout({...layout,stack});
+                }}>↑</button>}
                 <LowerStudyPane
-                    orderFlowPaneRef={orderFlowPaneRef}
+                    orderFlowPaneRef={index===0?orderFlowPaneRef:{current:null}}
                     cvdHostRef={cvdHostRef}
                     deltaHostRef={deltaHostRef}
-                    activeStudy={activeOrderFlowStudy}
+                    activeStudy={pane}
                     dataMode={dataMode}
                     timeframe={timeframe}
                     workspaceHeight={workspaceHeight}
@@ -5723,7 +5912,7 @@ export default function MarketStructureChart({
                     cvdAnchor={cvdAnchor}
                     resolvedCvdAnchor={resolvedCvdAnchor}
                     cvdResetMarkers={cvdResetMarkers}
-                    paneHeight={studyPaneHeight}
+                    paneHeight={layout.sizes[pane]??(shownPanes.length>1?155:studyPaneHeight)}
                     maxPaneHeight={STUDY_PANE_MAX_HEIGHT}
                     onCvdAnchorChange={(nextAnchor) => {
                         setCvdAnchor(nextAnchor);
@@ -5736,12 +5925,18 @@ export default function MarketStructureChart({
                     }}
                     studySettings={studySettings}
                     onStudySettingsChange={handleUpdateStudySettings}
-                    studyHidden={studyHidden}
-                    onToggleStudyHidden={() => setStudyHidden((v) => !v)}
-                    isMaximized={studyMaximized}
-                    onToggleMaximize={() => setStudyMaximized((v) => !v)}
-                    onCollapsePane={() => setStudyPaneOpen(false)}
-                    onResizeHeight={handleResizeStudyPane}
+                    studyHidden={!!hiddenPanes[pane]}
+                    onToggleStudyHidden={() => setHiddenPanes(h=>({...h,[pane]:!h[pane]}))}
+                    isMaximized={pane===maxPane}
+                    onToggleMaximize={()=>maximize(maxPane?null:pane)}
+                    onCollapsePane={()=>{
+                        maximize(null);
+                        const rest=paneList.filter(k=>k!==pane);
+                        setLayout({...layout,stack:rest});
+                        if(!rest.length)setStudyPaneOpen(false);
+                        else if(activeOrderFlowStudy===pane)setActiveOrderFlowStudy(rest[0]);
+                    }}
+                    onResizeHeight={h=>{maximize(null);handleResizeStudyPane(h);setLayout(prev=>({...prev,sizes:{...prev.sizes,[pane]:h}}))}}
                     onResetChartAndObjects={resetChartViewAndObjects}
                     trueFlowSnapshot={hasTrueCvd ? trueFlowSnapshot : null}
                     netDrift={netDrift}
@@ -5761,7 +5956,7 @@ export default function MarketStructureChart({
                     onZoomToTimeWindow={handleZoomToTimeWindow}
                     replayCursorMs={replayActive ? replayCursorMs : undefined}
                 />
-            )}
+            </div>))}</div>}
 
             <LowerStudyDock
                 activeStudy={activeOrderFlowStudy}
@@ -5769,7 +5964,7 @@ export default function MarketStructureChart({
                 dataMode={dataMode}
                 historyBarCount={marketFeed.historyBarCount}
                 historyLoading={marketFeed.historyLoading}
-                onSelectStudy={setActiveOrderFlowStudy}
+                onSelectStudy={k=>{maximize(null);setActiveOrderFlowStudy(k)}}
                 onToggleOpen={setStudyPaneOpen}
             />
         </div>

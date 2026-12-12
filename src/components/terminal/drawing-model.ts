@@ -65,6 +65,9 @@ export interface PositionDisplaySettings {
 }
 
 export interface DrawingObject {
+    name?: string;
+    color?: string;
+    favorite?: boolean;
     id: string;
     type: DrawingType;
     points: DrawingPoint[];
@@ -591,6 +594,9 @@ export function sanitizePersistedDrawings(value: unknown): DrawingObject[] {
         const type = raw.type as DrawingType;
         const drawing: DrawingObject = {
             id: raw.id,
+            name: typeof raw.name==="string"?raw.name.slice(0,80):undefined,
+            color: typeof raw.color==="string"&&/^#[0-9a-f]{6}$/i.test(raw.color)?raw.color:undefined,
+            favorite: raw.favorite===true,
             type,
             points: (raw.points as DrawingPoint[]).map((point) => ({ time: point.time, price: point.price })),
             locked: raw.locked === true,

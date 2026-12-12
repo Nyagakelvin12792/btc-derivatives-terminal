@@ -40,7 +40,7 @@ function lineDrawing(
     const x2 = horizontal || horizontalRay ? '100%' : vertical ? first.x : second.x;
     const y1 = vertical ? 0 : first.y;
     const y2 = vertical ? '100%' : horizontal || horizontalRay ? first.y : second.y;
-    const color = vertical ? '#a8b6c9' : horizontalRay ? '#38bdf8' : '#79d5ff';
+    const color = view.drawing.color ?? (vertical ? '#a8b6c9' : horizontalRay ? '#38bdf8' : '#79d5ff');
     const dash = horizontal ? '6 4' : horizontalRay ? '8 4' : vertical ? '4 4' : undefined;
 
     return (
