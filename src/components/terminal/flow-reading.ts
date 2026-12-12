@@ -12,8 +12,15 @@ export function flowReading(data:NetDriftSummaryV1|null,time:number|null,price:n
     const b=resolvePermittedDriftAtTime(data.series,at).point;
     if(!a||!b)return null;
     if(data.historyRange==='archive'){
-        const i=data.series.indexOf(b);
-        if(at-b.timestampMs>=60000||data.series[i-15]!==a)return null;
+        if(at-b.timestampMs>=60000||b.timestampMs-a.timestampMs!==900000)return null;
+        // Require each intervening minute, including zero-flow minutes.
+        let lo=0,hi=data.series.length;
+        while(lo<hi){
+            const mid=(lo+hi)>>>1;
+            if(data.series[mid].timestampMs<b.timestampMs)lo=mid+1;
+            else hi=mid;
+        }
+        if(data.series[lo-15]!==a)return null;
     }else if(data.coveredFromMs==null)return null;
     const c=b.callDriftUsd-a.callDriftUsd,p=b.putDriftUsd-a.putDriftUsd;
     const direction=(x:number)=>x>0.005?'↑':x<-.005?'↓':'→';

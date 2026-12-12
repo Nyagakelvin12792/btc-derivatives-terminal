@@ -1,3 +1,4 @@
+import {resolvePermittedDriftAtTime} from './study-pane-settings';
 import {FlowDesk,RangePicker,Reading} from './FlowDesk';
 import { useContext,useEffect,useMemo, useState } from 'react';
 import { Maximize2, Minimize2, PanelBottom, X } from 'lucide-react';
@@ -39,9 +40,16 @@ export default function DriftWindow({data:live,unavailable,onClose,onDock,prices
     })):visible,[base,visible,relative,acrossGap]);
     const windowCovered=data?.coveredFromMs!=null&&first>=data.coveredFromMs&&last<=(data.requestedEndMs??0);
     const ticks=prices.filter(p=>p.time*1000>=first&&p.time*1000<=Math.min(last,data?.requestedEndMs??last));
-    const names=(['Calls','Puts','Net'] as const).filter(k=>flags[k]);
-    const values=points.flatMap(p=>names.map(k=>p[keys[k]]));
-    const lo=values.reduce((a,b)=>Math.min(a,b),0),hi=values.reduce((a,b)=>Math.max(a,b),0);
+    const names=useMemo(()=>(['Calls','Puts','Net'] as const).filter(k=>flags[k]),[flags.Calls,flags.Puts,flags.Net]);
+    const [lo,hi]=useMemo(()=>{
+        let low=0,high=0;
+        for(const point of points)for(const name of names){
+            const value=point[keys[name]];
+            low=Math.min(low,value);high=Math.max(high,value);
+        }
+        return [low,high];
+    },[points,names]);
+    const hasValues=points.length>0&&names.length>0;
     const quotes=ticks.map(p=>p.close);
     const min=quotes.length?Math.min(...quotes):0,max=quotes.length?Math.max(...quotes):0;
     const W=large?810:524,H=large?278:178,L=flags.Price?64:8,R=W-(names.length?65:8);
@@ -51,7 +59,7 @@ export default function DriftWindow({data:live,unavailable,onClose,onDock,prices
     const asOf=data?.requestedEndMs??last;
     const cursor=time===null?Math.min(last,asOf):time*1000;
     const inside=cursor>=first&&cursor<=last;
-    const p=inside?points.findLast(q=>q.timestampMs<=cursor):null;
+    const p=inside?resolvePermittedDriftAtTime(points,cursor).point:null;
     const pt=p&&cursor<=asOf&&((time===null&&!sync)||cursor-p.timestampMs<cadence)?p:null;
     const quote=inside&&cursor<=asOf?priceAt(ticks,cursor/1000):null;
     const stale=data&&Date.now()-Date.parse(data.fetchedAt)>120000;
@@ -88,10 +96,10 @@ export default function DriftWindow({data:live,unavailable,onClose,onDock,prices
                 {[0,.25,.5,.75,1].map(n=><g key={n} fontSize={11}>
                     <path stroke="var(--border-subtle)" d={'M'+L+' '+(14+n*(H-28))+'H'+R+' M'+(L+n*(R-L))+' 8V'+(H-6)}/>
                     {flags.Price&&quotes.length>0&&(max!==min||n===.5)&&<text x={L-7} y={18+n*(H-28)} textAnchor="end" fill={colors.Price}>{(max-n*(max-min)).toFixed(1)}</text>}
-                    {values.length>0&&(hi!==lo||n===.5)&&<text x={R+7} y={18+n*(H-28)} fill="var(--text-primary)">{label(hi-n*(hi-lo))}</text>}
+                    {hasValues&&(hi!==lo||n===.5)&&<text x={R+7} y={18+n*(H-28)} fill="var(--text-primary)">{label(hi-n*(hi-lo))}</text>}
                     <text x={L+n*(R-L)} y={H+13} fill="var(--text-secondary)" textAnchor="middle">{span>86400000?new Date(first+n*span).toISOString().slice(5,10):utc(first+n*span)}</text>
                 </g>)}
-                {!!values.length&&<path d={'M'+L+' '+y(0)+'H'+R} stroke="var(--text-muted)" strokeDasharray="4 5"/>}
+                {hasValues&&<path d={'M'+L+' '+y(0)+'H'+R} stroke="var(--text-muted)" strokeDasharray="4 5"/>}
                 {flags.Price&&<path data-series="Price" stroke={colors.Price} strokeWidth={1.55} fill="none" d={ticks.map((b,i)=>(!i||b.time-ticks[i-1].time>(ticks[i-1].step??60)?'M':'L')+x(b.time*1000)+' '+py(b.close)).join(' ')}/>}
                 {names.map(k=><g key={k} fill={colors[k]}>
                     <path data-series={k} stroke={colors[k]} strokeLinejoin="round" strokeWidth={k==='Net'?2.35:1.7} fill="none" d={sampled.map((b,i)=>step(i)?'M'+x(b.timestampMs)+' '+y(b[keys[k]]):'H'+x(b.timestampMs)+'V'+y(b[keys[k]])).join(' ')}/>

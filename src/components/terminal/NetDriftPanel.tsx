@@ -519,9 +519,14 @@ export default function NetDriftPanel({
         const mappedAll: Array<{ pt: NetDriftPoint; x: number; gap:boolean }> = [];
         const lo=fallbackFromSec*1000-cadence,hi=fallbackToSec*1000+cadence;
         const stride=Math.max(1,Math.floor((hi-lo)/(cadence*plotW*3)));
-        for (let i=0;i<plotSeries.length;i++) {
+        let begin=0,limit=plotSeries.length;
+        while(begin<limit){
+            const mid=(begin+limit)>>>1;
+            if(plotSeries[mid].timestampMs<lo)begin=mid+1;
+            else limit=mid;
+        }
+        for (let i=begin;i<plotSeries.length;i++) {
             const pt=plotSeries[i];
-            if(pt.timestampMs<lo)continue;
             if(pt.timestampMs>hi)break;
             if(stride>1 && i%stride!==0 && i+1<plotSeries.length &&
                 pt.timestampMs-plotSeries[i-1].timestampMs===cadence&&plotSeries[i+1].timestampMs-pt.timestampMs===cadence)continue;
@@ -547,11 +552,10 @@ export default function NetDriftPanel({
         let minVal = Infinity;
         let maxVal = -Infinity;
         const inside = plottedPts.filter(p=>p.x>=0 && p.x<=plotW);
-        const scaleSource = (inside.length ? inside : plottedPts).map(p=>p.pt);
-        for (const pt of scaleSource) {
-            const values=[...(showCalls?[pt.callDriftUsd]:[]),...(showPuts?[pt.putDriftUsd]:[]),...(showNet?[pt.netDriftUsd]:[])];
-            minVal=Math.min(minVal,...values);
-            maxVal=Math.max(maxVal,...values);
+        for (const {pt} of inside.length?inside:plottedPts) {
+            if(showCalls){minVal=Math.min(minVal,pt.callDriftUsd);maxVal=Math.max(maxVal,pt.callDriftUsd)}
+            if(showPuts){minVal=Math.min(minVal,pt.putDriftUsd);maxVal=Math.max(maxVal,pt.putDriftUsd)}
+            if(showNet){minVal=Math.min(minVal,pt.netDriftUsd);maxVal=Math.max(maxVal,pt.netDriftUsd)}
         }
         if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) { minVal = -1; maxVal = 1; }
         const span = Math.max(5, maxVal - minVal);
@@ -966,10 +970,7 @@ export default function NetDriftPanel({
                 plotW,
                 gutterW: gutter,
                 plottedCount: plottedPts.length,
-                mappedPoints: mappedAll.map(({ pt, x }) => ({
-                    timeSec: pt.timestampMs / 1000,
-                    x,
-                })),
+                get mappedPoints(){return mappedAll.map(({pt,x})=>({timeSec:pt.timestampMs/1000,x}))},
             };
         }
         };
