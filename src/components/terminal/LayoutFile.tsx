@@ -1,51 +1,24 @@
 import React, { useEffect, useRef, useState } from "react";
-const keys = [
-  "ui",
-  "ux21",
-  "drawings",
-  "chart-scale",
-  "study-settings",
-  "study-pane",
-  "avwap-anchor",
-]
-  .map((k) => "btc-terminal-" + k + "-v1")
-  .concat("btc-terminal-avwap-settings-v2", "btc-terminal-tdi-scale-v1");
+import {chartSnapshot,restoreChart,validateLayout} from './workspace-transfer';
 const backup = "chart-before-import";
 function snapshot() {
   return JSON.stringify({
     version: 1,
-    values: Object.fromEntries(keys.map((k) => [k, localStorage.getItem(k)])),
+    values: chartSnapshot(),
   });
 }
 function restore(raw: string) {
   const doc = JSON.parse(raw);
   if (doc.version !== 1 || !doc.values || !doc.values["btc-terminal-ui-v1"])
     throw Error("Invalid chart file");
-  for (const key of keys) {
-    const v = doc.values[key];
-    if (v !== null && (typeof v !== "string" || !JSON.parse(v)))
-      throw Error("Invalid layout");
-  }
+  validateLayout(doc.values);
   if (
     !confirm(
       "Replace this device’s chart with the selected layout? Your current layout will be backed up locally.",
     )
   )
     return false;
-  const old = snapshot();
-  localStorage.setItem(backup, old);
-  const apply = (values: Record<string, string | null>) =>
-    keys.forEach((k) =>
-      values[k] === null
-        ? localStorage.removeItem(k)
-        : localStorage.setItem(k, values[k]!),
-    );
-  try {
-    apply(doc.values);
-  } catch (e) {
-    apply(JSON.parse(old).values);
-    throw e;
-  }
+  restoreChart(doc.values,backup);
   return true;
 }
 type Handle = FileSystemFileHandle & {

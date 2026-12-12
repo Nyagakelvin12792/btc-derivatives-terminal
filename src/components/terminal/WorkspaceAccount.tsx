@@ -3,8 +3,7 @@ import {useRef,useState} from 'react';
 
 const url=process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/+$/,'');
 const key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-const keys=['btc-terminal-ui-v1','btc-terminal-ux21-v1','btc-terminal-drawings-v1','btc-extra-anchors-v1'];
-const snapshot=()=>Object.fromEntries(keys.map(k=>[k,localStorage.getItem(k)]));
+import {chartSnapshot as snapshot,restoreChart,validateLayout} from './workspace-transfer';
 const table='/rest/v1/chart_workspaces';
 type Session={access_token:string,user:{id:string,email:string}};
 type Row={revision:string,payload:Record<string,string|null>};
@@ -40,13 +39,10 @@ export default function WorkspaceAccount(){
     localStorage.setItem(version,revision);M('Cloud layout saved.');return;
    }
    if(!row)throw Error('No saved layout yet.');
-   if(!('btc-extra-anchors-v1' in row.payload))row.payload['btc-extra-anchors-v1']=localStorage.getItem('btc-extra-anchors-v1');
-   const before=snapshot();
-   for(const k of keys){const v=row.payload[k];if(v!==null){if(typeof v!=='string'||!JSON.parse(v))throw Error('Invalid layout.');}}
+   validateLayout(row.payload);
    if(!confirm('Back up this browser layout and restore the cloud copy? Reload ends this sign-in.'))return;
-   localStorage.setItem('workspace.backup.'+Date.now(),JSON.stringify(before));
-   const apply=(data:Row['payload'])=>keys.forEach(k=>data[k]===null?localStorage.removeItem(k):localStorage.setItem(k,data[k]!));
-   try{apply(row.payload);localStorage.setItem(version,row.revision);}catch(e){apply(before);throw e;}
+   restoreChart(row.payload,'workspace.backup.'+Date.now(),()=>localStorage.setItem(version,row.revision));
+   document.documentElement.dataset.restoringLayout='yes';
    location.reload();
   }catch(e){M(String(e));}finally{B(false);}
  }

@@ -299,7 +299,7 @@ function rectangleDrawing(
             <rect
                 x={left}
                 y={top}
-                width={Math.max(1, width)}
+                width={Math.max(1,view.drawing.extend?(view.plotWidth??right)-left:width)}
                 height={Math.max(1, height)}
                 fill={fillColor}
                 fillOpacity={view.preview ? fillOpacity * 0.7 : fillOpacity}
