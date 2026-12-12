@@ -65,6 +65,7 @@ export interface PositionDisplaySettings {
 }
 
 export interface DrawingObject {
+    onlyTf?: string;
     name?: string;
     color?: string;
     favorite?: boolean;
@@ -605,6 +606,7 @@ export function sanitizePersistedDrawings(value: unknown): DrawingObject[] {
             points: (raw.points as DrawingPoint[]).map((point) => ({ time: point.time, price: point.price })),
             locked: raw.locked === true,
             hidden: raw.hidden === true,
+            onlyTf:typeof raw.onlyTf==="string" && /^(1m|5m|15m|1H|4H|1D)$/.test(raw.onlyTf)?raw.onlyTf:undefined,
         };
         if (type === 'fibonacci') {
             const defaults = createDefaultFibonacciSettings();

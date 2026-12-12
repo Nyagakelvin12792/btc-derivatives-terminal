@@ -1,9 +1,8 @@
 # Release B implementation handoff | 12 December 2026
 
-Current implementation b0f3a337e7a77fcbbf1b4d112a6fb237b3f0d773 on agent/core-r21, draft PR #14. The user asked Codex to finish B first. No parallel writer. Fetch the PR head before continuing. Preserve local changes. Keep Supabase deferred and all execution simulated. Production signoff remains open.
+Release B follow-up 4fa343f on agent/workspace-finish follows merged PRs 14 through 21. See .agents/handoffs/workspace-finish.md for current behavior, checks and limitations. The existing Layout file transfer includes the grid, studies, scales and templates. Two browser contexts passed. Supabase remains deferred. Check GitHub and Vercel for the deployed merge SHA.
 
-## Current evidence
-
+## Historical evidence from PR 14
 - R03 and R04. Objects adds VWAP, volume, delta and TPO profiles and anchored bar CVD. Extra price studies have explicit JEV opt-in. Added group selection, copy and paste, Escape cancellation and per-study overrides. Primary settings still supply defaults. VWAP sources and TPO periods have per-instance overrides. Confirm live feed coverage before signoff.
 - R05. Drawing search, rename, favorites, multi-select, bulk visibility and lock, styles, ordering, coordinate editing for non-position tools and optional OHLC snapping. Trendlines extend right. Lines and rectangles support directional close invalidation. Tile drawing transfer supports independent copies.
 - R06. Objects opens grid, link, template and pin controls. Comparison tiles use the main BTC feed and timeframe with independent price scales. Drawing projections are read-only. Unlinking replay freezes the comparison horizon. Pin studies to stack, resize and reorder lower panes. Verify restored scales and cursor accuracy during pan and replay.
