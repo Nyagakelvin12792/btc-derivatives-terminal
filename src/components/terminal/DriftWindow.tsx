@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Maximize2, Minimize2, PanelBottom, X } from 'lucide-react';
 import type { NetDriftSummaryV1 } from '../../lib/options/net-drift';
 import type { LowerStudyStyleSettings as Style } from './study-pane-settings';
-import { intervalMs, wallWatch } from './drift-view';
+import { displayFlow, intervalMs, wallWatch } from './drift-view';
 import { FlowLegend, flowFlags, flowColors, premium, priceAt, type PriceTick } from './FlowLegend';
 
 const utc=(ms:number)=>new Date(ms).toISOString().slice(11,16);
@@ -14,16 +14,25 @@ export default function DriftWindow({data,unavailable,onClose,onDock,prices,venu
     hover:(sec:number|null)=>void;time:number|null;bounds?:{fromSec:number;toSec:number}|null;
 }){
     const [large,expand]=useState(false);
+    const [relative,setRelative]=useState(false);
     const [minutes,zoom]=useState(240);
     const flags=flowFlags(style),colors=flowColors(style,light);
-    const series=data?.coverageStatus==='MEASURED'?data.series:[];
+    const series=useMemo(()=>displayFlow(data),[data]);
     const cadence=intervalMs(data);
     const watch=wallWatch(data,Date.now());
     const sync=minutes===-1&&bounds;
     const last=sync?bounds.toSec*1000:data?.requestedEndMs??series.at(-1)?.timestampMs??0;
     const first=sync?bounds.fromSec*1000:minutes>0?last-minutes*60000:series[0]?.timestampMs??last-3600000;
     const span=Math.max(1,last-first);
-    const points=series.filter(p=>p.timestampMs>=first&&p.timestampMs<=last);
+    const visible=series.filter(p=>p.timestampMs>=first&&p.timestampMs<=last);
+    // Use the first plotted balance as the common reference. Never rebase BTC.
+    const base=visible[0];
+    const points=relative?visible.map(p=>({...p,
+        callDriftUsd:p.callDriftUsd-base.callDriftUsd,
+        putDriftUsd:p.putDriftUsd-base.putDriftUsd,
+        netDriftUsd:p.netDriftUsd-base.netDriftUsd,
+    })):visible;
+    const windowCovered=data?.coveredFromMs!=null&&first>=data.coveredFromMs&&last<=(data.requestedEndMs??0);
     const ticks=prices.filter(p=>p.time*1000>=first&&p.time*1000<=Math.min(last,data?.requestedEndMs??last));
     const names=(['Calls','Puts','Net'] as const).filter(k=>flags[k]);
     const values=points.flatMap(p=>names.map(k=>p[keys[k]]));
@@ -38,10 +47,10 @@ export default function DriftWindow({data,unavailable,onClose,onDock,prices,venu
     const cursor=time===null?Math.min(last,asOf):time*1000;
     const inside=cursor>=first&&cursor<=last;
     const p=inside?points.findLast(q=>q.timestampMs<=cursor):null;
-    const pt=p&&cursor<=asOf&&((time===null&&!sync)||data?.historyComplete||cursor-p.timestampMs<cadence)?p:null;
+    const pt=p&&cursor<=asOf&&((time===null&&!sync)||cursor-p.timestampMs<cadence)?p:null;
     const quote=inside&&cursor<=asOf?priceAt(ticks,cursor/1000):null;
     const stale=data&&Date.now()-Date.parse(data.fetchedAt)>120000;
-    const step=(i:number)=>!i||(!data?.historyComplete&&points[i].timestampMs-points[i-1].timestampMs>cadence);
+    const step=(i:number)=>!i||(points[i].timestampMs-points[i-1].timestampMs>cadence);
     return <section aria-label="Floating Net Drift" className="absolute right-2 top-2 z-40 max-h-[96%] overflow-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 text-xs tabular-nums text-[var(--text-primary)] shadow-2xl" style={{width:'min(calc(100% - 16px), '+(W+26)+'px)'}}>
         <div className="mb-2 flex flex-wrap items-center gap-3">
             <strong className="mr-auto text-[13px]">Net Drift <span className="text-[11px] font-normal text-[var(--text-secondary)]">· USD</span></strong>
@@ -51,8 +60,13 @@ export default function DriftWindow({data,unavailable,onClose,onDock,prices,venu
         </div>
         {unavailable||!data?<p className="pt-3">{unavailable||'Deribit flow unavailable. Retrying automatically.'}</p>:<>
             <FlowLegend {...{style,change,light,price:quote,point:pt}}/>
-            <div className="my-2 flex items-center gap-1">
+            <div className="my-2 flex flex-wrap items-center gap-1">
                 <span className="mr-auto">{new Date(cursor).toISOString().slice(5,16).replace('T',' ')} UTC</span>
+                <div className="mr-1 flex border-r border-[var(--border-strong)] pr-1">
+                    {['Total','Change'].map((name,i)=><button key={name} aria-pressed={relative===Boolean(i)}
+                        className={'rounded px-2 py-1 '+(relative===Boolean(i)?'bg-[var(--bg-canvas)] font-bold text-[var(--flow-blue)]':'')}
+                        onClick={()=>setRelative(Boolean(i))}>{name}</button>)}
+                </div>
                 {[60,240,0,-1].map(n=><button key={n} aria-pressed={minutes===n} className={'rounded px-2 py-1 font-medium '+(minutes===n?'bg-[var(--accent-soft)] text-[var(--accent)]':'')} onClick={()=>zoom(n)}>{n<0?'Chart':n?n/60+'h':'All'}</button>)}
             </div>
             <svg role="img" aria-label="BTC price on left and signed premium on right, aligned by UTC" viewBox={'0 0 '+W+' '+(H+22)} className="block w-full cursor-crosshair touch-pan-y rounded-lg bg-[var(--bg-canvas)]" onPointerDown={e=>e.stopPropagation()} onPointerLeave={()=>hover(null)} onPointerCancel={()=>hover(null)} onPointerMove={e=>{
@@ -80,7 +94,9 @@ export default function DriftWindow({data,unavailable,onClose,onDock,prices,venu
                 {flags.Price&&!ticks.length&&<p>BTC minute prices unavailable for this window.</p>}
             </>}
             <div className="mt-2 flex flex-wrap gap-x-4 font-semibold"><span>Net 15m {label(data.recent15mDriftUsd)}</span><span>60m {label(data.recent60mDriftUsd)}</span>{watch&&<strong role="status">Watch · {watch.level.label} {watch.level.strike.toLocaleString()} · Net rising</strong>}</div>
-            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">{stale?'Stale · ':''}Deribit · {data.dteBucket} · {data.historyComplete?'Range fetched':'Partial flow'} · {cadence/60000}m flow {flags.Price&&' · '+venue+' 1m'} · UTC{flags.Price&&ticks.length>0&&ticks[0].time*1000-first>60000?' · Partial price':''}</p>
+            {relative&&base&&<p className="text-[var(--flow-blue)]">Premium change since {utc(base.timestampMs)} UTC · BTC shown in USD</p>}
+            {pt?.tradeCount===0&&<span className="text-[var(--text-secondary)]">No trades in this interval · balance unchanged</span>}
+            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">{stale?'Stale · ':''}Deribit · {data.dteBucket} · {windowCovered?'Window covered':data.historyComplete?'Range fetched':'Partial flow'} · {cadence/60000}m flow {flags.Price&&' · '+venue+' 1m'} · UTC{flags.Price&&ticks.length>0&&ticks[0].time*1000-first>60000?' · Partial price':''}</p>
         </>}
     </section>;
 }

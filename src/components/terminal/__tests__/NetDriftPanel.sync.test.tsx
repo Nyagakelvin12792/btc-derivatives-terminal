@@ -177,3 +177,25 @@ it('requires fresh consecutive rising samples near the same current wall', () =>
     feed.series[0].netDriftUsd=0;
     expect(wallWatch(feed,now)).toBeNull();
 });
+
+import {displayFlow,intervalMs} from '../drift-view';
+it('carries balances only inside the verified suffix and leaves the raw prints alone',()=>{
+    const t=Date.UTC(2026,11,12);
+    const feed={...buildSummary(t),historyComplete:false,coveredFromMs:t+10*60000,bucketMs:60000};
+    const raw=structuredClone(feed.series);
+    const plot=displayFlow(feed);
+    expect(plot.some(p=>p.timestampMs===t+5*60000)).toBe(false);
+    const quiet=plot.find(p=>p.timestampMs===t+21*60000);
+    expect(quiet).toMatchObject({tradeCount:0,spotPrice:0,callVolumeUsd:0,putVolumeUsd:0,netDriftUsd:raw[1].netDriftUsd});
+    expect(feed.series).toEqual(raw);
+    expect(displayFlow({...feed,coveredFromMs:null})).toEqual(raw);
+    expect(intervalMs({...feed,sampleEndMs:t+86400000})).toBe(60000);
+});
+it('holds through a quiet tail only up to the fetched time',()=>{
+    const t=Date.UTC(2026,11,12);
+    const feed=buildSummary(t);
+    const plot=displayFlow({...feed,coveredFromMs:t,series:feed.series.slice(0,1)});
+    expect(plot).toHaveLength(61);
+    expect(plot.at(-1)?.timestampMs).toBe(feed.requestedEndMs);
+    expect(plot.at(-1)?.tradeCount).toBe(0);
+});
