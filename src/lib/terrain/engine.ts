@@ -1,3 +1,4 @@
+import { optionsLab } from '../options/options-lab';
 import { contours } from 'd3-contour';
 import type { NormalizedDeribitOption, OptionType } from '../deribit/types';
 import { calculateBlack76Greeks, calculateGreeks } from '../quant/engine';
@@ -247,6 +248,7 @@ export function buildTerrainDataContract(params: {
     const totalOpenInterest = sum(exposures.map(({ option }) => option.openInterest));
 
     return {
+        lab:optionsLab(exposures,params.spotPrice,params.now.getTime()),
         schemaVersion: TERRAIN_SCHEMA_VERSION,
         timestamp: params.now.toISOString(),
         dataMode: params.dataMode,
@@ -430,7 +432,7 @@ export function calculatePortfolioGammaFlip(options: readonly NormalizedDeribitO
         const a = curve[i];
         const b = curve[i + 1];
         if (a.gexExposure === 0) {
-            refinedCrossings.push(round(a.spot, 2));
+            if(i>0 && curve[i-1].gexExposure*b.gexExposure<0) refinedCrossings.push(a.spot);
             continue;
         }
         if ((a.gexExposure < 0 && b.gexExposure > 0) || (a.gexExposure > 0 && b.gexExposure < 0)) {
@@ -455,8 +457,7 @@ export function calculatePortfolioGammaFlip(options: readonly NormalizedDeribitO
             refinedCrossings.push(round(0.5 * (lo + hi), 2));
         }
     }
-    const last = curve[curve.length - 1];
-    if (last.gexExposure === 0) refinedCrossings.push(round(last.spot, 2));
+
 
     const uniqueCrossings = sortedUnique(refinedCrossings);
     if (uniqueCrossings.length > 0) {
@@ -483,7 +484,7 @@ export function calculatePortfolioGammaFlip(options: readonly NormalizedDeribitO
     const closest = pool.reduce((best, point) => (
         Math.abs(point.gexExposure) < Math.abs(best.gexExposure) ? point : best
     ), pool[0]);
-    return { strike: closest.spot, gexExposure: closest.gexExposure, curve, crossings: [] };
+    return { strike: 0, closestApproach:closest.spot, gexExposure: closest.gexExposure, curve, crossings: [] };
 }
 
 export function selectPrimaryGammaFlipFromCurve(curve: readonly GammaFlipCurvePoint[], spotPrice: number): GammaFlipLevel {
@@ -496,7 +497,7 @@ export function selectPrimaryGammaFlipFromCurve(curve: readonly GammaFlipCurvePo
         const a = curve[i];
         const b = curve[i + 1];
         if (a.gexExposure === 0) {
-            crossings.push(a.spot);
+            if(i>0 && curve[i-1].gexExposure*b.gexExposure<0) crossings.push(a.spot);
             continue;
         }
         if ((a.gexExposure < 0 && b.gexExposure > 0) || (a.gexExposure > 0 && b.gexExposure < 0)) {
@@ -504,8 +505,7 @@ export function selectPrimaryGammaFlipFromCurve(curve: readonly GammaFlipCurvePo
             crossings.push(round(a.spot + (b.spot - a.spot) * weight, 2));
         }
     }
-    const last = curve[curve.length - 1];
-    if (last.gexExposure === 0) crossings.push(last.spot);
+
 
     const uniqueCrossings = sortedUnique(crossings);
     if (uniqueCrossings.length > 0) {
@@ -521,7 +521,7 @@ export function selectPrimaryGammaFlipFromCurve(curve: readonly GammaFlipCurvePo
     }
 
     const closest = curve.reduce((best, point) => Math.abs(point.gexExposure) < Math.abs(best.gexExposure) ? point : best, curve[0]);
-    return { strike: closest.spot, gexExposure: closest.gexExposure, curve: [...curve], crossings: [] };
+    return { strike: 0, closestApproach:closest.spot, gexExposure: closest.gexExposure, curve: [...curve], crossings: [] };
 }
 
 function calculateMaxPainByExpiry(options: readonly NormalizedDeribitOption[]): MaxPainByExpiry[] {

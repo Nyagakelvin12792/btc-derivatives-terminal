@@ -1454,7 +1454,7 @@ export default function MarketStructureChart({
     );
 
     const secondaryLevels = useMemo(() => {
-        const lowerBound = Math.min(putWall, gammaFlip, spot) * 0.99;
+        const lowerBound = Math.min(putWall, gammaFlip||spot, spot) * 0.99;
         const upperBound = Math.max(callWall, spot) * 1.02;
         const candidates = (data.confluenceLevels || [])
             .filter((level) => Math.abs(level.strike - callWall) > 1 && Math.abs(level.strike - putWall) > 1)
@@ -2237,7 +2237,7 @@ export default function MarketStructureChart({
                 price: level.price, color: 'rgba(180, 192, 209, 0.7)', lineWidth: 1,
                 lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: `${level.dte}D`,
             })));
-            if (chartLayers.gammaFlip) lines.push(candles.createPriceLine({ price: gammaFlip, color: '#3da7ff', lineWidth: 2, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: 'GAMMA FLIP' }));
+            if (chartLayers.gammaFlip && gammaFlip>0) lines.push(candles.createPriceLine({ price: gammaFlip, color: '#3da7ff', lineWidth: 2, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: 'GAMMA FLIP' }));
             if (chartLayers.maxPain) lines.push(candles.createPriceLine({ price: maxPain, color: '#d6dae1', lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: false, title: 'MAX PAIN' }));
             if (showHistoricalIvWalls) {
                 lines.push(candles.createPriceLine({ price: ivWallSnapshot.upper1Sigma, color: 'rgba(240, 185, 11, 0.55)', lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: '+1σ IV' }));
@@ -5118,9 +5118,9 @@ export default function MarketStructureChart({
                     />
                 )}
 
-                {!hideChartTools && chartLayers.gammaRegime && <div className="pointer-events-none absolute inset-0 z-10">
-                    <div ref={gammaTopRef} className={cn('absolute inset-x-0 top-0 border-b border-emerald-400/25 bg-emerald-400/[0.045]', positiveGamma && 'bg-emerald-400/[0.075]')} style={{ height: Math.max(0, overlayLayout.flipY) }}><span className="absolute left-3 top-[74px] rounded border border-emerald-400/20 bg-[#07120f]/90 px-2 py-1 text-[10px] font-bold text-emerald-300">POSITIVE GAMMA · MEAN-REVERSION</span></div>
-                    <div ref={gammaBottomRef} className={cn('absolute inset-x-0 bottom-0 border-t border-rose-400/20 bg-rose-400/[0.035]', !positiveGamma && 'bg-rose-400/[0.07]')} style={{ top: Math.max(0, overlayLayout.flipY) }}><span className="absolute bottom-8 left-3 rounded border border-rose-400/20 bg-[#140a0e]/90 px-2 py-1 text-[10px] font-bold text-rose-300">{localPinActive ? 'NEGATIVE GAMMA · LOCAL PIN' : 'NEGATIVE GAMMA · EXPANSION'}</span></div>
+                {!hideChartTools && !optionsDegraded && chartLayers.gammaRegime && data.keyLevels?.gammaFlip?.crossings?.length===1 && (data.keyLevels.gammaFlip.curve?.at(-1)?.gexExposure??0)>0 && <div className="pointer-events-none absolute inset-0 z-10">
+                    <div ref={gammaTopRef} className={cn('absolute inset-x-0 top-0 border-b border-emerald-400/25 bg-emerald-400/[0.045]', positiveGamma && 'bg-emerald-400/[0.075]')} style={{ height: Math.max(0, overlayLayout.flipY) }}><span className="absolute left-3 top-[74px] rounded border border-emerald-400/20 bg-[#07120f]/90 px-2 py-1 text-[10px] font-bold text-emerald-300">MODEL · POSITIVE GAMMA</span></div>
+                    <div ref={gammaBottomRef} className={cn('absolute inset-x-0 bottom-0 border-t border-rose-400/20 bg-rose-400/[0.035]', !positiveGamma && 'bg-rose-400/[0.07]')} style={{ top: Math.max(0, overlayLayout.flipY) }}><span className="absolute bottom-8 left-3 rounded border border-rose-400/20 bg-[#140a0e]/90 px-2 py-1 text-[10px] font-bold text-rose-300">{localPinActive ? 'NEGATIVE GAMMA · LOCAL PIN' : 'MODEL · NEGATIVE GAMMA'}</span></div>
                 </div>}
 
                 {!hideChartTools && !ivWallsOnlyMode && chartLayers.walls && overlayLayout.callY !== null && <div ref={callWallBannerRef} className="pointer-events-none absolute inset-x-0 z-20 h-2 -translate-y-1/2 border-y border-emerald-300/35 bg-emerald-400/15" style={{ top: overlayLayout.callY }}><span className="absolute right-16 -top-5 rounded bg-[#07130f]/95 px-2 py-0.5 text-[9px] font-bold text-emerald-300">CALL WALL {money(callWall)} · {dteFilter}</span></div>}

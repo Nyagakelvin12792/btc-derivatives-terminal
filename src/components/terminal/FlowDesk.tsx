@@ -16,8 +16,8 @@ export function useDesk(live:NetDriftSummaryV1|null,enabled:boolean){
     }
     const [tapes,setTapes]=useState<TapeDay[]>([]);
     const [status,setStatus]=useState('');
-    const all=useNetDrift('ALL',enabled&&days>0&&live?.dteBucket!=='ALL');
-    const feed=live?.dteBucket==='ALL'?live:all.data;
+    const all=useNetDrift('ALL',enabled&&days>0&&(live?.dteBucket!=='ALL'||!!live.exactExpiry));
+    const feed=live?.dteBucket==='ALL'&&!live.exactExpiry?live:all.data;
     const today=Math.floor((feed?.requestedEndMs??Date.now())/DAY)*DAY;
     useEffect(()=>{
         if(!enabled){setDays(0);return}

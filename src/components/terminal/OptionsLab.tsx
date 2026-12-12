@@ -1,0 +1,394 @@
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import { appendObservation, inspectWall, observe, realized, type Observation } from '../../lib/options/options-lab';
+import type { NetDriftSummaryV1 } from '../../lib/options/net-drift';
+import type { TerrainDataContractV2 } from '../../lib/terrain/types';
+import { TIMEFRAME_SECONDS, type ChartTimeframe } from './types';
+
+const num = (value?: number | null, places = 1) =>
+    value == null || !Number.isFinite(value) ? '—' : value.toLocaleString('en-US', { maximumFractionDigits: places });
+const pct = (v?: number | null) => (v == null ? '—' : num(v) + '%');
+const utc = (t: number) => new Date(t).toISOString().slice(5, 19).replace('T', ' ') + ' UTC';
+const money = (v?: number | null) =>
+    v == null
+        ? '—'
+        : v.toLocaleString('en-US', {
+              style: 'currency',
+              currency: 'USD',
+              notation: 'compact',
+              maximumFractionDigits: 2,
+          });
+
+type Props = {
+    data: TerrainDataContractV2;
+    scope: string;
+    replay: boolean;
+    drift: NetDriftSummaryV1 | null;
+    bars: readonly { time: number; close: number }[];
+    tf: ChartTimeframe;
+    venue: string;
+};
+export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue }: Props) {
+    const dialog = useRef<HTMLDialogElement>(null);
+    const lab = !replay && data.dataMode !== 'DEGRADED' ? data.lab : null;
+    const live = data.dataMode === 'LIVE';
+    const key = 'btc-wall-c1:' + scope;
+    const [history, setHistory] = useState<{ key: string; rows: Observation[] }>({ key: '', rows: [] });
+    const [error, setError] = useState(false);
+    const [clock, setClock] = useState(() => Date.now());
+    useEffect(() => {
+        const id = setInterval(() => setClock(Date.now()), 15000);
+        return () => clearInterval(id);
+    }, []);
+    const stale = !!lab && live && (clock - lab.asOf > 90000 || lab.asOf - Date.now() > 90000);
+    useEffect(() => {
+        if (!lab || !live || stale || !lab.terms.length || Date.now() - lab.asOf > 90000) return;
+        try {
+            const prior = JSON.parse(localStorage.getItem(key) ?? '[]') as Observation[];
+            const rows = appendObservation(prior, observe(lab, lab.terms[0].expiry));
+            setHistory({ key, rows });
+            if (rows !== prior) localStorage.setItem(key, JSON.stringify(rows));
+            setError(false);
+        } catch {
+            setError(true);
+        }
+    }, [key, lab, live, stale]);
+    const first = lab?.terms[0];
+    const log = history.key === key && live ? history.rows : [];
+    const now = lab && first ? observe(lab, first.expiry) : null;
+    const rows = now ? [...log.filter((x) => x.at < now.at), now] : [];
+
+    const baseline = rows.find((x) => x.expiry === first?.expiry && x.move && x.forward);
+    const consume = (base?: Observation | null) =>
+        base?.forward && base.move && lab ? pct((100 * Math.abs(lab.spot - base.forward)) / base.move) : '—';
+    const flips = data.keyLevels?.gammaFlip?.crossings ?? [];
+    const audit = drift?.audit;
+    const warnings = rows.length
+        ? (['put', 'call'] as const).filter((k) => (rows.at(-1)?.[k]?.margin ?? 100) <= 10)
+        : [];
+    const [tab, setTab] = useState('Walls');
+    const [pick, setPick] = useState<number | null>(null);
+    useEffect(() => setPick(null), [key]);
+    const snapshot = rows.find((r) => r.at === pick) ?? now;
+    const prior = snapshot ? rows.filter((x) => x.at < snapshot.at).at(-1) : undefined;
+    const summary = data.summary;
+    const volSamples = rows.filter((r) => r.expiry === first?.expiry && r.atm != null);
+    const rank =
+        first?.atm != null && volSamples.length >= 20
+            ? pct((volSamples.filter((r) => r.atm! <= first.atm!).length / volSamples.length) * 100)
+            : '—';
+    return (
+        <>
+            <button
+                className="shrink-0 px-2 text-xs font-semibold text-[var(--text-primary)]"
+                title="Options evidence and wall history"
+                onClick={() => dialog.current?.showModal()}
+            >
+                Options
+                {!stale && live && warnings.length > 0 && (
+                    <span className="ml-1 text-[var(--accent)]">● {warnings.join('/')} close</span>
+                )}
+            </button>
+            <dialog
+                ref={dialog}
+                aria-label="Options evidence"
+                className="m-auto w-[min(94vw,740px)] max-h-[84vh] overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 text-sm tabular-nums text-[var(--text-primary)] shadow-xl backdrop:bg-black/50"
+            >
+                <header className="flex justify-between gap-2">
+                    <b>BTC options · Deribit · {scope}</b>
+                    <button onClick={() => dialog.current?.close()}>Close</button>
+                </header>
+                {!lab || !first || !now || !snapshot ? (
+                    <p className="py-5">
+                        {replay
+                            ? 'No synchronized options snapshots for this replay.'
+                            : 'No verified chain in this selection.'}
+                    </p>
+                ) : (
+                    <>
+                        <p className="my-2 text-xs">
+                            {!live ? 'Demo · illustrative' : stale ? 'Stale · capture paused' : 'Observed'} ·{' '}
+                            {utc(lab.asOf)} · Spot {moneyFull(lab.spot)} · {num(summary.contractsCount)} contracts
+                        </p>
+                        <nav className="flex flex-wrap gap-1 border-b border-[var(--border-strong)]">
+                            {['Walls', 'Volatility', 'Gamma', 'Drift'].map((k) => (
+                                <button
+                                    key={k}
+                                    aria-pressed={tab === k}
+                                    onClick={() => setTab(k)}
+                                    className={
+                                        'px-3 py-2 ' +
+                                        (tab === k
+                                            ? 'border-b-2 border-current font-semibold text-[var(--accent)]'
+                                            : '')
+                                    }
+                                >
+                                    {k}
+                                </button>
+                            ))}
+                        </nav>
+                        <div className="space-y-3 py-3 text-xs leading-5">
+                            {tab === 'Walls' && (
+                                <>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <b>Observed history</b>
+                                        <select
+                                            className="max-w-full bg-[var(--bg-surface)]"
+                                            aria-label="Wall observation"
+                                            value={snapshot === now ? '' : snapshot.at}
+                                            onChange={(e) => setPick(Number(e.target.value) || null)}
+                                        >
+                                            <option value="">Latest</option>
+                                            {rows
+                                                .slice(0, -1)
+                                                .reverse()
+                                                .map((r) => (
+                                                    <option key={r.at} value={r.at}>
+                                                        {utc(r.at)} · P {num(r.put?.leader.strike)} · C{' '}
+                                                        {num(r.call?.leader.strike)}
+                                                    </option>
+                                                ))}
+                                        </select>
+                                        <span>Spot {moneyFull(snapshot.spot)}</span>
+                                    </div>
+                                    <div className="grid gap-2 sm:grid-cols-2">
+                                        {(['put', 'call'] as const).map((side) => {
+                                            const state = inspectWall(rows, side, snapshot.at);
+                                            if (!state) return <div key={side}>No {side} concentration</div>;
+                                            const { wall } = state;
+                                            return (
+                                                <section
+                                                    key={side}
+                                                    className="rounded-lg border border-[var(--border-strong)] p-3"
+                                                >
+                                                    <div className="flex justify-between">
+                                                        <b>
+                                                            {side === 'call' ? 'Call' : 'Put'} ·{' '}
+                                                            {wall.gross ? 'gross' : 'net'} GEX
+                                                        </b>
+                                                        <b className="text-[var(--accent)]">
+                                                            {state.moved
+                                                                ? 'Migrated'
+                                                                : state.competing
+                                                                  ? 'Competing'
+                                                                  : ''}
+                                                        </b>
+                                                    </div>
+                                                    <div className="py-2 text-xl font-semibold">
+                                                        {state.moved && num(state.prior) + ' → '}
+                                                        {num(wall.leader.strike)}
+                                                    </div>
+                                                    <p>
+                                                        Original {num(state.original)} · First seen {utc(rows[0].at)}
+                                                    </p>
+                                                    <p>
+                                                        Current run since {utc(state.since)} ·{' '}
+                                                        {num((snapshot.at - state.since) / 60000)} min
+                                                    </p>
+                                                    <p>
+                                                        Leader OI {num(wall.leader.oi)} BTC · Δ{' '}
+                                                        {num(state.leaderChange, 3)}
+                                                    </p>
+                                                    {state.moved && (
+                                                        <p>Previous strike Δ OI {num(state.priorChange, 3)} BTC</p>
+                                                    )}
+                                                    <p>
+                                                        Runner-up {num(wall.runner?.strike)} · Δ OI{' '}
+                                                        {num(state.runnerChange, 3)}
+                                                    </p>
+                                                    <p>
+                                                        GEX gap {pct(wall.margin)} · {money(wall.leader.score)} vs{' '}
+                                                        {money(wall.runner?.score)}
+                                                    </p>
+                                                    {snapshot === now && (
+                                                        <p>
+                                                            Largest {side} OI · {num(lab[side].oiWall)} ·{' '}
+                                                            {num(lab[side].oi)} BTC
+                                                        </p>
+                                                    )}
+                                                </section>
+                                            );
+                                        })}
+                                    </div>
+                                    {prior && (
+                                        <p>
+                                            Since {utc(prior.at)} · Spot Δ {num(snapshot.spot - prior.spot)} ·{' '}
+                                            {prior.expiry !== snapshot.expiry
+                                                ? 'Front expiry changed'
+                                                : 'ATM IV Δ ' +
+                                                  num(
+                                                      snapshot.atm == null || prior.atm == null
+                                                          ? null
+                                                          : snapshot.atm - prior.atm,
+                                                      2,
+                                                  ) +
+                                                  ' pts'}{' '}
+                                            · {num((snapshot.at - prior.at) / 60000)} minutes elapsed.{' '}
+                                            {snapshot.at - prior.at > 120000
+                                                ? 'Gap in observations. Exact change time unknown.'
+                                                : ''}
+                                        </p>
+                                    )}
+                                    <p>
+                                        Competing means the runner-up is within 10% of the leading exposure. Rankings
+                                        favor strikes on the corresponding side of spot. Spot, IV, time and the expiry
+                                        mix all affect rank. A move alone does not identify new positions or confirm a
+                                        reversal.
+                                    </p>
+                                    <p>
+                                        {error
+                                            ? 'Local recording unavailable.'
+                                            : live
+                                              ? 'Local history · first plus recent observations, up to 180 per filter. Captured while open.'
+                                              : 'Demo history is not saved.'}{' '}
+                                        OI covers contracts with usable IV. Δ OI compares adjacent observations. Gaps
+                                        over two minutes restart the run.
+                                    </p>
+                                </>
+                            )}
+                            {tab === 'Volatility' && (
+                                <>
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full whitespace-nowrap text-right">
+                                            <thead>
+                                                <tr>
+                                                    {['Expiry', 'ATM IV', '10Δ RR', '25Δ RR', 'RV', 'IV − RV'].map(
+                                                        (h) => (
+                                                            <th className="p-1" key={h}>
+                                                                {h}
+                                                            </th>
+                                                        ),
+                                                    )}
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {lab.terms.map((t) => {
+                                                    const rv = live
+                                                        ? realized(bars, TIMEFRAME_SECONDS[tf], t.days, lab.asOf)
+                                                        : null;
+                                                    return (
+                                                        <tr
+                                                            key={t.expiry}
+                                                            className="border-t border-[var(--border-strong)]"
+                                                        >
+                                                            <td className="p-1">{t.expiry}</td>
+                                                            <td>{pct(t.atm)}</td>
+                                                            <td>{num(t.rr10, 2)}</td>
+                                                            <td>{num(t.rr25, 2)}</td>
+                                                            <td>{pct(rv)}</td>
+                                                            <td>
+                                                                {num(
+                                                                    rv !== null && t.atm !== null ? t.atm - rv : null,
+                                                                    2,
+                                                                )}
+                                                            </td>
+                                                        </tr>
+                                                    );
+                                                })}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    <p title="Absolute distance from the reference forward divided by forward × annual IV × square root of years remaining.">
+                                        {first.expiry} · Frozen ±{moneyFull(baseline?.move)} ({consume(baseline)} used)
+                                        · Current ±{moneyFull(now.move)} ({consume(now)} used) · Frozen at{' '}
+                                        {baseline ? utc(baseline.at) : '—'}
+                                    </p>
+                                    <p>
+                                        ATM IV percentile {rank} · {volSamples.length} local observations for this front
+                                        expiry. Requires 20.
+                                    </p>
+                                    <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+                                        {first.smile.map((v, i) => (
+                                            <div className="rounded border border-[var(--border-strong)] p-2" key={i}>
+                                                {
+                                                    [
+                                                        '10Δ put',
+                                                        '25Δ put',
+                                                        'ATM put',
+                                                        'ATM call',
+                                                        '25Δ call',
+                                                        '10Δ call',
+                                                    ][i]
+                                                }
+                                                <b className="block">{pct(v)}</b>
+                                            </div>
+                                        ))}
+                                    </div>
+                                    <p>
+                                        RR = call IV minus put IV in percentage points. ATM averages put and call IV
+                                        interpolated at the forward. Unbracketed strikes or deltas show —. RV uses
+                                        closed {venue} {tf} log returns over the nearest whole-bar horizon, annualized
+                                        on 365 days. Missing or insufficient candles show —.
+                                    </p>
+                                </>
+                            )}
+                            {tab === 'Gamma' && (
+                                <>
+                                    <p className="text-base">
+                                        Modeled GEX {money(summary.netGex)} / 1% · Reversed signs{' '}
+                                        {money(-summary.netGex)}
+                                    </p>
+                                    <p>
+                                        Crossings in ±30% scan ·{' '}
+                                        {flips.length ? flips.map((v) => num(v, 2)).join(' / ') : 'None detected'}
+                                    </p>
+                                    <p>
+                                        Vanna {money(summary.totalVannaExposure)} per IV point · Charm{' '}
+                                        {money(summary.totalCharmExposure)} per elapsed day
+                                    </p>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        {lab.stress.map((v, i) => (
+                                            <div key={i} className="rounded border border-[var(--border-strong)] p-3">
+                                                {['Spot −1%', 'Spot +1%', 'IV +5 pts', 'One day later'][i]}
+                                                <b className="block text-base">{money(v)}</b>
+                                            </div>
+                                        ))}
+                                    </div>
+                                    <p>
+                                        Scenario GEX holds OI fixed, keeps forward/spot ratios constant and drops
+                                        expired contracts. Black-76, zero rate, ACT/365. Model inputs use a 15-minute
+                                        minimum tenor and IV bounds of 5–300%. {lab.spotFallback} spot substitutes. BTC
+                                        OI × forward gamma × forward × spot × 0.01. Calls positive, puts negative by
+                                        assumption. Dealer positions are unknown. Deribit BTC options only.
+                                    </p>
+                                </>
+                            )}
+                            {tab === 'Drift' &&
+                                (!live || !drift || !audit || !drift.tradeCount ? (
+                                    <p>No live prints to reconcile.</p>
+                                ) : (
+                                    <>
+                                        <p>
+                                            {clock - Date.parse(drift.fetchedAt) > 90000 ? 'Stale tape · ' : ''}
+                                            {audit.matched && audit.verified
+                                                ? 'Signed premiums matched'
+                                                : 'Unverified tape'}{' '}
+                                            · {audit.unique} unique prints ·{' '}
+                                            {drift.historyComplete ? 'Full' : 'Partial'} 24h ·{' '}
+                                            {utc(Date.parse(drift.fetchedAt))}
+                                        </p>
+                                        <p className="text-base">
+                                            Cumulative {money(audit.net)} · 15m Δ {money(drift.recent15mDriftUsd)} · 60m
+                                            Δ {money(drift.recent60mDriftUsd)}
+                                        </p>
+                                        <p>
+                                            {audit.duplicates} repeated IDs removed · {audit.rejected} rejected ·{' '}
+                                            {audit.combos} flagged combo legs included
+                                        </p>
+                                        <p>
+                                            USD premium = BTC amount × BTC price × index. Buys add, sells subtract. Net
+                                            = signed calls minus signed puts. Multi-leg trades obscure directional
+                                            intent. Recent changes cover observed prints only.
+                                        </p>
+                                    </>
+                                ))}
+                        </div>
+                    </>
+                )}
+            </dialog>
+        </>
+    );
+}
+function moneyFull(value?: number | null) {
+    return value == null ? '—' : '$' + num(value, 2);
+}

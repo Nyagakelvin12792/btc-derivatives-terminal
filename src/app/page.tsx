@@ -102,7 +102,7 @@ export default function TerminalPage() {
             netGex: data.summary.netGex,
             netVanna: data.summary.totalVannaExposure,
             netCharm: data.summary.totalCharmExposure,
-            gammaFlip: data.keyLevels?.gammaFlip?.strike || data.summary.gammaFlip || 65250,
+            gammaFlip: data.keyLevels?.gammaFlip?.strike ?? data.summary.gammaFlip ?? 0,
             callWall: data.keyLevels?.callWall?.strike || data.summary.topPositiveGexStrike || 72000,
             putWall: data.keyLevels?.putWall?.strike || data.summary.topNegativeGexStrike || 62000,
             maxPain: data.keyLevels?.primaryMaxPain?.strike || data.summary.maxPainStrike || 68500,

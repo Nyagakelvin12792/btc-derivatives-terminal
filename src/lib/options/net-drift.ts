@@ -47,7 +47,7 @@ export function filterDeribitOptionTradesByDte(
 ): DeribitOptionTrade[] {
   if (dteFilter === 'ALL') return [...trades];
 
-  if (allowedExpiries && allowedExpiries.size > 0) {
+  if (allowedExpiries) {
     const normalizedAllowed = new Set(Array.from(allowedExpiries, (s) => s.toUpperCase()));
     return trades.filter((t) => normalizedAllowed.has(t.expiryStr.toUpperCase()));
   }
@@ -138,6 +138,8 @@ export interface NetDriftRecentPrint {
 }
 
 export interface NetDriftSummaryV1 {
+  exactExpiry?:string|null;
+  audit?:ReturnType<typeof reconcile> & {duplicates:number;rejected:number;conflicts:number;verified:boolean};
   requestedStartMs?: number;
   requestedEndMs?: number;
   historyComplete?: boolean;
@@ -483,4 +485,21 @@ export function computeNetDrift(
     wallLevels,
     recentPrints,
   };
+}
+
+// Independent recomputation from exchange fields, without using premiumUsd.
+export function reconcile(trades:readonly DeribitOptionTrade[],summary:NetDriftSummaryV1){
+  let calls=0,puts=0,combos=0;
+  const ids=new Set<string>();
+  for(const t of trades){
+    ids.add(t.tradeId);
+    if(t.combo)combos++;
+    const value=t.priceBtc*t.indexPriceUsd*t.amountBtc*(t.direction==='buy'?1:-1);
+    if(t.optionType==='call')calls+=value;else puts+=value;
+  }
+  const net=calls-puts;
+  const matched=ids.size===trades.length&&ids.size===summary.tradeCount&&
+    Math.abs(calls-summary.callDriftUsd)<.005001&&Math.abs(puts-summary.putDriftUsd)<.005001&&
+    Math.abs(net-summary.netDriftUsd)<.005001&&Math.abs(net-(summary.series.at(-1)?.netDriftUsd??0))<.005001;
+  return {matched,unique:ids.size,combos,net:Number(net.toFixed(2))};
 }

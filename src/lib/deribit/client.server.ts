@@ -1,6 +1,5 @@
 import {
     normalizeBookSummaryPayload,
-    normalizeDeribitOptions,
     normalizeDeribitOptionsStrict,
     normalizeIndexPriceStrict,
 } from './normalization';
@@ -113,7 +112,7 @@ async function fetchFreshDeribitOptionChain(now: Date): Promise<NormalizedDeribi
 
     const bookItems = normalizeBookSummaryPayload(bookPayload);
     const strictResult = normalizeDeribitOptionsStrict(bookItems, now);
-    const options = strictResult.options.length > 0 ? strictResult.options : normalizeDeribitOptions(bookItems, now);
+    const options = strictResult.options;
 
     if (options.length === 0) {
         throw new DeribitUpstreamError('Deribit returned no active BTC option contracts');
@@ -123,6 +122,7 @@ async function fetchFreshDeribitOptionChain(now: Date): Promise<NormalizedDeribi
         const withUnderlying = options.filter(
             (o) => typeof o.underlyingPrice === 'number' && Number.isFinite(o.underlyingPrice) && o.underlyingPrice > 0,
         );
+        if (!withUnderlying.length) throw new DeribitUpstreamError('Missing index and underlying prices');
         if (withUnderlying.length > 0) {
             const minDte = Math.min(...withUnderlying.map((o) => o.dte));
             const near = withUnderlying.filter((o) => o.dte <= minDte + 3);
@@ -225,6 +225,7 @@ export async function fetchDeribitDvolHistory(
 
 export interface DeribitOptionTrade {
     tradeId: string;
+    combo?: boolean;
     timestampMs: number;
     instrumentName: string;
     strike: number;
@@ -337,7 +338,8 @@ const parseOptionTradePage = (payload: { result?: { trades?: unknown[] } } | nul
             const priceBtc = Number(t.price);
             const indexPriceUsd = Number(t.index_price);
             const ivPct = Number(t.iv ?? 0);
-            const tradeId = String(t.trade_id ?? `${timestampMs}-${instrumentName}-${amountBtc}`);
+            const tradeId = String(t.trade_id ?? '').trim();
+            if(!tradeId || t.price==null || priceBtc<0 || !Number.isFinite(amountBtc*priceBtc*indexPriceUsd))continue;
             if (
                 !Number.isFinite(timestampMs) ||
                 !Number.isFinite(strike) ||
@@ -352,6 +354,7 @@ const parseOptionTradePage = (payload: { result?: { trades?: unknown[] } } | nul
             const premiumUsd = amountBtc * priceBtc * indexPriceUsd;
             parsed.push({
                 tradeId,
+                combo: Boolean(t.combo_id || t.combo_trade_id),
                 timestampMs,
                 instrumentName,
                 strike,
@@ -382,6 +385,7 @@ export async function fetchDeribitOptionTradeHistory(startMs: number, endMs: num
     let cursor = endMs;
     let complete = false;
     let verified = true;
+    let duplicates=0,conflicts=0,rejected=0;
     let coveredFromMs: number | null = null;
     const deadline = Date.now() + 12_000;
     for (let page = 0; page < (archive ? 32 : 16) && Date.now() < deadline; page++) {
@@ -395,9 +399,18 @@ export async function fetchDeribitOptionTradeHistory(startMs: number, endMs: num
             break; // Older page unavailable. Keep the newer validated pages.
         }
         const trades = parseOptionTradePage(payload);
+        rejected+=payload.result.trades.length-trades.length;
         if (trades.length !== payload.result.trades.length ||
             trades.some(t => t.timestampMs < startMs || t.timestampMs > cursor)) verified = false;
         for (const trade of trades) {
+            const prev=byId.get(trade.tradeId);
+            if(prev){
+                duplicates++;
+                if(prev.instrumentName!==trade.instrumentName||prev.timestampMs!==trade.timestampMs||prev.direction!==trade.direction||prev.priceBtc!==trade.priceBtc||prev.amountBtc!==trade.amountBtc||prev.indexPriceUsd!==trade.indexPriceUsd){
+                    verified=false; conflicts++;
+                }
+                continue;
+            }
             if (trade.timestampMs >= startMs && trade.timestampMs <= cursor) byId.set(trade.tradeId,trade);
         }
         if (payload.result.has_more === false) {
@@ -429,5 +442,5 @@ export async function fetchDeribitOptionTradeHistory(startMs: number, endMs: num
     if (!archive && verified && coveredFromMs !== null && trades.length && (!recentTape || endMs > recentTape.to)) {
         recentTape = {from:coveredFromMs,to:endMs,trades};
     }
-    return { trades, complete, coveredFromMs, verified };
+    return { trades, complete, coveredFromMs:verified?coveredFromMs:null, verified,duplicates,conflicts,rejected };
 }
