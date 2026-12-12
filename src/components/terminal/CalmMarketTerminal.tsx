@@ -1,4 +1,5 @@
 'use client';
+import {orderPin,savePin} from '../../lib/options/wall-plans';
 import OptionsLab from './OptionsLab';
 import LayoutFile from './LayoutFile';
 
@@ -1779,6 +1780,10 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                             <div className={cn('min-h-0 flex-1',compactTicket && 'hidden lg:block')}>
                                             <SimulatorOrderTicket
                                                 onDraft={setOrderDraft}
+                                                onOrderSubmitted={receipt=>{
+                                                    if (!replayActive && effectiveOptionsData.dataMode==='LIVE' && effectiveOptionsData.lab)
+                                                        savePin(orderPin(effectiveOptionsData.lab,exactFlow?dteFilter+" · "+exactFlow:dteFilter,receipt));
+                                                }}
                                                 marketPrice={simulatorMarkPrice}
                                                 valuationQuote={valuationQuote}
                                                 timeframe={timeframe}

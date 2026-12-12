@@ -165,10 +165,10 @@ export function Archive({ hours, scope }: { hours: Observation[]; scope: string 
                 </button>
             </div>
             <p>
-                {data.length} hourly observations · UTC ·{' '}
+                {data.length} {source==='Device'?'hourly':'scheduled'} observations · UTC ·{' '}
                 {source === 'Device'
                     ? 'Last 8,784 observed hours while open.'
-                    : 'Scheduled samples. Missing hours remain unknown.'}{' '}
+                    : 'Target every 15 minutes. Older samples were hourly. Missing intervals remain unknown.'}{' '}
                 Expand a row for competing strikes. A move between samples has no exact time.
             </p>
             {!rows.length && (
@@ -185,7 +185,7 @@ export function Archive({ hours, scope }: { hours: Observation[]; scope: string 
                     <summary className="cursor-pointer">
                         {stamp(x.at)} · Put {x.put?.leader.strike ?? '—'} · Call {x.call?.leader.strike ?? '—'} · ATM{' '}
                         {x.atm?.toFixed(2) ?? '—'}%{' '}
-                        {p && Math.floor(x.at / 3600000) - Math.floor(p.at / 3600000) > 1 ? ' · Gap' : ''}
+                        {p && x.at-p.at>(source==='Device'?5400000:1350000) ? ' · Gap' : ''}
                     </summary>
                     <p>
                         Spot {x.spot} · Front {x.expiry} {p && p.expiry !== x.expiry ? ' · Roll' : ''}

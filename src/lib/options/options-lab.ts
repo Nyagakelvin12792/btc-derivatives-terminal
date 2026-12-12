@@ -1,6 +1,7 @@
 import type { NormalizedDeribitOption as Option, OptionType } from '../deribit/types';
 import { calculateBlack76Greeks } from '../quant/engine';
 
+import {markCheck} from './mark-check';
 type Exposure = { option: Option; rawDelta: number; gexExposure: number };
 const round = (x: number) => Math.round(x * 1e6) / 1e6;
 export function interpolate(points: number[][], target: number) {
@@ -96,6 +97,7 @@ export function optionsLab(rows: Exposure[], spot: number, asOf: number) {
         asOf,
         spot,
         terms,
+        marks:markCheck(rows.map(r=>r.option),asOf),
         call: side('call'),
         put: side('put'),
         factors: rows

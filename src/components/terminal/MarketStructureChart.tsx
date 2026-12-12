@@ -4940,13 +4940,8 @@ export default function MarketStructureChart({
                             className="ml-2 pl-2 border-l border-[var(--border-subtle)] text-[var(--gold)]"
                         >
                             IV C ${Math.round(ivWallSnapshot.callIvWall).toLocaleString()} · P ${Math.round(ivWallSnapshot.putIvWall).toLocaleString()}
-                            {ivHistory && ivHistory.reactions.totalTests > 0
-                                ? ` · ${ivHistory.reactions.wallHoldRatePct.toFixed(0)}% Hold (${ivHistory.reactions.totalTests}T${
-                                      ivHistory.reactions.reactionsSource === 'HYBRID_DVOL' ||
-                                      ivHistory.reactions.reactionsSource === 'DVOL_CORRIDOR'
-                                          ? ' DVOL'
-                                          : ''
-                                  })`
+                            {ivHistory && (ivHistory.reactions.observedTests ?? 0) > 0
+                                ? ` · ${ivHistory.reactions.observedHoldRatePct?.toFixed(0)}% observed holds (${ivHistory.reactions.observedTests})`
                                 : ivHistory?.dvolCorridor && ivHistory.dvolCorridor.length > 0
                                   ? ` · DVOL ${ivHistory.dvolCorridor[ivHistory.dvolCorridor.length - 1].dvolPct.toFixed(0)}%`
                                   : ''}

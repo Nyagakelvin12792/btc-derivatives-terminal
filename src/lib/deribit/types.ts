@@ -26,6 +26,9 @@ export interface DeribitBookSummaryItem {
     readonly openInterest: BtcOpenInterest;
     readonly markIv: VolatilityPercent | null;
     readonly volume: BtcVolume;
+    readonly markBtc?: number;
+    readonly markTime?: number;
+    readonly clipped?:boolean;
     readonly underlyingPrice?: Usd | null;
 }
 
@@ -36,6 +39,9 @@ export interface NormalizedDeribitOption extends ParsedDeribitInstrument {
     readonly ivDecimal: VolatilityDecimal;
     readonly ivPercent: VolatilityPercent;
     readonly volume: BtcVolume;
+    readonly markBtc?: number;
+    readonly markTime?: number;
+    readonly clipped?:boolean;
     readonly underlyingPrice?: Usd | null;
 }
 

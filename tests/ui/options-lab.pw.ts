@@ -68,6 +68,10 @@ test('Deribit evidence, competing strikes, observed migration and reload', async
             .click();
     await open();
     await expect(panel).toContainText('Competing');
+    await panel.getByText(/Plan history & alerts/).click();
+    await panel.getByRole('button',{name:'Save setup'}).click();
+    await expect(panel.getByLabel('Saved wall plan').locator('option')).toHaveCount(2);
+    await panel.getByLabel('Repeat after').selectOption('15');
     for (const [name, needle] of [
         ['Gamma', 'Black-76'],
         ['Volatility', '25Δ RR'],
@@ -80,6 +84,9 @@ test('Deribit evidence, competing strikes, observed migration and reload', async
     await page.reload();
     await open();
     await expect(panel).toContainText('50,000 → 52,000');
+    await panel.getByText(/Plan history & alerts/).click();
+    await expect(panel.getByLabel('Saved wall plan').locator('option')).toHaveCount(2);
+    await expect(panel.getByLabel('Repeat after')).toHaveValue('15');
     await expect(panel.getByText(/Why the gap changed/).first()).toBeVisible();
     await panel.getByLabel('Wall observation').selectOption({ index: 1 });
     await expect(panel).not.toContainText('50,000 → 52,000');

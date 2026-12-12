@@ -5,7 +5,7 @@ import type { DeribitDteFilter } from '@/lib/deribit/dte-filter';
 
 // Strict Zod Schema for API Boundary Runtime Validation (UX20.1-LIVE-01 / P1-3)
 export const TerrainDataSchema = z.object({
-    lab: z.object({asOf:z.number(),spot:z.number(),terms:z.array(z.unknown()),call:z.unknown(),put:z.unknown(),factors:z.array(z.array(z.number())).optional(),interest:z.array(z.array(z.number())),stress:z.array(z.number()),spotFallback:z.number()}).optional(),
+    lab: z.object({asOf:z.number(),spot:z.number(),terms:z.array(z.unknown()),call:z.unknown(),put:z.unknown(),factors:z.array(z.array(z.number())).optional(),interest:z.array(z.array(z.number())),stress:z.array(z.number()),marks:z.unknown().optional(),spotFallback:z.number()}).optional(),
     schemaVersion: z.number().int().positive(),
     timestamp: z.string().min(1),
     dataMode: z.enum(['LIVE', 'DEMO', 'DEGRADED']),

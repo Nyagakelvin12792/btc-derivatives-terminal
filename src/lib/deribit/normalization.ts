@@ -197,6 +197,8 @@ function normalizeBookSummaryItem(item: unknown): DeribitBookSummaryItem | null 
 
         return {
             instrumentName: parsed.instrument,
+            ...(typeof item.mark_price==='number'&&Number.isFinite(item.mark_price)&&item.mark_price>=0?{markBtc:item.mark_price}:{}),
+            ...(typeof item.creation_timestamp==='number'&&Number.isSafeInteger(item.creation_timestamp)&&item.creation_timestamp>0&&item.creation_timestamp<8640000000000000?{markTime:item.creation_timestamp}:{}),
             openInterest: asBtcOpenInterest(openInterest),
             markIv: markIv !== null && markIv > 0 ? asVolatilityPercent(markIv) : null,
             volume: asBtcVolume(volume !== null ? volume : 0),
@@ -248,6 +250,8 @@ function normalizeDeribitOption(
             ivDecimal: asVolatilityDecimal(ivDecimal),
             ivPercent: asVolatilityPercent(ivPercent),
             volume: item.volume,
+            ...(item.markBtc!=null?{markBtc:item.markBtc,markTime:item.markTime}:{}),
+            ...(item.markIv!==null&&ivPercent!==item.markIv?{clipped:true}:{}),
             ...(item.underlyingPrice !== undefined ? { underlyingPrice: item.underlyingPrice } : {}),
         };
     } catch {
