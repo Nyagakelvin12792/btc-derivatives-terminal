@@ -9,7 +9,7 @@ export async function GET(request:Request){
     if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(start)||new Date(start).toISOString().slice(0,10)!==day||start>=today||start<today-30*DAY)
         return Response.json({error:'Choose a completed UTC day in the last 30 days'},{status:400});
     try{
-        const tape=await fetchDeribitOptionTradeHistory(start,start+DAY-1);
+        const tape=await fetchDeribitOptionTradeHistory(start,start+DAY-1,true);
         if(!tape.trades.length||tape.coveredFromMs===null||!tape.verified)
             return Response.json({error:'Unverified options tape'},{status:503});
         const from=Math.ceil(tape.coveredFromMs/60000)*60000;

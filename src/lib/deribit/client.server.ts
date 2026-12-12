@@ -374,16 +374,18 @@ const parseOptionTradePage = (payload: { result?: { trades?: unknown[] } } | nul
 // A cold worker still starts at the newest page and returns its own coverage.
 let recentTape: { from: number; to: number; trades: DeribitOptionTrade[] } | null = null;
 
-export async function fetchDeribitOptionTradeHistory(startMs: number, endMs: number) {
+export async function fetchDeribitOptionTradeHistory(startMs: number, endMs: number, archive = false) {
+    // The regular node can return an apparently complete but truncated recent window.
+    const base = archive ? 'https://history.deribit.com/api/v2/public' : DERIBIT_BASE_URL;
     const byId = new Map<string, DeribitOptionTrade>();
-    const cached = recentTape;
+    const cached = archive ? null : recentTape;
     let cursor = endMs;
     let complete = false;
     let verified = true;
     let coveredFromMs: number | null = null;
     const deadline = Date.now() + 12_000;
-    for (let page = 0; page < 16 && Date.now() < deadline; page++) {
-        const url = `${DERIBIT_BASE_URL}/get_last_trades_by_currency_and_time?currency=BTC&kind=option&sorting=desc&count=1000&start_timestamp=${startMs}&end_timestamp=${cursor}`;
+    for (let page = 0; page < (archive ? 32 : 16) && Date.now() < deadline; page++) {
+        const url = `${base}/get_last_trades_by_currency_and_time?currency=BTC&kind=option&sorting=desc&count=1000&start_timestamp=${startMs}&end_timestamp=${cursor}`;
         let payload: { result?: { trades?: unknown[]; has_more?: boolean } };
         try {
             payload = await fetchJson(url) as typeof payload;
@@ -424,7 +426,7 @@ export async function fetchDeribitOptionTradeHistory(startMs: number, endMs: num
         }
     }
     const trades = [...byId.values()].sort((a,b) => a.timestampMs-b.timestampMs);
-    if (verified && coveredFromMs !== null && trades.length && (!recentTape || endMs > recentTape.to)) {
+    if (!archive && verified && coveredFromMs !== null && trades.length && (!recentTape || endMs > recentTape.to)) {
         recentTape = {from:coveredFromMs,to:endMs,trades};
     }
     return { trades, complete, coveredFromMs, verified };
