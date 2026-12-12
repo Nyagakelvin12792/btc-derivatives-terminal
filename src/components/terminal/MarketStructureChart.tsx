@@ -143,6 +143,7 @@ import {
     createDefaultTextSettings,
     createDrawing,
     createPositionDrawing,
+    drawingInvalidated,
     drawingLabel,
     drawingsEqual,
     duplicateDrawing,
@@ -2238,7 +2239,7 @@ export default function MarketStructureChart({
         lowerBand3SeriesRef.current?.setData(showAvwap && showAvwapBands && avwapSettings.band3.enabled ? sample(multiBandAvwap.band3Lower) : []);
     }, [replayActive,replayCursorMs,barTimes, timeframe, anchorIndex, avwapSettings, chartContextKey, chartLayers.avwap, hideChartTools, ivWallsOnlyMode, multiBandAvwap, showAvwapBands]);
 
-    type ExtraAnchor={id:string,venue:string,time:number,hidden:boolean,end?:number,profile?:boolean,locked?:boolean,name?:string,color?:string,bands?:boolean,group?:string,deleted?:boolean,clock?:boolean,rows?:number,kind?:"delta"|"tpo"|"cvd",va?:number,sd?:number,watch?:boolean,favorite?:boolean,trail?:boolean};
+    type ExtraAnchor={id:string,venue:string,time:number,hidden:boolean,end?:number,profile?:boolean,locked?:boolean,name?:string,color?:string,bands?:boolean,group?:string,deleted?:boolean,source?:typeof avwapSettings.priceSource,period?:typeof tpoSettings.periodMinutes,clock?:boolean,rows?:number,kind?:"delta"|"tpo"|"cvd",va?:number,sd?:number,watch?:boolean,favorite?:boolean,trail?:boolean};
     const [extras,setExtras]=useState<ExtraAnchor[]>([]);
     const [anchorsReady,setAnchorsReady]=useState(false);
     useEffect(()=>{
@@ -2253,6 +2254,7 @@ export default function MarketStructureChart({
     const [pickAnchor,setPickAnchor]=useState<string|null>(null);
     const session=useMemo(()=>auctionWindow(bars,layout.session,TIMEFRAME_SECONDS[timeframe]),[bars,layout.session,timeframe]);
     const [selection,selectStudies]=useState<string[]>([]);
+    const [drawingClipboard,copyDrawings]=useState<DrawingObject[]>([]);
     const [drawingIds,setDrawingIds]=useState<string[]>([]);
     const [favorites,showFavorites]=useState(false);
     const [clipboard,copyStudies]=useState<ExtraAnchor[]>([]);
@@ -2270,17 +2272,24 @@ export default function MarketStructureChart({
     const updateExtra=(id:string,patch:Partial<ExtraAnchor>)=>editExtras(extras.map(x=>x.id===id?{...x,...patch}:x));
     const profileCanvas=useRef<HTMLCanvasElement>(null);
     const extraProfiles=useMemo(()=>extras.filter(x=>x.profile && !x.deleted && !x.hidden && x.venue===marketVenue && !hideChartTools && !ivWallsOnlyMode).flatMap(x=>{
-        const profileBars=x.clock?bars:studyBars; if(!hasAnchoredCoverage(profileBars,x.time))return [];
+        const profileBars=x.clock||x.kind==='tpo'?bars:studyBars; if(!hasAnchoredCoverage(profileBars,x.time))return [];
         const selected=profileBars.filter(b=>Number(b.time)>=x.time && Number(b.time)<=(x.end??Infinity) && (!replayActive || Number(b.time)*1000<=(replayCursorMs??0)));
         if(!selected.length)return [];
         const va=x.va??storeVpSettings.valueAreaPercent;
-        const tpo=x.kind==='tpo'?calculateFixedRangeTpoProfile(selected,0,selected.length-1,{...tpoSettings,valueAreaPercent:va}):null;
+        const tpo=x.kind==='tpo'?calculateFixedRangeTpoProfile(selected,0,selected.length-1,{...tpoSettings,periodMinutes:x.period??tpoSettings.periodMinutes,valueAreaPercent:va}):null;
         if(x.kind==='tpo'&&!tpo)return [];
         const rows=tpo?tpo.rows.map(row=>({...row,volume:row.tpoCount,delta:0,upShare:0,upVolume:0,downVolume:0})):calculateBarApproximatedVolumeProfile(selected,0,selected.length-1,x.rows??48);
         const levels=tpo?{poc:tpo.tpoPoc,vah:tpo.tpoVah,val:tpo.tpoVal}:computeProfileLevels(rows,va/100);
         const dominant=rows.reduce<typeof rows[number]|undefined>((a,b)=>Math.abs(b.delta)>Math.abs(a?.delta??0)?b:a,undefined);
         const trail=x.trail&&!tpo?calculateDevelopingVolumeProfile(selected,0,selected.length-1,x.rows??48,va/100):[];
-        const tested=x.end&&levels?profileBars.some(b=>Number(b.time)>x.end!&&(!replayActive||Number(b.time)*1000<=(replayCursorMs??0))&&b.low<=levels.poc&&b.high>=levels.poc):false;
+        const tested=new Set<number>();
+        if(x.end&&levels){
+            const prices=[levels.poc,levels.val,levels.vah,dominant?.price];
+            for(const b of profileBars){
+                if(Number(b.time)<=x.end||(replayActive&&Number(b.time)*1000>(replayCursorMs??0)))continue;
+                for(const price of prices)if(price!==undefined&&b.low<=price&&b.high>=price)tested.add(price);
+            }
+        }
         return levels?[{x,rows,levels,trail,tested,dominant,max:Math.max(1,...rows.map(r=>x.kind==="delta"?Math.abs(r.delta):r.volume))}]:[];
     }),[bars,tpoSettings,extras,marketVenue,hideChartTools,ivWallsOnlyMode,studyBars,replayActive,replayCursorMs,storeVpSettings.valueAreaPercent]);
     useEffect(()=>{
@@ -2336,13 +2345,13 @@ export default function MarketStructureChart({
                     const y=series.priceToCoordinate(value);
                     if(y===null)continue;
                     if(!trail.length)ctx.fillRect(start,y,right-start,label==='POC'?2:1);
-                    ctx.fillText((x.name||x.kind?.toUpperCase()||'VP')+' '+label+' '+value.toFixed(1)+(label==='POC'&&x.end&&x.end<=barTimes.at(-1)!?(tested?' tested':' untouched'):''),start+3,y-3);
+                    ctx.fillText((x.name||x.kind?.toUpperCase()||'VP')+' '+label+' '+value.toFixed(1)+(x.end&&x.end<barTimes.at(-1)!?(tested.has(value)?' tested':' untouched'):''),start+3,y-3);
                 }
             }
         }
         draw();return ()=>cancelAnimationFrame(frame);
     },[extraProfiles,barTimes,chartContextKey]);
-    const extraAvwap=(item:ExtraAnchor,idx:number)=>computeMultiBandAvwapFromPrefixSums(avwapPrefixSums,idx,{...avwapSettings,bandsEnabled:true,band1:{...avwapSettings.band1,multiplier:item.sd??avwapSettings.band1.multiplier}},studyBars);
+    const extraAvwap=useCallback((item:ExtraAnchor,idx:number)=>computeMultiBandAvwapFromPrefixSums(item.source&&item.source!==avwapSettings.priceSource?buildAvwapPrefixSums(studyBars,item.source):avwapPrefixSums,idx,{...avwapSettings,bandsEnabled:true,band1:{...avwapSettings.band1,multiplier:item.sd??avwapSettings.band1.multiplier}},studyBars),[avwapPrefixSums,studyBars,avwapSettings]);
     const extraLines=useRef(new Map<string,LineSeriesApi>());
     useEffect(()=>{
         const chart=priceChartRef.current;
@@ -2393,7 +2402,7 @@ export default function MarketStructureChart({
         if(id.startsWith('split:')){
             const x=extras.find(r=>r.id===id.slice(6));
             if(!x||x.locked||time<=x.time||time>(x.end??Infinity)){setDrawingStatus('Pick a candle inside this profile');return;}
-            const before=(x.clock?bars:studyBars).findLast(b=>Number(b.time)<time&&Number(b.time)>=x.time);
+            const before=(x.clock||x.kind==='tpo'?bars:studyBars).findLast(b=>Number(b.time)<time&&Number(b.time)>=x.time);
             if(!before){setDrawingStatus('Select a later split');return;}
             editExtras([...extras,{...x,id:crypto.randomUUID(),end:Number(before.time),group:undefined,watch:false,name:'Split A'},{...x,id:crypto.randomUUID(),time,group:undefined,watch:false,name:'Split B'}]);
         }else if(id.startsWith('end:')){
@@ -3578,7 +3587,7 @@ export default function MarketStructureChart({
             }
         }
         for (const d of drawings) {
-            if (d.type === 'horizontal'  && !d.hidden && d.points[0]) {
+            if (d.type === 'horizontal' && (!replayActive||d.points.every(p=>p.time*1000<=(replayCursorMs??0))) && !drawingInvalidated(d,bars) && !d.hidden && d.points[0]) {
                 out.push({
                     id: `user-${d.id}`,
                     source: 'USER',
@@ -3599,12 +3608,12 @@ export default function MarketStructureChart({
             if(!x.watch||x.deleted||x.hidden||x.venue!==marketVenue||x.profile||x.kind||hideChartTools||ivWallsOnlyMode||!hasAnchoredCoverage(studyBars,x.time))continue;
             const idx=studyBars.findIndex(b=>Number(b.time)>=x.time);
             if(idx<0)continue;
-            const price=multiBandAvwap && computeMultiBandAvwapFromPrefixSums(avwapPrefixSums,idx,avwapSettings,studyBars).center.findLast(p=>!replayActive||Number(p.time)*1000<=(replayCursorMs??0))?.value;
+            const price=extraAvwap(x,idx).center.findLast(p=>!replayActive||Number(p.time)*1000<=(replayCursorMs??0))?.value;
             if(price)out.push({id:x.id,source:'AVWAP',label:x.name||'Extra AVWAP',price,anchorLabel:'Manual AVWAP',userSelected:true});
         }
         out.push(...jevMarketContext.levels);
         return out.map((level) => attachHistoricalReferences(level, previousExtremes));
-    }, [extras,extraProfiles,marketVenue,hideChartTools,ivWallsOnlyMode,studyBars,avwapPrefixSums,avwapSettings,replayActive,replayCursorMs,previousExtremes, jevMarketContext.levels, avwapSettings.anchorMode, chartLayers.avwap, chartLayers.volumeProfile, drawings, multiBandAvwap, profile, profileLevels, selectedAmtLevelId, selectedDrawingId, vpApproachMode]);
+    }, [bars,extraAvwap,extras,extraProfiles,marketVenue,hideChartTools,ivWallsOnlyMode,studyBars,avwapPrefixSums,avwapSettings,replayActive,replayCursorMs,previousExtremes, jevMarketContext.levels, avwapSettings.anchorMode, chartLayers.avwap, chartLayers.volumeProfile, drawings, multiBandAvwap, profile, profileLevels, selectedAmtLevelId, selectedDrawingId, vpApproachMode]);
 
     const amtTradeFeed = observationTradeFeed ?? aggregateTradeFeed;
     const causalReplayTrades = useMemo(() => {
@@ -4593,6 +4602,9 @@ export default function MarketStructureChart({
                                     editExtras([...extras.map(r=>r===x?{...r,group}:r),{id:crypto.randomUUID(),venue:x.venue,time:x.time,profile:!x.profile,group,hidden:false}]);
                                 }}>Link {x.profile?'VWAP':'profile'}</button>
                                 {x.group&&<button disabled={x.locked} onClick={()=>updateExtra(x.id,{group:undefined})}>Unlink</button>}
+                                {!x.kind&&!x.profile&&<select aria-label="VWAP source" disabled={x.locked} value={x.source??avwapSettings.priceSource} onChange={e=>updateExtra(x.id,{source:e.target.value as typeof avwapSettings.priceSource})}>{['HLC3','HL2','OHLC4','CLOSE','OPEN'].map(v=><option key={v}>{v}</option>)}</select>}
+                                {x.kind==='tpo'&&<select aria-label="TPO period" disabled={x.locked} value={x.period??tpoSettings.periodMinutes} onChange={e=>updateExtra(x.id,{period:Number(e.target.value) as typeof tpoSettings.periodMinutes})}>{[15,30,60,240].map(n=><option key={n} value={n}>{n}m</option>)}</select>}
+                                {x.kind==='tpo'&&TIMEFRAME_SECONDS[timeframe]>(x.period??tpoSettings.periodMinutes)*60&&<span className="col-span-3 text-amber-400">Coarse bars · switch to a shorter timeframe for TPO</span>}
                                 {x.profile&&<button disabled={x.locked} onClick={e=>{setPickAnchor('split:'+x.id);e.currentTarget.closest('details')?.removeAttribute('open')}}>Split copies</button>}
                                 {x.profile&&<select aria-label="Value area" disabled={x.locked} value={x.va??storeVpSettings.valueAreaPercent} onChange={e=>updateExtra(x.id,{va:Number(e.target.value)})}>{[50,68,70,75,80,90,storeVpSettings.valueAreaPercent].filter((v,i,a)=>a.indexOf(v)===i).map(n=><option key={n} value={n}>{n}% VA</option>)}</select>}
                                 {x.profile&&x.kind!=='tpo'&&<button disabled={x.locked} onClick={()=>updateExtra(x.id,{trail:!x.trail})}>{x.trail?'Static levels':'Developing trail'}</button>}
@@ -4602,12 +4614,17 @@ export default function MarketStructureChart({
                                 {x.kind!=='tpo'&&<select aria-label="Profile rows" disabled={x.locked} value={x.rows??48} onChange={e=>updateExtra(x.id,{rows:Number(e.target.value)})}>{[24,48,96,144].map(n=><option key={n} value={n}>{n} rows</option>)}</select>}</>:x.kind==='cvd'?<span>Bar CVD pane only</span>:<button disabled={x.locked} onClick={()=>updateExtra(x.id,{bands:!x.bands})}>{x.bands?'Hide bands':'Show bands'}</button>}
                             </div>;
                         })}
+                        {drawingClipboard.length>0&&<button onClick={()=>{
+                            setHistory(h=>pushHistory(h,drawings));
+                            setDrawings(rows=>[...rows,...drawingClipboard.map(d=>duplicateDrawing(d,crypto.randomUUID(),0))]);
+                        }}>Paste drawings here</button>}
                         {drawingIds.length>0&&<div className="flex gap-2">
                             {(['hidden','locked'] as const).map(k=><button key={k} onClick={()=>{
                                 setHistory(h=>pushHistory(h,drawings));
                                 const value=!drawings.filter(d=>drawingIds.includes(d.id)).every(d=>d[k]);
                                 setDrawings(drawings.map(d=>drawingIds.includes(d.id)?{...d,[k]:value}:d))
                             }}>Toggle {k}</button>)}
+                            <button onClick={()=>copyDrawings(drawings.filter(d=>drawingIds.includes(d.id)))}>Copy</button>
                             <button onClick={()=>setDrawingIds([])}>Deselect</button>
                         </div>}
                         {drawings.map((d,i)=>{
@@ -4622,6 +4639,9 @@ export default function MarketStructureChart({
                             <button onClick={()=>setSelectedDrawingId(d.id)}>{label}</button>
                             <input disabled={d.locked} aria-label="Drawing name" placeholder="Rename" value={d.name??''} onChange={e=>edit({name:e.target.value})}/>
                             <button onClick={()=>edit({favorite:!d.favorite})}>{d.favorite?'★':'☆'} Favorite</button>
+                            {d.type==='trendline'&&<button disabled={d.locked} onClick={()=>edit({extend:!d.extend})}>{d.extend?'End at point':'Extend right'}</button>}
+                            {['horizontal','horizontal-ray','trendline','rectangle'].includes(d.type)&&<select aria-label="Invalidation direction" disabled={d.locked} value={d.invalidate??''} onChange={e=>edit({invalidate:e.target.value as DrawingObject['invalidate']})}><option value="">No invalidation</option><option value="above">Close above</option><option value="below">Close below</option></select>}
+                            {d.invalidate&&<span className="col-span-3">{drawingInvalidated(d,bars)?'Invalidated by closed bar':'No observed invalidation'}</span>}
                             <button onClick={()=>edit({hidden:!d.hidden})}>{d.hidden?'Show':'Hide'}</button>
                             <button onClick={()=>edit({locked:!d.locked})}>{d.locked?'Unlock':'Lock'}</button>
                             <button onClick={()=>{setHistory(h=>pushHistory(h,drawings));setDrawings(rows=>[...rows,duplicateDrawing(d,crypto.randomUUID(),TIMEFRAME_SECONDS[timeframe]*2)]);}}>Copy</button>
@@ -5333,7 +5353,7 @@ export default function MarketStructureChart({
 
                 {!hideChartTools && (
                     <ChartDrawingLayer
-                        views={drawingViews}
+                        views={replayActive?drawingViews.filter(v=>v.drawing.points.every(p=>p.time*1000<=(replayCursorMs??0))):drawingViews}
                         selectedId={selectedDrawingId}
                         onSelect={(drawingId) => { setSelectedDrawingId(drawingId); setSelectedObject(null); }}
                         onStartDrag={beginDrawingDrag}
@@ -5886,7 +5906,7 @@ export default function MarketStructureChart({
                     </div>
                 )}
             </div>
-            {Array.from({length:layout.grid-1},(_,i)=><ComparisonChart key={i} main={priceChartRef} bars={bars} linkTime={layout.time} followReplay={layout.replay||!replayActive} context={chartContextKey} cursor={sharedCrosshairTimeSec} hover={handleHoverTimeFromLowerPane} linkCursor={layout.cursor} drawings={layout.drawings?drawings:[]} levels={layout.levels?amtInputLevels:[]}/>)}
+            {Array.from({length:layout.grid-1},(_,i)=><ComparisonChart asOf={replayActive?(replayCursorMs??0)/1000:Infinity} key={i} tile={i+2} venue={marketVenue} clipboard={drawingClipboard} onCopy={copyDrawings} main={priceChartRef} bars={bars} linkTime={layout.time} followReplay={layout.replay||!replayActive} context={chartContextKey} cursor={sharedCrosshairTimeSec} hover={handleHoverTimeFromLowerPane} linkCursor={layout.cursor} drawings={layout.drawings?drawings:[]} levels={layout.levels?amtInputLevels:[]}/>)}
             </div>
             </div>
 

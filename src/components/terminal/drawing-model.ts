@@ -68,6 +68,8 @@ export interface DrawingObject {
     name?: string;
     color?: string;
     favorite?: boolean;
+    extend?:boolean;
+    invalidate?:'above'|'below'|'';
     id: string;
     type: DrawingType;
     points: DrawingPoint[];
@@ -330,6 +332,7 @@ export interface ProjectedPoint {
 }
 
 export interface DrawingView {
+    plotWidth?: number;
     drawing: DrawingObject;
     preview: boolean;
     points: ProjectedPoint[];
@@ -356,7 +359,7 @@ export function projectDrawing(drawing: DrawingObject, projector: ChartProjector
         points.push({ x, y });
     }
     if (!points.length) return null;
-    const view: DrawingView = { drawing, preview, points };
+    const view: DrawingView = { drawing, preview, points, plotWidth: projector.width };
 
     if (drawing.type === 'fibonacci' && drawing.fibonacci) {
         const settings = drawing.fibonacci;
@@ -597,6 +600,8 @@ export function sanitizePersistedDrawings(value: unknown): DrawingObject[] {
             name: typeof raw.name==="string"?raw.name.slice(0,80):undefined,
             color: typeof raw.color==="string"&&/^#[0-9a-f]{6}$/i.test(raw.color)?raw.color:undefined,
             favorite: raw.favorite===true,
+            extend:raw.extend===true,
+            invalidate:raw.invalidate==='above'||raw.invalidate==='below'?raw.invalidate:undefined,
             type,
             points: (raw.points as DrawingPoint[]).map((point) => ({ time: point.time, price: point.price })),
             locked: raw.locked === true,
@@ -650,4 +655,22 @@ export function sanitizePersistedDrawings(value: unknown): DrawingObject[] {
         }
         return [drawing];
     });
+}
+
+// The last bar is forming. Only a subsequent bar establishes closure.
+export function drawingInvalidated(d:DrawingObject,bars:readonly {time:number,close:number}[]){
+    if(!d.invalidate||!d.points.length)return false;
+    const [a,b=a]=d.points;
+    const high=d.invalidate==='above';
+    const end=Math.max(a.time,b.time);
+    if(!bars.length||bars[0].time>end)return false;
+    for(let i=0;i<bars.length-1;i++){
+        const bar=bars[i];
+        if(bar.time<=end)continue;
+        const threshold=d.type==='trendline'&&a.time!==b.time
+            ? a.price+(b.price-a.price)*(bar.time-a.time)/(b.time-a.time)
+            : high?Math.max(a.price,b.price):Math.min(a.price,b.price);
+        if(high?bar.close>threshold:bar.close<threshold)return true;
+    }
+    return false;
 }

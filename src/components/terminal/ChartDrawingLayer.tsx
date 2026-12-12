@@ -36,10 +36,13 @@ function lineDrawing(
     const horizontal = view.drawing.type === 'horizontal';
     const horizontalRay = view.drawing.type === 'horizontal-ray';
     const vertical = view.drawing.type === 'vertical';
-    const x1 = horizontal ? 0 : first.x;
-    const x2 = horizontal || horizontalRay ? '100%' : vertical ? first.x : second.x;
-    const y1 = vertical ? 0 : first.y;
-    const y2 = vertical ? '100%' : horizontal || horizontalRay ? first.y : second.y;
+    const extend=view.drawing.type==='trendline'&&view.drawing.extend&&first.x!==second.x;
+    const right=Math.max(view.plotWidth??0,first.x,second.x);
+    const projectedY=extend?first.y+(second.y-first.y)*(right-first.x)/(second.x-first.x):second.y;
+    const x1 = horizontal ? 0 : extend?Math.min(first.x,second.x):first.x;
+    const x2 = horizontal || horizontalRay ? '100%' : vertical ? first.x : extend?right:second.x;
+    const y1 = vertical ? 0 : extend&&second.x<first.x?second.y:first.y;
+    const y2 = vertical ? '100%' : horizontal || horizontalRay ? first.y : projectedY;
     const color = view.drawing.color ?? (vertical ? '#a8b6c9' : horizontalRay ? '#38bdf8' : '#79d5ff');
     const dash = horizontal ? '6 4' : horizontalRay ? '8 4' : vertical ? '4 4' : undefined;
 

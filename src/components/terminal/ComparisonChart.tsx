@@ -8,10 +8,22 @@ import {
     type IChartApi,
 } from 'lightweight-charts';
 import ChartDrawingLayer from './ChartDrawingLayer';
-import { projectDrawing, timeToLogicalIndex, type DrawingView, type DrawingObject } from './drawing-model';
+import {
+    duplicateDrawing,
+    sanitizePersistedDrawings,
+    projectDrawing,
+    timeToLogicalIndex,
+    type DrawingView,
+    type DrawingObject,
+} from './drawing-model';
 
 type Bar = { time: number; open: number; high: number; low: number; close: number };
 interface Props {
+    asOf: number;
+    tile: number;
+    venue: string;
+    clipboard: DrawingObject[];
+    onCopy: (items: DrawingObject[]) => void;
     bars: readonly Bar[];
     linkTime: boolean;
     followReplay: boolean;
@@ -24,6 +36,11 @@ interface Props {
     linkCursor: boolean;
 }
 export default function ComparisonChart({
+    asOf,
+    tile,
+    venue,
+    clipboard,
+    onCopy,
     bars: source,
     linkTime,
     followReplay,
@@ -127,9 +144,24 @@ export default function ComparisonChart({
             if (state.current) lines.forEach((l) => candles.removePriceLine(l));
         };
     }, [levels, followReplay]);
+    const storage = 'btc-tile-drawings:' + venue + ':' + tile;
+    const [local, setLocal] = useState<DrawingObject[]>([]);
+    useEffect(() => {
+        try {
+            setLocal(sanitizePersistedDrawings(JSON.parse(localStorage.getItem(storage) || '[]')));
+        } catch {
+            setLocal([]);
+        }
+    }, [storage]);
+    function save(items: DrawingObject[]) {
+        setLocal(items);
+        try {
+            localStorage.setItem(storage, JSON.stringify(items));
+        } catch {}
+    }
     const [views, setViews] = useState<DrawingView[]>([]);
     useEffect(() => {
-        if (!drawings.length) {
+        if (!drawings.length && !local.length) {
             setViews((old) => (old.length ? [] : old));
             return;
         }
@@ -164,7 +196,8 @@ export default function ComparisonChart({
                 },
             };
             setViews(
-                drawings.flatMap((d) => {
+                [...drawings, ...local].flatMap((d) => {
+                    if (d.points.some((p) => p.time > asOf)) return [];
                     if (d.hidden || (!followReplay && d.points.some((p) => p.time > (times.at(-1) ?? 0)))) return [];
                     const view = projectDrawing(d, projector);
                     return view ? [view] : [];
@@ -173,7 +206,7 @@ export default function ComparisonChart({
         }
         project();
         return () => cancelAnimationFrame(frame);
-    }, [bars, drawings, followReplay]);
+    }, [bars, drawings, local, followReplay, asOf]);
     return (
         <div
             className="relative min-h-0 min-w-0 overflow-hidden border border-slate-800"
@@ -183,6 +216,23 @@ export default function ComparisonChart({
             }}
         >
             <div ref={host} className="absolute inset-0" />
+            <div className="absolute left-2 top-2 z-40 flex gap-2 rounded bg-slate-950/85 px-2 text-xs text-sky-300">
+                {clipboard.length > 0 && (
+                    <button
+                        onClick={() =>
+                            save([...local, ...clipboard.map((d) => duplicateDrawing(d, crypto.randomUUID(), 0))])
+                        }
+                    >
+                        Paste into {tile}
+                    </button>
+                )}
+                {local.length > 0 && (
+                    <>
+                        <button onClick={() => onCopy(local)}>Copy {local.length}</button>
+                        <button onClick={() => save(local.slice(0, -1))}>Remove last</button>
+                    </>
+                )}
+            </div>
             <div inert className="pointer-events-none absolute inset-0">
                 <ChartDrawingLayer views={views} selectedId={null} onSelect={() => {}} onStartDrag={() => {}} />
             </div>

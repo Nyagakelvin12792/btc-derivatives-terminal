@@ -34,3 +34,16 @@ it('weights each prefix independently and excludes zero delta', () => {
     expect(result.map((x) => x.vwap)).toEqual([100, 107.5]);
     expect(result.map((x) => x.deltaPoc)).toEqual([null, null]);
 });
+it('uses completed bars for range extensions', () => {
+    const bars = Array.from({ length: 15 }, (_, i) => ({
+        time: Date.parse('2026-03-09T13:30Z') / 1000 + i * 300,
+        open: 100,
+        high: i >= 12 ? 105 : 101,
+        low: 99,
+        close: i >= 12 ? 104 : 100,
+        volume: 10,
+    }));
+    expect(auctionWindow(bars.slice(0, 13), 'New York', 300)?.state).toBe('Inside balance');
+    expect(auctionWindow(bars.slice(0, 14), 'New York', 300)?.state).toBe('Upper extension');
+    expect(auctionWindow(bars, 'New York', 300)?.state).toBe('Two closes above balance');
+});

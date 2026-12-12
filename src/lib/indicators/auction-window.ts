@@ -43,13 +43,25 @@ export function auctionWindow(bars: readonly Bar[], name: keyof typeof sessions,
     }
     const opening = range(900),
         balance = range(3600);
-    const price = window.at(-1)!.bar.close;
-    const state = !balance
-        ? 'Building balance'
-        : price > balance.high
-          ? 'Above balance'
-          : price < balance.low
-            ? 'Below balance'
-            : 'Inside balance';
+    // Descriptive auction state. Only completed bars count toward acceptance.
+    const post = window.filter((row) => row.offset >= 3600 && row.bar.time + seconds <= last.time);
+    let state = 'Building balance';
+    if (balance) {
+        const up = post.some((r) => r.bar.high > balance.high);
+        const down = post.some((r) => r.bar.low < balance.low);
+        const pair = post.slice(-2);
+        if (pair.length === 2 && pair.every((r) => r.bar.close > balance.high)) state = 'Two closes above balance';
+        else if (pair.length === 2 && pair.every((r) => r.bar.close < balance.low)) state = 'Two closes below balance';
+        else if (up && down) state = 'Two-sided expansion';
+        else if (up || down) {
+            const close = post.at(-1)!.bar.close;
+            state =
+                close >= balance.low && close <= balance.high
+                    ? 'Return inside balance'
+                    : up
+                      ? 'Upper extension'
+                      : 'Lower extension';
+        } else state = 'Inside balance';
+    }
     return { start: window[0].bar.time, end: window.at(-1)!.bar.time, opening, balance, state };
 }

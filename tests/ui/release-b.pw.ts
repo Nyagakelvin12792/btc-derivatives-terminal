@@ -101,3 +101,81 @@ test('linked copies move and undo as one operation', async ({ page }) => {
     await expect(page.getByText('Select an anchor candle · Cancel')).toHaveCount(0);
     expect(await read()).toEqual(before);
 });
+
+test('cross-chart drawing copies survive reload and replay entry', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await page.route('**/*', (r) => {
+        const u = new URL(r.request().url());
+        return ['localhost', '127.0.0.1'].includes(u.hostname) && !u.pathname.startsWith('/api/')
+            ? r.continue()
+            : r.abort();
+    });
+    await page.addInitScript(() => {
+        localStorage.setItem('btc-terminal-ui-v1', JSON.stringify({ version: 2, state: { dataMode: 'DEMO' } }));
+        if (!localStorage.getItem('btc-terminal-drawings-v1'))
+            localStorage.setItem(
+                'btc-terminal-drawings-v1',
+                JSON.stringify([
+                    {
+                        type: 'horizontal',
+                        id: 'seed',
+                        points: [{ time: 1750000000, price: 67000 }],
+                        name: 'Reference',
+                        locked: false,
+                        hidden: false,
+                    },
+                ]),
+            );
+    });
+    await page.goto('/');
+    const menu = page.locator('summary').filter({ hasText: 'Objects' });
+    const box = menu.locator('..');
+    await menu.click();
+    await box.getByRole('button', { name: '2 charts', exact: true }).click();
+    await box.getByLabel('Select Reference', { exact: true }).check();
+    await box.getByRole('button', { name: 'Copy', exact: true }).first().click();
+    await page.getByRole('button', { name: 'Paste into 2' }).click();
+    await expect(page.getByLabel('Comparison chart').locator('[data-drawing-type="horizontal"]')).toHaveCount(1);
+    await page.reload();
+    await expect(page.getByLabel('Comparison chart').locator('[data-drawing-type="horizontal"]')).toHaveCount(1);
+    let requests = 0;
+    await page.route('**/api/binance/history?*', (r) => {
+        const q = new URL(r.request().url()).searchParams;
+        const interval = q.get('interval') || '1m';
+        const step = Number.parseInt(interval) * (interval.endsWith('m') ? 60 : interval.endsWith('h') ? 3600 : 86400);
+        const count = Number(q.get('limit'));
+        const start =
+            Math.floor(
+                (q.has('startTime')
+                    ? Number(q.get('startTime')) / 1000
+                    : Number(q.get('endTime')) / 1000 - count * step) / step,
+            ) * step;
+        const candles = Array.from({ length: count }, (_, i) => ({
+            time: start + step * i,
+            closeTime: (start + step * (i + 1)) * 1000 - 1,
+            open: 67000,
+            close: 67001,
+            high: 67005,
+            low: 66995,
+            volume: 10,
+            quoteVolume: 670000,
+            trades: 5,
+            takerBuyVolume: 6,
+            takerSellVolume: 4,
+            delta: 2,
+        }));
+        requests++;
+        return r.fulfill({ json: { candles } });
+    });
+    const replay = page.getByTestId('toggle-replay-button');
+    await replay.click();
+    await expect(replay).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => requests).toBeGreaterThan(0);
+    await expect(page.locator('[data-drawing-type="horizontal"]')).toHaveCount(0);
+    await replay.click();
+    await expect(replay).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByLabel('Comparison chart').locator('[data-drawing-type="horizontal"]')).toHaveCount(1);
+    expect(errors).toEqual([]);
+});
