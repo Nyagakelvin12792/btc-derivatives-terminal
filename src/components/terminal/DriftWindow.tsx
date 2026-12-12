@@ -1,70 +1,86 @@
-import { intervalMs, wallWatch } from './drift-view';
 import { useState } from 'react';
+import { Maximize2, Minimize2, PanelBottom, X } from 'lucide-react';
 import type { NetDriftSummaryV1 } from '../../lib/options/net-drift';
+import type { LowerStudyStyleSettings as Style } from './study-pane-settings';
+import { intervalMs, wallWatch } from './drift-view';
+import { FlowLegend, flowFlags, flowColors, premium, priceAt, type PriceTick } from './FlowLegend';
 
-const usd = new Intl.NumberFormat('en-US', { style:'currency', currency:'USD', notation:'compact', maximumFractionDigits:1, signDisplay:'exceptZero' });
-const value = (v?:number|null) => v == null || !Number.isFinite(v) ? '—' : usd.format(v);
-const utc = (ms:number) => new Date(ms).toISOString().slice(11,16);
-const lines = [
-    ['Net','netDriftUsd','var(--flow-blue)'],
-    ['Calls','callDriftUsd','var(--bull)'],
-    ['Puts','putDriftUsd','var(--bear)'],
-] as const;
-
-export default function DriftWindow({data,unavailable,onClose,onDock}:{
+const utc=(ms:number)=>new Date(ms).toISOString().slice(11,16);
+const keys={Calls:'callDriftUsd',Puts:'putDriftUsd',Net:'netDriftUsd'} as const;
+const label=(v?:number|null)=>v==null?'—':premium.format(v);
+export default function DriftWindow({data,unavailable,onClose,onDock,prices,venue,light,style,change,hover,time,bounds}:{
     data:NetDriftSummaryV1|null; unavailable:string; onClose:()=>void;onDock:()=>void;
+    prices:readonly PriceTick[];venue:string;light:boolean;style:Style;change:(patch:Partial<Style>)=>void;
+    hover:(sec:number|null)=>void;time:number|null;bounds?:{fromSec:number;toSec:number}|null;
 }){
     const [large,expand]=useState(false);
-    const [minutes,zoom]=useState(0);
-    const [at,inspect]=useState<number|null>(null);
-    const end=data?.requestedEndMs??data?.sampleEndMs??0;
-    const points=data?.coverageStatus==='MEASURED'?data.series.filter(p=>!minutes||p.timestampMs>=end-minutes*60000):[];
-    const first=points[0]?.timestampMs??0, last=points.at(-1)?.timestampMs??0;
-    const x=(t:number)=>8+484*(t-first)/Math.max(1,last-first);
-    const all=points.flatMap(p=>lines.map(([,key])=>p[key]));
-    const low=Math.min(0,...all),high=Math.max(0,...all);
-    const y=(v:number)=>8+132*(high-v)/Math.max(1,high-low);
+    const [minutes,zoom]=useState(240);
+    const flags=flowFlags(style),colors=flowColors(style,light);
+    const series=data?.coverageStatus==='MEASURED'?data.series:[];
     const cadence=intervalMs(data);
     const watch=wallWatch(data,Date.now());
+    const sync=minutes===-1&&bounds;
+    const last=sync?bounds.toSec*1000:data?.requestedEndMs??series.at(-1)?.timestampMs??0;
+    const first=sync?bounds.fromSec*1000:minutes>0?last-minutes*60000:series[0]?.timestampMs??last-3600000;
+    const span=Math.max(1,last-first);
+    const points=series.filter(p=>p.timestampMs>=first&&p.timestampMs<=last);
+    const ticks=prices.filter(p=>p.time*1000>=first&&p.time*1000<=Math.min(last,data?.requestedEndMs??last));
+    const names=(['Calls','Puts','Net'] as const).filter(k=>flags[k]);
+    const values=points.flatMap(p=>names.map(k=>p[keys[k]]));
+    const lo=Math.min(0,...values),hi=Math.max(0,...values);
+    const quotes=ticks.map(p=>p.close);
+    const min=quotes.length?Math.min(...quotes):0,max=quotes.length?Math.max(...quotes):0;
+    const W=large?810:524,H=large?278:178,L=flags.Price?64:8,R=W-(names.length?65:8);
+    const x=(ms:number)=>L+(R-L)*(ms-first)/span;
+    const y=(v:number)=>hi===lo?H/2:14+(H-28)*(hi-v)/(hi-lo);
+    const py=(v:number)=>max===min?H/2:14+(H-28)*(max-v)/(max-min);
+    const asOf=data?.requestedEndMs??last;
+    const cursor=time===null?Math.min(last,asOf):time*1000;
+    const inside=cursor>=first&&cursor<=last;
+    const p=inside?points.findLast(q=>q.timestampMs<=cursor):null;
+    const pt=p&&cursor<=asOf&&((time===null&&!sync)||data?.historyComplete||cursor-p.timestampMs<cadence)?p:null;
+    const quote=inside&&cursor<=asOf?priceAt(ticks,cursor/1000):null;
     const stale=data&&Date.now()-Date.parse(data.fetchedAt)>120000;
-    const cursor=at===null?last:first+(last-first)*at;
-    const current=points.findLast(p=>p.timestampMs<=cursor);
-    const pt=current&&(data?.historyComplete||cursor-current.timestampMs<cadence)?current:null;
-    const path=(key:typeof lines[number][1])=>points.map((p,i)=>{
-        const start=!i||(!data?.historyComplete&&p.timestampMs-points[i-1].timestampMs>cadence);
-        return start?'M'+x(p.timestampMs)+' '+y(p[key]):'H'+x(p.timestampMs)+'V'+y(p[key]);
-    }).join(' ');
-    return <section aria-label="Floating Net Drift" className="absolute right-2 top-2 z-40 max-h-[95%] overflow-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 text-xs tabular-nums text-[var(--text-primary)] shadow-xl" style={{width:'min(calc(100% - 16px), '+(large?780:420)+'px)'}}>
-        <div className="flex items-center gap-3">
-            <strong className="mr-auto">Net Drift · USD</strong>
-            <button onClick={()=>expand(!large)}>{large?'Compact':'Expand'}</button>
-            <button onClick={onDock} title="Open under the price chart">Dock below</button>
-            <button aria-label="Close floating Net Drift" onClick={onClose}>✕</button>
+    const step=(i:number)=>!i||(!data?.historyComplete&&points[i].timestampMs-points[i-1].timestampMs>cadence);
+    return <section aria-label="Floating Net Drift" className="absolute right-2 top-2 z-40 max-h-[96%] overflow-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 text-xs tabular-nums text-[var(--text-primary)] shadow-2xl" style={{width:'min(calc(100% - 16px), '+(W+26)+'px)'}}>
+        <div className="mb-2 flex flex-wrap items-center gap-3">
+            <strong className="mr-auto text-[13px]">Net Drift <span className="text-[11px] font-normal text-[var(--text-secondary)]">· USD</span></strong>
+            <button className="flex items-center gap-1" onClick={()=>expand(!large)}>{large?<Minimize2 size={13}/>:<Maximize2 size={13}/>}{large?'Compact':'Expand'}</button>
+            <button className="flex items-center gap-1" onClick={onDock}><PanelBottom size={14}/>Dock below</button>
+            <button aria-label="Close floating Net Drift" onClick={onClose}><X size={16}/></button>
         </div>
         {unavailable||!data?<p className="pt-3">{unavailable||'Deribit flow unavailable. Retrying automatically.'}</p>:<>
-            <div className="my-2 grid grid-cols-3 gap-2">
-                {lines.map(([name,key,color])=><div key={key} className="rounded-md bg-[var(--bg-canvas)] px-2 py-1 font-semibold" style={{color}}>{name}<div className="text-sm">{value(pt?.[key])}</div></div>)}
+            <FlowLegend {...{style,change,light,price:quote,point:pt}}/>
+            <div className="my-2 flex items-center gap-1">
+                <span className="mr-auto">{new Date(cursor).toISOString().slice(5,16).replace('T',' ')} UTC</span>
+                {[60,240,0,-1].map(n=><button key={n} aria-pressed={minutes===n} className={'rounded px-2 py-1 font-medium '+(minutes===n?'bg-[var(--accent-soft)] text-[var(--accent)]':'')} onClick={()=>zoom(n)}>{n<0?'Chart':n?n/60+'h':'All'}</button>)}
             </div>
-            <div className="flex gap-3 text-[var(--text-secondary)]">
-                <span className="mr-auto">{pt?utc(pt.timestampMs)+' UTC':'No observation'}</span>
-                {[60,240,0].map(n=><button key={n} aria-pressed={minutes===n} className={minutes===n?'font-bold text-[var(--accent)]':''} onClick={()=>{zoom(n);inspect(null)}}>{n?n/60+'h':'All'}</button>)}
-            </div>
-            {points.length?<><svg role="img" aria-label="Cumulative signed premiums on an independent UTC axis" viewBox="0 0 500 148" className="my-1 w-full touch-pan-y bg-[var(--bg-canvas)]" onPointerLeave={()=>inspect(null)} onPointerMove={e=>{
+            <svg role="img" aria-label="BTC price on left and signed premium on right, aligned by UTC" viewBox={'0 0 '+W+' '+(H+22)} className="block w-full cursor-crosshair touch-pan-y rounded-lg bg-[var(--bg-canvas)]" onPointerDown={e=>e.stopPropagation()} onPointerLeave={()=>hover(null)} onPointerCancel={()=>hover(null)} onPointerMove={e=>{
                 const r=e.currentTarget.getBoundingClientRect();
-                inspect(Math.max(0,Math.min(1,((e.clientX-r.left)/r.width*500-8)/484)));
+                hover((first+span*Math.max(0,Math.min(1,((e.clientX-r.left)/r.width*W-L)/(R-L))))/1000);
             }}>
-                <path d={'M0 '+y(0)+' H500'} stroke="var(--text-muted)" strokeDasharray="3 5"/>
-                {lines.map(([name,key,color])=><g key={name} fill={color}>
-                    <path stroke={color} strokeWidth={key==='netDriftUsd'?2.6:2} fill="none" d={path(key)}/>
-                    {points.map((p,i)=>i&&(data.historyComplete||p.timestampMs-points[i-1].timestampMs<=cadence)?null:<circle key={p.timestampMs} cx={x(p.timestampMs)} cy={y(p[key])} r="1.8"/>)}
-                    {pt&&<circle cx={x(pt.timestampMs)} cy={y(pt[key])} r="3"/>}
+                {[0,.25,.5,.75,1].map(n=><g key={n} fontSize={11}>
+                    <path stroke="var(--border-subtle)" d={'M'+L+' '+(14+n*(H-28))+'H'+R+' M'+(L+n*(R-L))+' 8V'+(H-6)}/>
+                    {flags.Price&&quotes.length>0&&(max!==min||n===.5)&&<text x={L-7} y={18+n*(H-28)} textAnchor="end" fill={colors.Price}>{(max-n*(max-min)).toFixed(1)}</text>}
+                    {values.length>0&&(hi!==lo||n===.5)&&<text x={R+7} y={18+n*(H-28)} fill="var(--text-primary)">{label(hi-n*(hi-lo))}</text>}
+                    <text x={L+n*(R-L)} y={H+13} fill="var(--text-secondary)" textAnchor="middle">{span>86400000?new Date(first+n*span).toISOString().slice(5,10):utc(first+n*span)}</text>
                 </g>)}
-                {at!==null&&<path d={'M'+x(cursor)+' 0 V148'} stroke="var(--text-muted)"/>}
+                {!!values.length&&<path d={'M'+L+' '+y(0)+'H'+R} stroke="var(--text-muted)" strokeDasharray="4 5"/>}
+                {flags.Price&&<path data-series="Price" stroke={colors.Price} strokeWidth={1.55} fill="none" d={ticks.map((b,i)=>(!i||b.time-ticks[i-1].time>60?'M':'L')+x(b.time*1000)+' '+py(b.close)).join(' ')}/>}
+                {names.map(k=><g key={k} fill={colors[k]}>
+                    <path data-series={k} stroke={colors[k]} strokeLinejoin="round" strokeWidth={k==='Net'?2.35:1.7} fill="none" d={points.map((b,i)=>step(i)?'M'+x(b.timestampMs)+' '+y(b[keys[k]]):'H'+x(b.timestampMs)+'V'+y(b[keys[k]])).join(' ')}/>
+                    {points.map((b,i)=>step(i)?<circle key={b.timestampMs} cx={x(b.timestampMs)} cy={y(b[keys[k]])} r="1.8"/>:null)}
+                    {pt&&<circle cx={x(time===null?pt.timestampMs:cursor)} cy={y(pt[keys[k]])} r="3"/>}
+                </g>)}
+                {inside&&time!==null&&<path d={'M'+x(cursor)+' 4V'+H} stroke="var(--text-secondary)" strokeDasharray="3 3"/>}
+                {inside&&quote!==null&&flags.Price&&<circle cx={x(cursor)} cy={py(quote)} r="3" fill={colors.Price}/>}
             </svg>
-            <div className="flex justify-between text-[var(--text-secondary)]"><span>{utc(first)}</span><span>UTC · Net = Calls − Puts</span><span>{utc(last)}</span></div></>:<p className="my-3">No measured trades in this range.</p>}
-            <div className="mt-2 flex flex-wrap gap-x-4 border-t border-[var(--border-strong)] pt-2 font-semibold"><span>Latest 15m {value(data.recent15mDriftUsd)}</span><span>60m {value(data.recent60mDriftUsd)}</span></div>
-            {watch&&<strong role="status">Watch · {watch.level.label} {watch.level.strike.toLocaleString()} · Net rising {value(watch.delta)}</strong>}
-            <p className="mt-1 text-[var(--text-secondary)]">{stale?"Stale snapshot · ":""}Deribit · {data.dteBucket} · {data.historyComplete?'Range fetched':'Partial history · gaps unknown'} · Sample {Math.floor(data.windowMinutes/60)}h {data.windowMinutes%60}m</p>
+            {!names.length&&!flags.Price?<p>Select a series above.</p>:<>
+                {!!names.length&&!points.length&&<p>No measured options flow in this window.</p>}
+                {flags.Price&&!ticks.length&&<p>BTC minute prices unavailable for this window.</p>}
+            </>}
+            <div className="mt-2 flex flex-wrap gap-x-4 font-semibold"><span>Net 15m {label(data.recent15mDriftUsd)}</span><span>60m {label(data.recent60mDriftUsd)}</span>{watch&&<strong role="status">Watch · {watch.level.label} {watch.level.strike.toLocaleString()} · Net rising</strong>}</div>
+            <p className="mt-1 text-[11px] text-[var(--text-secondary)]">{stale?'Stale · ':''}Deribit · {data.dteBucket} · {data.historyComplete?'Range fetched':'Partial flow'} · {cadence/60000}m flow {flags.Price&&' · '+venue+' 1m'} · UTC{flags.Price&&ticks.length>0&&ticks[0].time*1000-first>60000?' · Partial price':''}</p>
         </>}
     </section>;
 }

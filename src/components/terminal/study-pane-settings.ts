@@ -12,6 +12,9 @@ export interface LowerStudyStyleSettings {
     showZeroLine: boolean;
     showGapShading: boolean;
     showPriceOverlay?: boolean;
+    showNet?: boolean;
+    showCalls?: boolean;
+    showPuts?: boolean;
     showCallPutBreakdown?: boolean;
 }
 

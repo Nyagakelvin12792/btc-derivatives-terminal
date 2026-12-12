@@ -4443,6 +4443,10 @@ export default function MarketStructureChart({
         return list[0]?.close ?? null;
     }, []);
 
+    const flowVisible=floating||studyPaneOpen&&(activeOrderFlowStudy==='NET_DRIFT'||layout.stack.includes('NET_DRIFT'));
+    const minuteFeed=useBinanceMarketFeed('1m',flowVisible&&dataMode==='LIVE'&&!replayActive&&timeframe!=='1m'&&studySettings.style.showPriceOverlay!==false,marketVenue);
+    const flowPrices=useMemo(()=>dataMode!=='LIVE'||replayActive?[]:(timeframe==='1m'?bars:minuteFeed.candles)
+        .filter(b=>Number.isFinite(b.close)&&b.close>0).map(b=>({time:Number(b.time),close:b.close})),[dataMode,replayActive,timeframe,bars,minuteFeed.candles]);
     const priceOverlayBars = useMemo(
         () => bars.map((b) => ({ time: Number(b.time), close: b.close })),
         [bars],
@@ -4585,7 +4589,9 @@ export default function MarketStructureChart({
                 {selectedStudy&&settingsFor(selectedStudy)}
                 {extraProfiles.length>0 && <canvas ref={profileCanvas} className="absolute inset-0 z-10 h-full w-full pointer-events-none"/>}
                 <button aria-expanded={floating} className="absolute bottom-9 left-24 z-30 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-semibold text-[var(--accent)]" onClick={()=>setFloating(!floating)}>Net Drift {floating?'▴':'▾'}</button>
-                {floating&&<DriftWindow data={netDrift} unavailable={replayActive?'Historical options unavailable in replay':dataMode!=='LIVE'?'Switch to Live to see Deribit trades':netDriftLoading&&!netDrift?'Loading Deribit trades…':''} onClose={()=>setFloating(false)} onDock={()=>{maximize(null);setActiveOrderFlowStudy('NET_DRIFT');setStudyPaneOpen(true);setFloating(false)}}/>}
+                {floating&&<DriftWindow prices={flowPrices} venue={getVenueDisplayLabel(marketVenue)} light={theme==='light'}
+                    style={studySettings.style} change={patch=>handleUpdateStudySettings({...studySettings,style:{...studySettings.style,...patch}})}
+                    time={sharedCrosshairTimeSec} hover={handleHoverTimeFromLowerPane} bounds={visibleTimeBounds} data={netDrift} unavailable={replayActive?'Historical options unavailable in replay':dataMode!=='LIVE'?'Switch to Live to see Deribit trades':netDriftLoading&&!netDrift?'Loading Deribit trades…':''} onClose={()=>setFloating(false)} onDock={()=>{maximize(null);setActiveOrderFlowStudy('NET_DRIFT');setStudyPaneOpen(true);setFloating(false)}}/>}
                 {anchorsReady && !hideChartTools && <details className="absolute bottom-9 left-2 z-40 open:top-1 open:bottom-auto open:max-h-[95%] open:overflow-auto rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2 text-xs text-[var(--text-primary)] shadow-xl">
                     <summary className="cursor-pointer">Objects</summary>
                     <div className="max-h-[60vh] w-96 max-w-[85vw] overflow-auto space-y-2 pt-2">
@@ -6044,7 +6050,7 @@ export default function MarketStructureChart({
                     onHoverTimeSec={handleHoverTimeFromLowerPane}
                     venueLabel={getVenueDisplayLabel(marketVenue)}
                     priceAtTimeSec={priceAtTimeSec}
-                    priceBars={priceOverlayBars}
+                    flowPrices={flowPrices} priceBars={priceOverlayBars}
                     onZoomToTimeWindow={handleZoomToTimeWindow}
                     replayCursorMs={replayActive ? replayCursorMs : undefined}
                 />
