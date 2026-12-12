@@ -38,3 +38,12 @@ it('does not mark unparseable pages as quiet',async()=>{
     vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce({ok:true,headers:new Headers({'content-type':'application/json'}),json:async()=>({result:{trades:[print('x',500,'unknown')],has_more:false}})}));
     expect((await fetchDeribitOptionTradeHistory(0,1000)).coveredFromMs).toBeNull();
 });
+it('routes closed days to the archive without contaminating the rolling cache',async()=>{
+ const f=vi.fn().mockResolvedValueOnce(page([800000,700000],false)).mockResolvedValueOnce(page([910000,700000],true)).mockResolvedValueOnce(page([700000,400000],false));
+ vi.stubGlobal('fetch',f);
+ await fetchDeribitOptionTradeHistory(0,900000,true);
+ const live=await fetchDeribitOptionTradeHistory(0,920000);
+ expect(new URL(f.mock.calls[0][0]).hostname).toBe('history.deribit.com');
+ expect(new URL(f.mock.calls[1][0]).hostname).toBe('www.deribit.com');
+ expect(live.trades.map(t=>t.timestampMs)).toEqual([400000,700000,910000]);
+});

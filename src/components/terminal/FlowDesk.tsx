@@ -26,7 +26,7 @@ export function useDesk(live:NetDriftSummaryV1|null,enabled:boolean){
             let db:IDBDatabase|undefined;
             try{
                 db=await new Promise<IDBDatabase>((resolve,reject)=>{
-                    const r=indexedDB.open('btc-flow-days-v1',1);
+                    const r=indexedDB.open('btc-flow-days-v2',1);
                     r.onupgradeneeded=()=>r.result.createObjectStore('days');
                     r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);
                 });
