@@ -1,3 +1,7 @@
+# Release C follow-up | 12 December 2026
+
+Read docs/ai-coordination/MASTER_PLAN.md and .agents/handoffs/release-c-close.md first. The quarter-hour schedule supersedes the previous hourly target. Check deployment and observed times before claiming continuous data. No paid feeds or automatic orders. D is next.
+
 # Release C history and model verification | 12 December 2026
 
 Code a3c4a18d7277a7c04239a9dbdc12abefe3252294. Read .agents/handoffs/release-c-history.md first, including the archive schedule, data limitations, tests and rollback. The original PR #23 merged at bd749e5. Keep Supabase deferred and simulation enabled. Confirm the current production commit before reporting field results.
