@@ -4,9 +4,9 @@
 
 A | Partial. R01 capture, R02 account isolation and R21 risk, fill and journal acceptance remain open. Hosted Supabase deferred.
 B | Shipped through #22. Physical-device acceptance pending.
-C | #23 and #24 deployed. The #24 production check reconciled 5,495 trades and GEX for 1,044 contracts. Shared history matched all five scopes. See .agents/handoffs/release-c-close.md for the subsequent paper order pins, notification settings, mark checks and sampling update. Keep live rollover, continuous capture and real-device verification open.
-D | Next. R11 to R16 cover footprint, tape, bubbles, CVD, liquidity, visits, JEV, TDI and alerts.
-E | R18 to R20 cover replay, journaling, research and release gates.
+C | #23 through #25 deployed. The #24 production check reconciled 5,495 trades and GEX for 1,044 contracts. Shared history matched all five scopes. See .agents/handoffs/release-c-close.md for the subsequent paper order pins, notification settings, mark checks and sampling update. Keep live rollover, continuous capture and real-device verification open.
+D | R11 to R16 implemented. Chart > Order flow. Reconciled footprint, tape, bubbles, CVD, observed depth history, frozen visits, JEV and optional TDI evidence, local conditional alerts. See .agents/handoffs/release-d.md for coverage, validation and field checks. Monitoring requires an open matching chart. Long-term full-depth storage and external delivery remain deferred.
+E | Next. R18 to R20 cover replay, journaling, research and release gates.
 Keep execution simulated. No new paid feeds. The quant research roadmap is independent of these five groups.
 
 ## Grouped scope

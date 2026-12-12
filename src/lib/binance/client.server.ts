@@ -153,25 +153,18 @@ export async function fetchBinanceHistoricalAggTrades(params: {
     const perChunkLimit = Math.max(100, Math.min(1_000, params.limit ?? 1_000));
     const maxChunks = Math.max(1, Math.min(4, params.maxChunks ?? 3));
     const collected: ClassifiedTradeV1[] = [];
-    let cursor = params.startTime;
-
-    for (let i = 0; i < maxChunks && cursor <= params.endTime; i++) {
-        const query = new URLSearchParams({
-            symbol: 'BTCUSDT',
-            startTime: String(cursor),
-            endTime: String(params.endTime),
-            limit: String(perChunkLimit),
-        });
+    // Aggregate IDs preserve multiple prints at the same millisecond.
+    for (let i = 0; i < maxChunks; i++) {
+        const last = collected.at(-1);
+        const query = new URLSearchParams({symbol:'BTCUSDT',limit:String(perChunkLimit)});
+        if (last) query.set('fromId',String(last.aggregateTradeId+1));
+        else {query.set('startTime',String(params.startTime));query.set('endTime',String(params.endTime));}
         const chunk = normalizeBinanceAggTrades(await fetchJsonForVenue(venue, `/aggTrades?${query}`, true), venue);
-        if (!chunk.length) break;
-        for (const t of chunk) {
-            if (!collected.length || t.aggregateTradeId > collected[collected.length - 1].aggregateTradeId) {
-                collected.push(t);
-            }
+        for(const t of chunk){
+            if(t.tradeTime>params.endTime)return collected;
+            if(t.tradeTime>=params.startTime && t.aggregateTradeId>(collected.at(-1)?.aggregateTradeId??-1))collected.push(t);
         }
-        if (chunk.length < perChunkLimit) break;
-        const lastTime = chunk[chunk.length - 1].tradeTime;
-        cursor = lastTime > cursor ? lastTime + 1 : cursor + 1;
+        if(chunk.length<perChunkLimit||last===collected.at(-1))break;
     }
 
     return collected;

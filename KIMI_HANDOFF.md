@@ -1,3 +1,7 @@
+# Release D | 12 December 2026
+
+Read docs/ai-coordination/MASTER_PLAN.md and .agents/handoffs/release-d.md first. Code fde9aaf3bbe21532fd56ba8542705b1ef0e72409. Release E is next. Preserve the distinction between captured and reconciled prints, displayed depth and executions, and inferred absorption and confirmed price response. Verify production and field evidence separately. Hosted accounts remain deferred. No live trading.
+
 # Release C follow-up | 12 December 2026
 
 Read docs/ai-coordination/MASTER_PLAN.md and .agents/handoffs/release-c-close.md first. The quarter-hour schedule supersedes the previous hourly target. Check deployment and observed times before claiming continuous data. No paid feeds or automatic orders. D is next.

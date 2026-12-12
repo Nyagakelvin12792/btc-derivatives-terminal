@@ -65,7 +65,7 @@ export function calculateDiagonalImbalance(
         // Buy Imbalance: Ask(i) vs Bid(i - 1)
         let buyQualifies = false;
         let buyRatio: number | null = null;
-        if (i > 0) {
+        if (i > 0 && Math.abs(sorted[i-1].priceHigh-cell.priceLow)<1e-7) {
             const bidBelow = sorted[i - 1].sellNotionalUsd;
             if (bidBelow > 0) {
                 const ratio = askExecuted / bidBelow;
@@ -86,7 +86,7 @@ export function calculateDiagonalImbalance(
         // Sell Imbalance: Bid(i) vs Ask(i + 1)
         let sellQualifies = false;
         let sellRatio: number | null = null;
-        if (i < n - 1) {
+        if (i < n - 1 && Math.abs(sorted[i+1].priceLow-cell.priceHigh)<1e-7) {
             const askAbove = sorted[i + 1].buyNotionalUsd;
             if (askAbove > 0) {
                 const ratio = bidExecuted / askAbove;
@@ -170,6 +170,8 @@ export function detectStackedImbalances(
     };
 
     for (const cell of sorted) {
+        if(currentBuyRun.length && Math.abs(currentBuyRun.at(-1)!.priceHigh-cell.priceLow)>1e-7){flushRun(currentBuyRun,'BUY');currentBuyRun=[]}
+        if(currentSellRun.length && Math.abs(currentSellRun.at(-1)!.priceHigh-cell.priceLow)>1e-7){flushRun(currentSellRun,'SELL');currentSellRun=[]}
         if (cell.buyImbalance) {
             currentBuyRun.push(cell);
         } else {

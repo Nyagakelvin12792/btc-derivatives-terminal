@@ -1,4 +1,6 @@
 'use client';
+import {matchesCandle} from '../../lib/orderflow/desk-metrics';
+import FlowResearch from './FlowResearch';
 import {FlowDesk,useDesk} from './FlowDesk';
 import {PriorLabels} from './Momentum';
 
@@ -122,8 +124,6 @@ import CandleFootprintCanvasOverlay, {
     type ProjectedTradeVpLayout,
 } from './CandleFootprintCanvasOverlay';
 import LeftFootprintExecutionPane from './LeftFootprintExecutionPane';
-import FootprintCandleInspector from './FootprintCandleInspector';
-import { aggregateFootprintBarWithConservation, selectAdaptiveFootprintStep, type AggregatedFootprintBar } from '../../lib/chart-coordination/coordinator';
 import { resolveRightEdgeLabels } from '../../lib/market-structure/label-layout';
 import type { OverlayDensityMode, PriceScaleFitMode } from '../../lib/ui/design-tokens';
 import FixedRangeVolumeProfileCanvas, { type FixedRangeVolumeProfileHandle } from './FixedRangeVolumeProfileCanvas';
@@ -446,7 +446,7 @@ export default function MarketStructureChart({
     hideChartTools = false,
     showBarCloseCountdown = true,
 }: MarketStructureChartProps) {
-    const [inspectedFootprintBar, setInspectedFootprintBar] = useState<AggregatedFootprintBar | null>(null);
+    const [inspectPrint, requestPrint] = useState<{ time: number } | null>(null);
     const [pendingDrawingEdit, setPendingDrawingEdit] = useState<{
         proposal: BracketAmendmentProposal;
         previousDrawing: DrawingObject;
@@ -964,6 +964,16 @@ export default function MarketStructureChart({
         () => (replayActive ? ((replayBars ?? []) as unknown as DemoMarketBar[]) : allBars),
         [allBars, replayActive, replayBars],
     );
+    const chartFootprints=useMemo(()=>{
+        if(!chartLayers.footprint||!trueFlowSnapshot||trueFlowSnapshot.interval!==timeframe.toLowerCase())return [];
+        const byTime=new Map(bars.map(b=>[Number(b.time),b]));
+        return trueFlowSnapshot.footprintBars.map(segment=>{
+            const fp=segment.footprint;
+            const candle=byTime.get(fp.openTime/1000);
+            if(candle&&candle!==bars.at(-1)&&matchesCandle(fp.cells,candle))return segment;
+            return {...segment,footprint:{...fp,cells:fp.cells.map(c=>({...c,buyImbalance:false,sellImbalance:false}))}};
+        });
+    },[chartLayers.footprint,trueFlowSnapshot,bars,timeframe]);
     const barTimes = useMemo(() => {
         const len = bars.length;
         const first = len > 0 ? Number(bars[0].time) : 0;
@@ -2923,7 +2933,7 @@ export default function MarketStructureChart({
                     })
                     : [],
                 footprintBars: chartLayers.footprint && trueFlowSnapshot
-                    ? projectFootprintBarsToChart(trueFlowSnapshot.footprintBars, {
+                    ? projectFootprintBarsToChart(chartFootprints, {
                         width: hostWidth,
                         height: hostHeight,
                         timeframeSeconds: TIMEFRAME_SECONDS[timeframe],
@@ -2960,7 +2970,7 @@ export default function MarketStructureChart({
         return () => {
             cancelAnimationFrame(frame);
         };
-    }, [anchorIndex, barCount, barTimes, callWall, chartLayers.footprint, chartLayers.liquidityHeatmap, chartLayers.tradeVolumeProfile, deltaEndIndex, deltaStartIndex, drawingDraft, drawings, firstBarTime, gammaFlip, lastBarTime, liquidityDensityMode, liquidityFeed.frames, maxPain, paintImperativeOverlays, profile, profileEndIndex, profileLevels, profileStartIndex, putWall, secondaryLevels, timeframe, tpoEndIndex, tpoStartIndex, trueFlowSnapshot]);
+    }, [chartFootprints, anchorIndex, barCount, barTimes, callWall, chartLayers.footprint, chartLayers.liquidityHeatmap, chartLayers.tradeVolumeProfile, deltaEndIndex, deltaStartIndex, drawingDraft, drawings, firstBarTime, gammaFlip, lastBarTime, liquidityDensityMode, liquidityFeed.frames, maxPain, paintImperativeOverlays, profile, profileEndIndex, profileLevels, profileStartIndex, putWall, secondaryLevels, timeframe, tpoEndIndex, tpoStartIndex, trueFlowSnapshot]);
 
     const refreshDrawings = useCallback(() => {
         if (drawings.length === 0 && !drawingDraft) {
@@ -3763,6 +3773,22 @@ export default function MarketStructureChart({
         return out.map((level) => attachHistoricalReferences(level, previousExtremes));
     }, [bars,extraAvwap,extras,extraProfiles,marketVenue,hideChartTools,ivWallsOnlyMode,studyBars,avwapPrefixSums,avwapSettings,replayActive,replayCursorMs,previousExtremes, jevMarketContext.levels, avwapSettings.anchorMode, chartLayers.avwap, chartLayers.volumeProfile, drawings, multiBandAvwap, profile, profileLevels, selectedAmtLevelId, selectedDrawingId, vpApproachMode]);
 
+    const deskExpiry=useTerminalStore(s=>s.selectedExpiryFilter);
+    const deskScope=dteFilter+':'+(deskExpiry??'');
+    const deskLevels=useMemo(()=>[
+        ...amtInputLevels,
+        ...previousExtremes.references.map(r=>({id:'prior-'+r.label,label:r.label,price:r.price})),
+        ...drawings.flatMap(d=>{
+            if(d.hidden||d.onlyTf&&d.onlyTf!==timeframe||!d.points[0]||d.type==='horizontal'||drawingInvalidated(d,bars))return [];
+            const price=d.points[0].price;
+            if(d.type==='rectangle'&&d.points[1]){
+                const other=d.points[1].price;
+                return [{id:'zone-'+d.id,label:'Zone '+Math.round(price),price:(price+other)/2,bandLow:Math.min(price,other),bandHigh:Math.max(price,other)}];
+            }
+            return d.points.map((pt,i)=>({id:'point-'+d.id+'-'+i,label:d.type+' '+(i+1),price:pt.price}));
+        }),
+        ...(jevMarketContext.available&&gammaFlip>0?[{id:'gamma-flip',label:'Gamma flip',price:gammaFlip}]:[]),
+    ],[amtInputLevels,previousExtremes,drawings,bars,timeframe,jevMarketContext.available,gammaFlip]);
     const amtTradeFeed = observationTradeFeed ?? aggregateTradeFeed;
     const causalReplayTrades = useMemo(() => {
         if (!replayActive) return amtTradeFeed?.trades ?? [];
@@ -4647,7 +4673,7 @@ export default function MarketStructureChart({
                                 bars={bars}
                                 timeframeSeconds={TIMEFRAME_SECONDS[timeframe]}
                                 trueFlowSnapshot={trueFlowSnapshot}
-                                liquidityFrames={liquidityFeed.frames}
+                                liquidityFrames={replayActive||dataMode!=='LIVE'?undefined:liquidityFeed.frames}
                                 visibleLogicalRange={visibleLogicalRangeState}
                                 mainChartPriceRange={(() => {
                                     const hostH = chartHostRectRef.current.height || overlayLayout.height || 460;
@@ -4666,7 +4692,7 @@ export default function MarketStructureChart({
                                 onHoverCrosshair={handleLeftPaneCrosshair}
                                 onPanRange={handlePanRangeFromLeftPane}
                                 onZoomBars={handleZoomBarsFromLeftPane}
-                                onInspectCandle={(barTime) => { const bar = bars.find((b) => Number(b.time) === barTime); if (bar) { const step = selectAdaptiveFootprintStep([bar], 'AUTO'); const buyVol = bar.takerBuyVolume ?? bar.volume * 0.5; setInspectedFootprintBar(aggregateFootprintBarWithConservation({ bar, rawCells: [{ price: bar.close, buyVolume: buyVol, sellVolume: Math.max(0, bar.volume - buyVol) }], bucketStep: step, provenance: 'INTRABAR_KLINES' })); } }}
+                                onInspectCandle={time => requestPrint({time})}
                                 onClosePane={() => toggleChartLayer('leftExecutionPane')}
                             />
                         </div>
@@ -4724,6 +4750,17 @@ export default function MarketStructureChart({
                 {selectedStudy&&settingsFor(selectedStudy)}
                 {extraProfiles.length>0 && <canvas ref={profileCanvas} className="absolute inset-0 z-10 h-full w-full pointer-events-none"/>}
                 <button aria-expanded={floating} className="absolute bottom-9 left-24 z-30 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-semibold text-[var(--accent)]" onClick={()=>setFloating(!floating)}>Net Drift {floating?'▴':'▾'}</button>
+                <FlowResearch inspectPrint={inspectPrint} candlesLive={marketFeed.state==='LIVE'} key={jevContextKey+deskScope+timeframe} live={!replayActive&&dataMode==='LIVE'} venue={marketVenue} scope={deskScope} tf={timeframe} step={TIMEFRAME_SECONDS[timeframe]}
+                    bars={bars} now={observationAsOfMs} levels={deskLevels}
+                    trades={causalReplayTrades} healthy={!!amtTradeFeed?.connected&&amtTradeFeed.coverage.sequenceState==='LIVE'&&amtTradeFeed.coverage.quality!=='UNAVAILABLE'&&causalReplayTrades.at(-1)?.venue===marketVenue&&Math.abs(observationAsOfMs-(causalReplayTrades.at(-1)?.tradeTime??0))<10000}
+                    gap={amtTradeFeed?.coverage.gapCount??0} depthGap={liquidityFeed.sequence.gapCount}
+                    book={!liquidityFeed.resyncRequired&&liquidityFeed.sequence.state==='LIVE'&&liquidityFeed.connected&&liquidityFeed.topBook?.venue===marketVenue&&Math.abs(observationAsOfMs-liquidityFeed.topBook.eventTime)<3500?liquidityFeed.topBook:null}
+                    ctx={{observed:jevMarketContext.observedAtMs,driftAt:jevMarketContext.drift.sampleEndMs,drift:jevMarketContext.drift.signedPremiumUsd,liquidity:null,skew:jevMarketContext.available?data.lab?.terms[0]?.rr25??null:null,expiry:data.lab?.terms[0]?.expiry??''}}
+                    showFoot={!!chartLayers.footprint} showDepth={!!chartLayers.liquidityHeatmap} toggle={toggleChartLayer}
+                    host={()=>chartHostRef.current} price={y=>priceSeriesRef.current?.coordinateToPrice(y)??null}
+                    xy={(t,p)=>[t?priceChartRef.current?.timeScale().timeToCoordinate(t as DemoMarketBar['time'])??null:null,priceSeriesRef.current?.priceToCoordinate(p)??null]}
+                    go={t=>{const i=bars.findIndex(b=>Number(b.time)===t);if(i>=0)priceChartRef.current?.timeScale().setVisibleLogicalRange({from:i-30,to:i+15});else setDrawingStatus('Candle outside loaded range')}}
+                />
                 {floating&&<DriftWindow prices={plotPrices} venue={getVenueDisplayLabel(marketVenue)} light={theme==='light'}
                     style={studySettings.style} change={patch=>handleUpdateStudySettings({...studySettings,style:{...studySettings.style,...patch}})}
                     time={sharedCrosshairTimeSec} hover={handleHoverTimeFromLowerPane} bounds={visibleTimeBounds} data={netDrift} unavailable={replayActive?'Historical options unavailable in replay':dataMode!=='LIVE'?'Switch to Live to see Deribit trades':netDriftLoading&&!netDrift?'Loading Deribit trades…':''} onClose={()=>setFloating(false)} onDock={()=>{maximize(null);setActiveOrderFlowStudy('NET_DRIFT');setStudyPaneOpen(true);setFloating(false)}}/>}
@@ -5071,9 +5108,11 @@ export default function MarketStructureChart({
                     />
                 )}
 
-                {false && chartLayers.liquidityHeatmap !== false && (
-                    <span className="hidden" />
-                )}
+                {!hideChartTools&&!replayActive&&dataMode==='LIVE'&&chartLayers.liquidityHeatmap&&<LiquidityHeatmapOverlay
+                    cells={liquidityFeed.sequence.state==='LIVE'&&!liquidityFeed.resyncRequired?overlayLayout.heatmapCells:[]}
+                    width={overlayLayout.width} height={overlayLayout.height} state={liquidityFeed.sequence.state} connected={liquidityFeed.connected}
+                    paused={liquidityFeed.paused} frameCount={liquidityFeed.frames.length} warmupPercent={liquidityFeed.coverage.warmupPercent}
+                    densityMode={liquidityDensityMode} errorMessage={liquidityFeed.error?.message}/>}
 
                 {!hideChartTools && !ivWallsOnlyMode && chartLayers.footprint && (
                     <CandleFootprintCanvasOverlay
@@ -6094,7 +6133,6 @@ export default function MarketStructureChart({
                     aria-hidden={activeTool === 'cursor' && !replayPickStartBarMode}
                 />
                 <span className="sr-only" aria-live="polite">{drawingStatus}</span>
-                <FootprintCandleInspector bar={inspectedFootprintBar} onClose={() => setInspectedFootprintBar(null)} />
                 <button
                     type="button"
                     data-testid="jump-to-latest-candle-btn"
