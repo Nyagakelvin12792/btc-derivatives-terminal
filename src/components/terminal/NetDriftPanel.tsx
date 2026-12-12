@@ -2,7 +2,7 @@
 
 import { FlowLegend, flowFlags, flowColors, priceAt } from './FlowLegend';
 import type { LowerStudyStyleSettings as FlowStyle } from './study-pane-settings';
-import { availableSnapshot, driftPoint, intervalMs, wallWatch } from './drift-view';
+import { availableSnapshot, displayFlow, driftPoint, intervalMs, wallWatch } from './drift-view';
 import { driftChange } from '../../lib/options/drift-change';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -405,6 +405,7 @@ export default function NetDriftPanel({
         return [...filtered].sort((a, b) => a.timestampMs - b.timestampMs);
     }, [data?.series, replayCursorMs]);
 
+    const plotSeries = useMemo(()=>displayFlow(data),[data]);
     const normalizedPricePoints = useMemo<Array<{ timeSec: number; close: number }>>(() => {
         return priceBars.filter(b=>b.time*1000<=Math.min(data?.requestedEndMs??Infinity,replayCursorMs??Infinity)).map(b=>({timeSec:b.time,close:b.close}));
     },[priceBars,replayCursorMs,data?.requestedEndMs]);
@@ -424,12 +425,12 @@ export default function NetDriftPanel({
     );
 
     const flowSpanSec = useMemo(() => {
-        if (permittedSeries.length < 2) return null;
+        if (plotSeries.length < 2) return null;
         const firstSec = Math.floor(permittedSeries[0].timestampMs / 1000);
         const lastSec = Math.ceil((data?.requestedEndMs??permittedSeries[permittedSeries.length - 1].timestampMs) / 1000);
         const pad = Math.max(120, Math.round((lastSec - firstSec) * 0.04));
         return { fromSec: firstSec - pad, toSec: lastSec + pad, rawFirstSec: firstSec, rawLastSec: lastSec };
-    }, [permittedSeries,data?.requestedEndMs]);
+    }, [permittedSeries,plotSeries,data?.requestedEndMs]);
 
     const isNarrowCoverageInChart = useMemo(() => {
         if (!flowSpanSec || !visibleTimeBounds) return false;
@@ -453,14 +454,14 @@ export default function NetDriftPanel({
                 price: latest ? priceAt(priceBars,(data?.requestedEndMs??latest.timestampMs)/1000) : null,
             };
         }
-        const point = driftPoint(data, sharedCrosshairTimeSec);
+        const point = driftPoint(data && {...data,series:plotSeries}, sharedCrosshairTimeSec);
         return {
             point,
             ageMs: point ? sharedCrosshairTimeSec * 1000 - point.timestampMs : null,
             isSparse: !point,
             price: sharedCrosshairTimeSec*1000<=(data?.requestedEndMs??Infinity)?priceAt(priceBars,sharedCrosshairTimeSec):null,
         };
-    }, [data, permittedSeries, priceBars, replayCursorMs, sharedCrosshairTimeSec]);
+    }, [data, permittedSeries, plotSeries, priceBars, replayCursorMs, sharedCrosshairTimeSec]);
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -515,7 +516,7 @@ export default function NetDriftPanel({
 
         // Project Net Drift points including edge neighbors so clipped lines connect cleanly to pane edges
         const mappedAll: Array<{ pt: NetDriftPoint; x: number }> = [];
-        for (const pt of permittedSeries) {
+        for (const pt of plotSeries) {
             const x = mapTimeSecToX(pt.timestampMs / 1000);
             if (x !== null && Number.isFinite(x)) {
                 mappedAll.push({ pt, x });
@@ -647,21 +648,7 @@ export default function NetDriftPanel({
             ctx.lineWidth = 2;
             ctx.lineJoin = 'round';
             ctx.lineCap = 'round';
-            // Join nearby observations visually only. Never synthesize flow or cursor values.
-            const drawQuietIntervals = (getter: (p: NetDriftPoint) => number) => {
-                ctx.save();
-                ctx.globalAlpha=1;
-                for(let i=1;i<driftSegments.length;i++){
-                    const a=driftSegments[i-1].at(-1)!, b=driftSegments[i][0];
-                    if(!data?.historyComplete) continue;
-                    ctx.beginPath();ctx.moveTo(a.x,yForVal(getter(a.pt)));
-                    ctx.lineTo(b.x,yForVal(getter(a.pt)));
-                    ctx.lineTo(b.x,yForVal(getter(b.pt)));ctx.stroke();
-                }
-                ctx.restore();
-            };
             if(showNet){
-            drawQuietIntervals(p => p.netDriftUsd);
             for (const segment of driftSegments) {
                 if (segment.length === 1) {
                     ctx.beginPath();
@@ -673,7 +660,7 @@ export default function NetDriftPanel({
                 segment.forEach(({ pt, x }, idx) => {
                     const y = yForVal(pt.netDriftUsd);
                     if (idx === 0) ctx.moveTo(x, y);
-                    else ctx.lineTo(x, y);
+                    else {ctx.lineTo(x,yForVal(segment[idx-1].pt.netDriftUsd));ctx.lineTo(x,y);}
                 });
                 ctx.stroke();
             }
@@ -702,7 +689,6 @@ export default function NetDriftPanel({
                     ctx.lineWidth = 1.8;
                     ctx.fillStyle = col;
                     ctx.setLineDash([]);
-                    drawQuietIntervals(getter);
                     for (const segment of driftSegments) {
                         if (segment.length === 1) {
                             ctx.beginPath();
@@ -714,7 +700,7 @@ export default function NetDriftPanel({
                         segment.forEach(({ pt, x }, idx) => {
                             const y = yForVal(getter(pt));
                             if (idx === 0) ctx.moveTo(x, y);
-                            else ctx.lineTo(x, y);
+                            else {ctx.lineTo(x,yForVal(getter(segment[idx-1].pt)));ctx.lineTo(x,y);}
                         });
                         ctx.stroke();
                     }
@@ -980,7 +966,7 @@ export default function NetDriftPanel({
         flowSpanSec,
         netColor,
         normalizedPricePoints,
-        permittedSeries,
+        permittedSeries,plotSeries,
         pricePlotWidthPx,
         replayCursorMs,
         resolvedCrosshair.point,resolvedCrosshair.price,
@@ -1082,7 +1068,7 @@ export default function NetDriftPanel({
                 <span style={{color:recentChange===null?undefined:recentChange>0?'var(--bull)':recentChange<0?'var(--bear)':undefined}}>Latest {changeWindow}m {recentChange===null?'N/A':formatUsdSigned(recentChange)}</span>
                 {!showNet&&!showLegs&&!showPriceOverlay&&<span>Select a series above</span>}
                 <span title="Deribit BTC index sampled with options trades">Index {changeWindow}m {btcChange===null?'N/A':btcChange.toFixed(2)+'%'}</span>
-                <span className="text-[var(--text-secondary)]">{useFitFlowDisplay?'Fit flow · UTC':'Synced'} · {cadence/60000}m bars · {data?.historyComplete?'Flat steps = no trades':'Gaps = unknown'} · {data?.historyComplete?'':'Partial '}{spanLabel}</span>
+                <span className="text-[var(--text-secondary)]">{useFitFlowDisplay?'Fit flow · UTC':'Synced'} · {cadence/60000}m bars · {data?.coveredFromMs!=null?'Flat = unchanged · gaps unknown':'Gaps = unknown'} · {data?.historyComplete?'':'Partial '}{spanLabel}</span>
                 {useFitFlowDisplay && flowSpanSec && onZoomToTimeWindow && <button className="text-[var(--accent)]" onClick={()=>{setFitMode('CHART_SYNC');onZoomToTimeWindow(flowSpanSec.fromSec,flowSpanSec.toSec)}}>Zoom both</button>}
             </div>
             <div hidden={!toolsOpen} data-testid="net-drift-controls-bar"

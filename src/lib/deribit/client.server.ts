@@ -315,6 +315,7 @@ export function clearDeribitOptionChainCacheForTests(): void {
     inFlightChain = null;
     dvolHistoryCache.clear();
     optionTradesCache.clear();
+    recentTape = null;
 }
 
 const parseOptionTradePage = (payload: { result?: { trades?: unknown[] } } | null): DeribitOptionTrade[] => {
@@ -369,22 +370,62 @@ const parseOptionTradePage = (payload: { result?: { trades?: unknown[] } } | nul
     };
 
 
-/** Bounded explicit history. Partial coverage is reported, never silently called complete. */
+// Cache only a contiguous, verified suffix. Never splice disjoint samples together.
+// A cold worker still starts at the newest page and returns its own coverage.
+let recentTape: { from: number; to: number; trades: DeribitOptionTrade[] } | null = null;
+
 export async function fetchDeribitOptionTradeHistory(startMs: number, endMs: number) {
     const byId = new Map<string, DeribitOptionTrade>();
+    const cached = recentTape;
     let cursor = endMs;
     let complete = false;
+    let verified = true;
+    let coveredFromMs: number | null = null;
     const deadline = Date.now() + 12_000;
-    for (let page = 0; page < 8 && Date.now() < deadline; page++) {
+    for (let page = 0; page < 16 && Date.now() < deadline; page++) {
         const url = `${DERIBIT_BASE_URL}/get_last_trades_by_currency_and_time?currency=BTC&kind=option&sorting=desc&count=1000&start_timestamp=${startMs}&end_timestamp=${cursor}`;
-        const payload = await fetchJson(url) as { result?: { trades?: unknown[]; has_more?: boolean } };
+        let payload: { result?: { trades?: unknown[]; has_more?: boolean } };
+        try {
+            payload = await fetchJson(url) as typeof payload;
+            if (!Array.isArray(payload?.result?.trades)) throw new DeribitUpstreamError('Missing options tape');
+        } catch (error) {
+            if (!page) throw error;
+            break; // Older page unavailable. Keep the newer validated pages.
+        }
         const trades = parseOptionTradePage(payload);
-        for (const trade of trades) if (trade.timestampMs >= startMs && trade.timestampMs <= endMs) byId.set(trade.tradeId, trade);
-        if (payload.result?.has_more === false) { complete = true; break; }
+        if (trades.length !== payload.result.trades.length ||
+            trades.some(t => t.timestampMs < startMs || t.timestampMs > cursor)) verified = false;
+        for (const trade of trades) {
+            if (trade.timestampMs >= startMs && trade.timestampMs <= cursor) byId.set(trade.tradeId,trade);
+        }
+        if (payload.result.has_more === false) {
+            complete = true;
+            if (verified) coveredFromMs = startMs;
+            break;
+        }
         const oldest = trades[0]?.timestampMs;
-        // Inclusive boundary avoids dropping other prints at the same millisecond.
         if (oldest === undefined || oldest >= cursor) break;
+        // The inclusive last millisecond might be split between two pages.
         cursor = oldest;
+        if (verified) coveredFromMs = cursor + 1;
+
+        // Re-read the last two minutes to capture late arrivals. Only reuse older
+        // pages when the new fetch extends inside their time range.
+        if (verified && cached && cached.to < endMs && endMs - cached.to < 300_000 &&
+            cursor <= cached.to - 120_000 && cached.from < cursor) {
+            const from = Math.max(startMs,cached.from);
+            for (const trade of cached.trades) {
+                if (trade.timestampMs >= from && trade.timestampMs <= cursor && !byId.has(trade.tradeId))
+                    byId.set(trade.tradeId,trade);
+            }
+            coveredFromMs = from;
+            if (from === startMs) { complete = true; break; }
+            cursor = from - 1;
+        }
     }
-    return { trades: [...byId.values()].sort((a,b) => a.timestampMs-b.timestampMs), complete };
+    const trades = [...byId.values()].sort((a,b) => a.timestampMs-b.timestampMs);
+    if (verified && coveredFromMs !== null && trades.length && (!recentTape || endMs > recentTape.to)) {
+        recentTape = {from:coveredFromMs,to:endMs,trades};
+    }
+    return { trades, complete, coveredFromMs, verified };
 }

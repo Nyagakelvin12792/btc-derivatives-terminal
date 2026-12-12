@@ -1,4 +1,4 @@
-import type { NetDriftSummaryV1 } from '../../lib/options/net-drift';
+import type { NetDriftPoint, NetDriftSummaryV1 } from '../../lib/options/net-drift';
 import { resolvePermittedDriftAtTime } from './study-pane-settings';
 
 // A current aggregate cannot reconstruct what was published at an earlier cursor.
@@ -9,7 +9,28 @@ export function availableSnapshot(feed: NetDriftSummaryV1 | null, cutoff: number
 
 // Match the aggregation interval used by computeNetDrift, even for sparse expiries.
 export function intervalMs(feed: NetDriftSummaryV1 | null) {
+    if (feed?.bucketMs === 60000 || feed?.bucketMs === 300000) return feed.bucketMs;
     return (feed?.sampleEndMs ?? 0) - (feed?.sampleStartMs ?? 0) > 6 * 3600000 ? 300000 : 60000;
+}
+
+// Only presentation uses held balances. The tape, trade counts, drift changes
+// and wall alerts always receive the original observations.
+export function displayFlow(feed: NetDriftSummaryV1 | null): NetDriftPoint[] {
+    if (!feed || feed.coverageStatus !== 'MEASURED') return [];
+    const from = feed.coveredFromMs;
+    const to = Math.min(feed.requestedEndMs ?? Infinity, Date.parse(feed.fetchedAt));
+    const step = intervalMs(feed);
+    if (from == null || !Number.isFinite(to) || from > to || to-from > 86_400_000) return feed.series;
+    const result: NetDriftPoint[] = [];
+    for (const [i, p] of feed.series.entries()) {
+        result.push(p);
+        const next = feed.series[i+1]?.timestampMs ?? Infinity;
+        if (p.timestampMs + step < from) continue;
+        for (let t=p.timestampMs+step; t<next && t<=to; t+=step) {
+            result.push({...p,timestampMs:t,tradeCount:0,callVolumeUsd:0,putVolumeUsd:0,spotPrice:0});
+        }
+    }
+    return result;
 }
 
 export function driftPoint(feed: NetDriftSummaryV1 | null, seconds: number | null) {

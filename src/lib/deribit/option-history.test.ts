@@ -15,3 +15,26 @@ describe('bounded options history', () => {
   expect((await fetchDeribitOptionTradeHistory(1000,4000)).complete).toBe(false);
  });
 });
+
+import {clearDeribitOptionChainCacheForTests} from './client.server';
+afterEach(clearDeribitOptionChainCacheForTests);
+const page=(timestamps:number[],has_more:boolean)=>({ok:true,headers:new Headers({'content-type':'application/json'}),json:async()=>({result:{trades:timestamps.map(t=>print(String(t),t)),has_more}})});
+it('preserves a verified recent suffix when older pages fail',async()=>{
+    vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(page([800000,700000],true)).mockRejectedValueOnce(Error('older page unavailable')));
+    const r=await fetchDeribitOptionTradeHistory(0,900000);
+    expect(r).toMatchObject({complete:false,coveredFromMs:700001});
+    expect(r.trades).toHaveLength(2);
+});
+it('reuses overlapping history without duplicating recent trades',async()=>{
+    const f=vi.fn().mockResolvedValueOnce(page([800000,700000,100000],false)).mockResolvedValueOnce(page([910000,800000,700000],true));
+    vi.stubGlobal('fetch',f);
+    await fetchDeribitOptionTradeHistory(0,900000);
+    const r=await fetchDeribitOptionTradeHistory(20000,920000);
+    expect(r).toMatchObject({complete:true,coveredFromMs:20000});
+    expect(r.trades.map(t=>t.timestampMs)).toEqual([100000,700000,800000,910000]);
+    expect(f).toHaveBeenCalledTimes(2);
+});
+it('does not mark unparseable pages as quiet',async()=>{
+    vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce({ok:true,headers:new Headers({'content-type':'application/json'}),json:async()=>({result:{trades:[print('x',500,'unknown')],has_more:false}})}));
+    expect((await fetchDeribitOptionTradeHistory(0,1000)).coveredFromMs).toBeNull();
+});

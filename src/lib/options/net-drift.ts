@@ -141,6 +141,8 @@ export interface NetDriftSummaryV1 {
   requestedStartMs?: number;
   requestedEndMs?: number;
   historyComplete?: boolean;
+  coveredFromMs?: number | null;
+  bucketMs?: number;
   historyRange?: string;
   dteBucket: string;
   fetchedAt: string;
@@ -176,6 +178,7 @@ export interface NetDriftKeyLevelsInput {
 }
 
 export interface ComputeNetDriftOptions {
+  bucketMs?: 60000 | 300000;
   tradesUnavailable?: boolean;
   unfilteredTradeCount?: number;
   anchorEndMs?: number;
@@ -225,7 +228,7 @@ export function computeNetDrift(
   const lastTs = sorted.length > 0 ? sorted[sorted.length - 1].timestampMs : firstTs;
   const spanMs = Math.max(60_000, lastTs - firstTs);
   const windowMinutes = Math.max(1, Math.round(spanMs / 60_000));
-  const bucketMs = spanMs > 6 * 3_600_000 ? 300_000 : 60_000;
+  const bucketMs = options.bucketMs ?? (spanMs > 6 * 3_600_000 ? 300_000 : 60_000);
 
   const buckets = new Map<
     number,
@@ -461,6 +464,7 @@ export function computeNetDrift(
     spotPrice: Number(spotPrice.toFixed(2)),
     tradeCount: sorted.length,
     windowMinutes,
+    bucketMs,
     coverageStatus,
     sampleStartMs: sorted.length > 0 ? sorted[0].timestampMs : null,
     sampleEndMs: sorted.length > 0 ? sorted[sorted.length - 1].timestampMs : null,

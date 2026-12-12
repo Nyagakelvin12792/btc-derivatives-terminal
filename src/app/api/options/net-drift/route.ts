@@ -75,10 +75,11 @@ export async function GET(request: NextRequest) {
       tradesUnavailable: history === null || rawTrades.length === 0,
       unfilteredTradeCount: rawTrades.length,
       anchorEndMs: now.getTime(),
+      bucketMs: 60_000,
     },
   );
 
-  return NextResponse.json({ ...summary, requestedStartMs: startMs, requestedEndMs: now.getTime(), historyComplete: history?.complete ?? false, historyRange: range, wallLevels: chainResult ? summary.wallLevels : [] }, {
+  return NextResponse.json({ ...summary, requestedStartMs: startMs, requestedEndMs: now.getTime(), coveredFromMs: history?.coveredFromMs ?? null, historyComplete: Boolean(history?.complete && history.verified), historyRange: range, wallLevels: chainResult ? summary.wallLevels : [] }, {
     headers: { 'Cache-Control': CACHE_CONTROL },
   });
 }
