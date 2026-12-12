@@ -12,6 +12,7 @@ export interface BracketAmendmentProposal {
     quantityBtc?: number;
     oldPrice: number;
     proposedPrice: number;
+    riskChange?: string;
     estimatedPnlUsd?: number | null;
     estimatedPnlPct?: number | null;
     executionMode?: 'LIVE_PAPER' | 'REPLAY';
@@ -202,6 +203,7 @@ export default function BracketConfirmDialog({
                             {fmtPrice(proposal.proposedPrice)}
                         </div>
                     </div>
+                    {proposal.riskChange && <p className="text-xs text-amber-200">{proposal.riskChange}</p>}
                     {proposal.estimatedPnlUsd !== undefined && proposal.estimatedPnlUsd !== null && (
                         <div className="col-span-2 flex items-center justify-between border-t border-[#2B3139] pt-2">
                             <span className="text-[11px] text-[#94A3B8]">Est. P&amp;L at Proposed Exit</span>

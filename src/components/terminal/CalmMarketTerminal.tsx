@@ -64,6 +64,8 @@ import {
 import IndicatorSettingsModal from './IndicatorSettingsModal';
 import MacroSvafWorkspace from './MacroSvafWorkspace';
 import CandleDiagnosticsModal from './CandleDiagnosticsModal';
+import type { OrderDraft } from './OrderDraftOverlay';
+import WorkspaceAccount from './WorkspaceAccount';
 import SimulatorOrderTicket from './SimulatorOrderTicket';
 import SimulatorPerformanceView from './SimulatorPerformanceView';
 import TipsEducationDrawer, { type TipsEducationSection } from './TipsEducationDrawer';
@@ -278,6 +280,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
     const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
     const [tipsOpen, setTipsOpen] = useState(false);
     const [tipsSection, setTipsSection] = useState<TipsEducationSection>('IV_WALLS');
+    const [orderDraft,setOrderDraft] = useState<OrderDraft | null>(null);
+    const [compactTicket,setCompactTicket] = useState(false);
     const [orderTicketOpen, setOrderTicketOpen] = useState(false);
     const replayActive = useReplayStore((s) => s.replayActive);
     const replayIsPlaying = useReplayStore((s) => s.isPlaying);
@@ -1240,6 +1244,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                             </Popover.Portal>
                         </Popover.Root>
 
+                        <WorkspaceAccount />
                         <button
                             type="button"
                             onClick={() => {
@@ -1663,6 +1668,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                                 // Order receipt toast provides one-click View position / View order without forcing bottom drawer open
                                             }}
                                             selectedDrawing={selectedDrawing}
+                                            orderDraft={orderTicketOpen ? orderDraft : null}
                                             onSelectedDrawingChange={setSelectedDrawing}
                                             onRegisterPositionUpdater={handleRegisterPositionUpdater}
                                             riskSettings={riskSettings}
@@ -1760,9 +1766,16 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                         <aside
                                             data-testid="simulator-order-aside"
                                             style={isDesktop ? { width: sidePaneWidths.simTrade } : undefined}
-                                            className="fixed right-0 top-10 bottom-7 z-40 flex w-[348px] max-w-[95vw] lg:static lg:z-auto shrink-0 flex-col bg-[var(--bg-surface)] overflow-y-auto shadow-2xl lg:shadow-none"
+                                            className={cn('fixed inset-x-0 bottom-7 z-40 flex w-full lg:static lg:z-auto shrink-0 flex-col bg-[var(--bg-surface)] overflow-hidden shadow-2xl lg:shadow-none lg:h-auto',
+                                                compactTicket ? 'h-10' : 'h-[44dvh]')}
                                         >
+                                            <button type="button" className="lg:hidden shrink-0 h-10 text-xs border-t border-[var(--border-subtle)]"
+                                                aria-expanded={!compactTicket} onClick={()=>setCompactTicket(v=>!v)}>
+                                                {compactTicket ? 'Show ticket' : 'Collapse to adjust chart'} · {orderDraft?.Stop ? 'SL $'+orderDraft.Stop.toFixed(1)+' · '+orderDraft.quantity.toFixed(4)+' BTC' : 'Simulated'}
+                                            </button>
+                                            <div className={cn('min-h-0 flex-1',compactTicket && 'hidden lg:block')}>
                                             <SimulatorOrderTicket
+                                                onDraft={setOrderDraft}
                                                 marketPrice={simulatorMarkPrice}
                                                 valuationQuote={valuationQuote}
                                                 timeframe={timeframe}
@@ -1773,6 +1786,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                                 replaySessionId={replaySessionId}
                                                 onClose={() => setOrderTicketOpen(false)}
                                             />
+                                            </div>
                                         </aside>
                                     </>
                                 )}

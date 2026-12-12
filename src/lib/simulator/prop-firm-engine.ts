@@ -53,6 +53,8 @@ export interface OrderSubmissionReceipt {
 }
 
 export interface SimulatorPosition {
+    preserveInitialRisk?: boolean;
+    leverage?: number;
     id: string;
     side: SimulatorSide;
     quantityBtc: number;
@@ -72,6 +74,9 @@ export interface SimulatorPosition {
 }
 
 export interface SimulatorOrder {
+    leverage?: number;
+    requestedRiskPct?: number;
+    originalBudgetUsd?: number;
     id: string;
     orderType: SimulatorOrderType;
     side: SimulatorSide;
@@ -154,6 +159,7 @@ export interface PropEvaluationState {
     maxDrawdownPct: number;
     openPositions: SimulatorPosition[];
     workingOrders: SimulatorOrder[];
+    riskCancellations?: Array<{orderId:string, timestampMs:number, reason:string}>;
     fills: SimulatorFill[];
     journal: SimulatorJournalEntry[];
     processedEventKeys: string[];
@@ -240,43 +246,92 @@ export function computeMarkEquityUsd(
     return roundCents(evalState.closedBalanceUsd + unrealized - estCloseFees);
 }
 
+// Linear BTC paper contracts. Gross margin reservation, no hedging offsets.
+export function estimateDraftEconomics(
+    entry: number, stop: number, target: number | null, side: SimulatorSide,
+    kind: SimulatorOrderType, qty: number,
+) {
+    const c = PROP_FIRM_PRESET_10K.executionModel;
+    const sign = side === 'LONG' ? 1 : -1;
+    const slip = kind === 'LIMIT' ? 0 : kind === 'STOP' ? c.stopSlippageBps : c.marketSlippageBps;
+    const fill = entry * (1 + sign * slip / 10000);
+    const exit = stop * (1 - sign * c.stopSlippageBps / 10000);
+    const entryFee = qty * fill * (kind === 'LIMIT' ? c.makerFeeBps : c.takerFeeBps) / 10000;
+    const stopCosts = entryFee + qty * (exit * c.takerFeeBps / 10000 + Math.abs(fill-entry) + Math.abs(exit-stop));
+    const loss = qty * sign * (entry-stop) + stopCosts;
+    const reward = target === null ? null :
+        qty * (sign * (target-fill) - target * c.makerFeeBps / 10000) - entryFee;
+    return {fill,entryFee,stopCosts,loss,reward,ratio:reward !== null && loss > 0 ? reward/loss : null};
+}
+
+export function draftMargin(state:PropEvaluationState, mark:number, fill:number, qty:number, leverage:number, fee:number) {
+    const valid = Number.isInteger(leverage) && leverage >= 1 && leverage <= 100;
+    const open = state.openPositions.reduce((total,p)=>total + mark*p.quantityBtc/(p.leverage ?? 1),0);
+    const pending = state.workingOrders.reduce((total,o)=>{
+        const q=estimateDraftEconomics(o.limitOrStopPrice,o.stopPrice ?? 0,null,o.side,o.orderType,o.quantityBtc);
+        return total + q.fill*o.quantityBtc/(o.leverage ?? 1) + q.entryFee;
+    },0);
+    const free = Math.max(0,computeMarkEquityUsd(state,mark)-open-pending);
+    const required = valid ? fill*qty/leverage : Infinity;
+    return {free,required,allowed:valid && Number.isFinite(required) && required+fee<=free};
+}
+
 export function computeAvailableRiskAndSize(params: {
     evalState: PropEvaluationState;
     markPrice: number;
     entryPrice: number;
     stopPrice: number;
     requestedRiskPct?: number;
+    side?: SimulatorSide;
+    orderType?: SimulatorOrderType;
 }): {
     equityUsd: number;
     activeFloorUsd: number;
     remainingBufferUsd: number;
     effectiveRiskUsd: number;
     recommendedQuantityBtc: number;
+    plannedLossUsd: number;
+    reservedRiskUsd: number;
     cappedByFloor: boolean;
 } {
     const equityUsd = computeMarkEquityUsd(params.evalState, params.markPrice);
     const activeFloorUsd = activeLossFloorUsd(params.evalState);
     const remainingBufferUsd = Math.max(0, roundCents(equityUsd - activeFloorUsd));
-    const riskPct = Math.max(0.1, Math.min(5, params.requestedRiskPct ?? PROP_FIRM_PRESET_10K.defaultRiskPct));
-    const desiredRiskUsd = equityUsd * (riskPct / 100);
-    const cappedByFloor = desiredRiskUsd > remainingBufferUsd;
-    const effectiveRiskUsd = roundCents(Math.min(desiredRiskUsd, remainingBufferUsd));
-
-    const stopDist = Math.abs(params.entryPrice - params.stopPrice);
-    const feeBufferPerBtc =
-        params.entryPrice *
-        ((PROP_FIRM_PRESET_10K.executionModel.takerFeeBps * 2 + PROP_FIRM_PRESET_10K.executionModel.stopSlippageBps) /
-            10_000);
-    const perBtcRisk = stopDist + feeBufferPerBtc;
-    const recommendedQuantityBtc =
-        perBtcRisk > 0 && effectiveRiskUsd > 0 ? roundBtc(effectiveRiskUsd / perBtcRisk) : 0;
+    const pct = params.requestedRiskPct ?? PROP_FIRM_PRESET_10K.defaultRiskPct;
+    const desiredRiskUsd = Number.isFinite(pct) && pct > 0 && pct <= 5 ? equityUsd * pct / 100 : 0;
+    const costs = PROP_FIRM_PRESET_10K.executionModel;
+    const unitLoss = (entry:number,stop:number,side:SimulatorSide,kind:SimulatorOrderType) =>
+        estimateDraftEconomics(entry,stop,null,side,kind,1).loss;
+    // Mark equity already accounts for entry costs. Reserve adverse movement
+    // from the current mark, including a conservative stop execution buffer.
+    const open = params.evalState.openPositions.reduce((sum, p) => {
+        if (!p.stopPrice) return Infinity;
+        const sign = p.side === 'LONG' ? 1 : -1;
+        return sum + p.quantityBtc * Math.max(0, sign * (params.markPrice - p.stopPrice)
+            + p.stopPrice * (costs.stopSlippageBps + costs.takerFeeBps) / 10000);
+    }, 0);
+    const pending = params.evalState.workingOrders.reduce((sum, p) => p.stopPrice
+        ? sum + p.quantityBtc * Math.max(0, unitLoss(p.limitOrStopPrice, p.stopPrice, p.side, p.orderType))
+        : Infinity, 0);
+    const reservedRiskUsd = open + pending;
+    const available = Math.max(0, remainingBufferUsd - reservedRiskUsd);
+    const cappedByFloor = desiredRiskUsd > available;
+    const effectiveRiskUsd = Math.floor(Math.max(0, Math.min(desiredRiskUsd, available)) * 100) / 100;
+    const {entryPrice, stopPrice, markPrice} = params;
+    const side = params.side ?? (stopPrice < entryPrice ? 'LONG' : 'SHORT');
+    const valid = [entryPrice, stopPrice, markPrice].every(v => Number.isFinite(v) && v > 0)
+        && (side === 'LONG' ? stopPrice < entryPrice : stopPrice > entryPrice);
+    const loss = unitLoss(entryPrice, stopPrice, side, params.orderType ?? 'MARKET');
+    const steps = valid && loss > 0 ? Math.floor(effectiveRiskUsd * 10000 / loss) : 0;
+    const recommendedQuantityBtc = Number.isSafeInteger(steps) ? steps / 10000 : 0;
+    const plannedLossUsd = Math.ceil(recommendedQuantityBtc * loss * 100) / 100 || 0;
 
     return {
         equityUsd,
         activeFloorUsd,
         remainingBufferUsd,
         effectiveRiskUsd,
-        recommendedQuantityBtc,
+        plannedLossUsd, reservedRiskUsd, recommendedQuantityBtc,
         cappedByFloor,
     };
 }
@@ -585,6 +640,8 @@ export function placeSimulatorOrder(
         stopPrice?: number | null;
         targetPrice?: number | null;
         plannedRiskUsd?: number;
+        requestedRiskPct?: number;
+        leverage?: number;
         timeframe?: string;
         amtContext?: TradeAmtContext;
         timestampMs?: number;
@@ -623,6 +680,29 @@ export function placeSimulatorOrder(
         };
     }
 
+    let originalBudgetUsd: number | undefined;
+    if (params.requestedRiskPct !== undefined) {
+        const entryPrice = params.orderType === 'MARKET' ? params.marketPrice : params.limitOrStopPrice ?? 0;
+        const sizing = computeAvailableRiskAndSize({evalState, markPrice:params.marketPrice, entryPrice,
+            stopPrice:params.stopPrice ?? 0, requestedRiskPct:params.requestedRiskPct,
+            side:params.side, orderType:params.orderType});
+        const estimate = estimateDraftEconomics(entryPrice,params.stopPrice ?? 0,params.targetPrice ?? null,
+            params.side,params.orderType,params.quantityBtc);
+        const margin = draftMargin(evalState,params.marketPrice,estimate.fill,params.quantityBtc,params.leverage ?? 5,estimate.entryFee);
+        if (!margin.allowed || (estimate.reward !== null && !(estimate.reward > 0))) {
+            const error = !margin.allowed ? 'Insufficient free margin or invalid simulated leverage.' : 'Target must cover estimated fees.';
+            return {state:root,error,receipt:makeRejectedReceipt(error)};
+        }
+        originalBudgetUsd = sizing.effectiveRiskUsd;
+        const invalidTrigger = params.orderType === 'STOP' &&
+            (params.side === 'LONG' ? entryPrice <= params.marketPrice : entryPrice >= params.marketPrice);
+        if (invalidTrigger || !sizing.recommendedQuantityBtc || params.quantityBtc !== sizing.recommendedQuantityBtc ||
+            params.plannedRiskUsd !== sizing.plannedLossUsd) {
+            const error = 'Draft risk or entry changed. Review quantity, trigger and protective stop.';
+            return {state:root,error,receipt:makeRejectedReceipt(error)};
+        }
+    }
+
     const qty = roundBtc(params.quantityBtc);
     if (!Number.isFinite(qty) || qty <= 0) {
         const error = 'Order quantity must be positive.';
@@ -650,6 +730,8 @@ export function placeSimulatorOrder(
         let orderId: string;
         [curRoot, orderId] = nextId(curRoot, 'ord');
         const order: SimulatorOrder = {
+            requestedRiskPct:params.requestedRiskPct, originalBudgetUsd,
+            leverage:params.leverage ?? (params.requestedRiskPct === undefined ? 1 : 5),
             id: orderId,
             orderType: params.orderType,
             side: params.side,
@@ -707,6 +789,8 @@ export function placeSimulatorOrder(
         side: params.side,
         quantityBtc: qty,
         initialQuantityBtc: qty,
+        preserveInitialRisk:params.requestedRiskPct!==undefined,
+        leverage:params.leverage ?? (params.requestedRiskPct === undefined ? 1 : 5),
         entryPrice: fillPrice,
         stopPrice: params.stopPrice ?? null,
         targetPrice: params.targetPrice ?? null,
@@ -874,7 +958,35 @@ export function evaluateMarketPriceTick(
             isStop || isMarket
                 ? PROP_FIRM_PRESET_10K.executionModel.takerFeeBps
                 : PROP_FIRM_PRESET_10K.executionModel.makerFeeBps;
-        const baseExecPrice = isMarket ? triggerPrice : order.limitOrStopPrice;
+        const sign = order.side === 'LONG' ? 1 : -1;
+        const managed = order.requestedRiskPct !== undefined;
+        const gap = Math.max(0, sign * (triggerPrice - order.limitOrStopPrice));
+        const baseExecPrice = isMarket ? triggerPrice : order.limitOrStopPrice + (managed && isStop ? sign * gap : 0);
+        // Remove this reservation before pricing the fill. Later orders in the same
+        // tick must see either the new position or released capacity, never both.
+        workingRoot = {...workingRoot,activeEvaluation:{...workingRoot.activeEvaluation,
+            workingOrders:workingRoot.activeEvaluation.workingOrders.filter(o=>o.id!==order.id)}};
+        if (managed) {
+            const stop = order.stopPrice ?? 0;
+            const sizing = computeAvailableRiskAndSize({
+                evalState:workingRoot.activeEvaluation, markPrice:triggerPrice, entryPrice:baseExecPrice,
+                stopPrice:stop, side:order.side, orderType:order.orderType, requestedRiskPct:order.requestedRiskPct,
+            });
+            const estimate = estimateDraftEconomics(baseExecPrice,stop,order.targetPrice,order.side,order.orderType,order.quantityBtc);
+            const {fill:entry,loss} = estimate;
+            const margin = draftMargin(workingRoot.activeEvaluation,triggerPrice,entry,order.quantityBtc,order.leverage ?? 5,estimate.entryFee);
+            const cap = Math.min(order.originalBudgetUsd ?? 0,sizing.effectiveRiskUsd);
+            const invalid = sign*(triggerPrice-stop)<=0 ||
+                (order.targetPrice!==null && sign*(order.targetPrice-entry)<=0);
+            if (!margin.allowed || invalid || (estimate.reward !== null && !(estimate.reward > 0)) || !Number.isFinite(loss) || loss>cap || order.quantityBtc>sizing.recommendedQuantityBtc) {
+                const reason = !margin.allowed ? 'Insufficient free margin at trigger.' : invalid || (estimate.reward !== null && !(estimate.reward > 0)) ? 'Trigger invalidated the protective stop or target.'
+                    : 'Estimated loss exceeds the approved or remaining risk budget.';
+                const history = workingRoot.activeEvaluation.riskCancellations ?? [];
+                return {...workingRoot,activeEvaluation:{...workingRoot.activeEvaluation,
+                    riskCancellations:[...history,{orderId:order.id,timestampMs:triggerTimeMs,reason}].slice(-100)}};
+            }
+            order = {...order,plannedRiskUsd:Math.ceil(loss*100)/100};
+        }
         const fillPrice = order.side === 'LONG' ? baseExecPrice * (1 + slipFrac) : baseExecPrice * (1 - slipFrac);
         const feeUsd = roundCents(order.quantityBtc * fillPrice * (feeBps / 10_000));
         const slippageUsd = roundCents(Math.abs(fillPrice - baseExecPrice) * order.quantityBtc);
@@ -897,6 +1009,8 @@ export function evaluateMarketPriceTick(
                         side: order.side,
                         quantityBtc: order.quantityBtc,
                         initialQuantityBtc: order.quantityBtc,
+                        preserveInitialRisk:order.requestedRiskPct!==undefined,
+                        leverage:order.leverage,
                         entryPrice: fillPrice,
                         stopPrice: order.stopPrice,
                         targetPrice: order.targetPrice,
@@ -1220,7 +1334,7 @@ export function updateOpenPositionBrackets(
 
     const nextPlannedRiskUsd =
         nextStop !== null && Number.isFinite(nextStop)
-            ? roundCents(Math.abs(pos.entryPrice - nextStop) * pos.quantityBtc)
+            ? pos.preserveInitialRisk ? pos.plannedRiskUsd : roundCents(Math.abs(pos.entryPrice - nextStop) * pos.quantityBtc)
             : pos.plannedRiskUsd;
 
     if (
@@ -1288,7 +1402,8 @@ export function updateWorkingOrderLevels(
 
     const nextPlannedRiskUsd =
         nextStop !== null && Number.isFinite(nextStop)
-            ? roundCents(Math.abs(nextTrigger - nextStop) * ord.quantityBtc)
+            ? ord.requestedRiskPct === undefined ? roundCents(Math.abs(nextTrigger - nextStop) * ord.quantityBtc)
+                : Math.ceil(100*estimateDraftEconomics(nextTrigger,nextStop,nextTarget,ord.side,ord.orderType,ord.quantityBtc).loss)/100
             : ord.plannedRiskUsd;
 
     if (

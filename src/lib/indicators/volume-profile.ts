@@ -75,6 +75,8 @@ export interface DeltaProfileCalcOptions {
 export const MAX_PROFILE_ROWS = 2000;
 
 export interface DevelopingVolumeProfilePoint {
+    deltaPoc?: number | null;
+    vwap?: number | null;
     time: number;
     poc: number;
     vah: number;
@@ -215,70 +217,21 @@ export function calculateDevelopingVolumeProfile(
     const hiIdx = Math.max(loIdx, Math.min(bars.length - 1, Math.max(startIndex, endIndex)));
     if (hiIdx - loIdx < 1) return [];
 
-    let minLow = Number.POSITIVE_INFINITY;
-    let maxHigh = Number.NEGATIVE_INFINITY;
-    for (let i = loIdx; i <= hiIdx; i++) {
-        if (bars[i].low < minLow) minLow = bars[i].low;
-        if (bars[i].high > maxHigh) maxHigh = bars[i].high;
-    }
-    if (!Number.isFinite(minLow) || !Number.isFinite(maxHigh)) return [];
-
-    const { low, high, step, rowCount: safeRowCount } = resolveProfileGrid(minLow, maxHigh, rowCountOrOptions);
-    const rows: VolumeProfileRow[] = Array.from({ length: safeRowCount }, (_, index) => ({
-        low: low + step * index,
-        high: index === safeRowCount - 1 ? high : low + step * (index + 1),
-        price: low + step * (index + 0.5),
-        volume: 0,
-        upVolume: 0,
-        downVolume: 0,
-        delta: 0,
-        upShare: 0.5,
-    }));
-
-    const span = hiIdx - loIdx + 1;
-    const maxSamples = safeRowCount > 250 ? 45 : 100;
-    const sampleStride = Math.max(1, Math.ceil(span / maxSamples));
+    // Each historical grid uses only the range observable at its sample time.
+    const stride = Math.max(1, Math.ceil((hiIdx - loIdx + 1) / 100));
     const points: DevelopingVolumeProfilePoint[] = [];
-
+    let weighted = 0, volume = 0;
     for (let i = loIdx; i <= hiIdx; i++) {
-        const bar = bars[i];
-        if (Number.isFinite(bar.volume) && bar.volume > 0) {
-            const barLow = Math.max(low, Math.min(bar.low, bar.high));
-            const barHigh = Math.min(high, Math.max(bar.low, bar.high));
-            const firstRow = Math.min(safeRowCount - 1, Math.max(0, Math.floor((barLow - low) / step)));
-            const lastRow = Math.min(safeRowCount - 1, Math.max(firstRow, Math.floor((barHigh - low) / step)));
-
-            let totalWeight = 0;
-            for (let index = firstRow; index <= lastRow; index++) {
-                totalWeight += Math.max(0, Math.min(barHigh, rows[index].high) - Math.max(barLow, rows[index].low));
-            }
-            if (totalWeight <= Number.EPSILON) {
-                const typicalPrice = (bar.high + bar.low + bar.close) / 3;
-                const idx = Math.min(safeRowCount - 1, Math.max(0, Math.floor((typicalPrice - low) / step)));
-                rows[idx].volume += bar.volume;
-            } else {
-                for (let index = firstRow; index <= lastRow; index++) {
-                    const overlap = Math.max(0, Math.min(barHigh, rows[index].high) - Math.max(barLow, rows[index].low));
-                    if (overlap > 0) {
-                        rows[index].volume += bar.volume * (overlap / totalWeight);
-                    }
-                }
-            }
+        const b = bars[i];
+        if (b.volume > 0) {
+            weighted += (b.high + b.low + b.close) / 3 * b.volume;
+            volume += b.volume;
         }
-
-        if ((i - loIdx) % sampleStride === 0 || i === hiIdx) {
-            const levels = calculateVolumeProfileLevels(rows, valueAreaFraction);
-            if (levels) {
-                points.push({
-                    time: Number(bar.time),
-                    poc: levels.poc,
-                    vah: levels.vah,
-                    val: levels.val,
-                });
-            }
-        }
+        if ((i-loIdx)%stride !== 0 && i !== hiIdx) continue;
+        const rows = calculateBarApproximatedVolumeProfile(bars,loIdx,i,rowCountOrOptions);
+        const levels = calculateVolumeProfileLevels(rows,valueAreaFraction);
+        if (levels) points.push({deltaPoc:rows.some(r=>r.delta!==0)?calculateDeltaProfile(rows,levels).deltaPocPrice:null,vwap:volume?weighted/volume:null,time:Number(bars[i].time),poc:levels.poc,vah:levels.vah,val:levels.val});
     }
-
     return points;
 }
 
