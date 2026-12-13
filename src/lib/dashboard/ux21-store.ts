@@ -44,6 +44,7 @@ import {
 import type { StrategyTradeMarker } from '../strategy/backtest-runner';
 
 export type TerminalThemeMode = 'dark' | 'light';
+export type TerminalDensityMode = 'compact' | 'standard' | 'detailed';
 export type TopWorkspaceTab = 'CHART' | 'OPTIONS_3D' | 'MACRO' | 'SIMULATOR';
 export type IndicatorSettingsModalKind = 'VP' | 'DELTA' | 'TPO' | 'AVWAP' | 'POSITION' | 'SESSIONS' | null;
 export type PersistedTradingTab = 'POSITIONS' | 'ORDERS' | 'FILLS' | 'HISTORY' | 'JOURNAL';
@@ -102,6 +103,7 @@ export type VpActionRequest = RangeActionRequest;
 
 export interface Ux21StoreState {
     theme: TerminalThemeMode;
+    densityMode: TerminalDensityMode;
     topWorkspace: TopWorkspaceTab;
     ivWallsOnlyMode: boolean;
     showHistoricalIvWalls: boolean;
@@ -141,6 +143,7 @@ export interface Ux21StoreState {
 
     setTheme: (theme: TerminalThemeMode) => void;
     toggleTheme: () => void;
+    setDensityMode: (densityMode: TerminalDensityMode) => void;
     setTopWorkspace: (tab: TopWorkspaceTab) => void;
     setIvWallsOnlyMode: (enabled: boolean) => void;
     toggleIvWallsOnlyMode: () => void;
@@ -187,6 +190,7 @@ export const useUx21Store = create<Ux21StoreState>()(
     persist(
         (set) => ({
             theme: 'dark',
+            densityMode: 'standard',
             topWorkspace: 'CHART',
             ivWallsOnlyMode: false,
             showHistoricalIvWalls: false,
@@ -226,6 +230,7 @@ export const useUx21Store = create<Ux21StoreState>()(
 
             setTheme: (theme) => set({ theme }),
             toggleTheme: () => set((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' })),
+            setDensityMode: (densityMode) => set({ densityMode }),
             setTopWorkspace: (topWorkspace) => set({ topWorkspace }),
             setIvWallsOnlyMode: (ivWallsOnlyMode) => set({ ivWallsOnlyMode }),
             toggleIvWallsOnlyMode: () => set((s) => ({ ivWallsOnlyMode: !s.ivWallsOnlyMode })),
@@ -369,6 +374,7 @@ export const useUx21Store = create<Ux21StoreState>()(
             partialize: (state) => ({
                 vpRange: state.vpRange, deltaRange: state.deltaRange, tpoRange: state.tpoRange,
                 theme: state.theme,
+                densityMode: state.densityMode,
                 topWorkspace: state.topWorkspace,
                 ivWallsOnlyMode: state.ivWallsOnlyMode,
                 showHistoricalIvWalls: state.showHistoricalIvWalls,
@@ -407,6 +413,8 @@ export const useUx21Store = create<Ux21StoreState>()(
                     rawTab === 'OPTIONS_3D' || rawTab === 'MACRO' || rawTab === 'SIMULATOR' ? rawTab : 'CHART';
                 return {
                     theme: p.theme ?? 'dark',
+                    densityMode:
+                        p.densityMode === 'compact' || p.densityMode === 'detailed' ? p.densityMode : 'standard',
                     topWorkspace,
                     ivWallsOnlyMode: p.ivWallsOnlyMode ?? false,
                     showHistoricalIvWalls: p.showHistoricalIvWalls ?? false,
@@ -449,6 +457,10 @@ export const useUx21Store = create<Ux21StoreState>()(
                 return {
                     ...current,
                     ...p,
+                    densityMode:
+                        p.densityMode === 'compact' || p.densityMode === 'detailed'
+                            ? p.densityMode
+                            : current.densityMode,
                     topWorkspace: safeTopWorkspace,
                     studyLegendCollapsed: Boolean(p.studyLegendCollapsed ?? false),
                     showAoiSignals: p.showAoiSignals ?? false,

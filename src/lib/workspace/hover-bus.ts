@@ -35,3 +35,40 @@ export function subscribeHoverCell(listener: HoverListener): () => void {
         listeners.delete(listener);
     };
 }
+
+export interface OhlcHudPayload {
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    delta: number;
+    changePct: number;
+    isHovered: boolean;
+    timeSec?: number;
+    ivSummary?: string | null;
+}
+
+type OhlcListener = (payload: OhlcHudPayload | null) => void;
+const ohlcListeners = new Set<OhlcListener>();
+let currentOhlcHud: OhlcHudPayload | null = null;
+
+/**
+ * Publishes latest or hovered candle OHLC values without re-rendering CalmMarketTerminal.
+ */
+export function publishOhlcHud(payload: OhlcHudPayload | null): void {
+    currentOhlcHud = payload;
+    for (const listener of ohlcListeners) {
+        listener(payload);
+    }
+}
+
+export function getOhlcHud(): OhlcHudPayload | null {
+    return currentOhlcHud;
+}
+
+export function subscribeOhlcHud(listener: OhlcListener): () => void {
+    ohlcListeners.add(listener);
+    return () => {
+        ohlcListeners.delete(listener);
+    };
+}

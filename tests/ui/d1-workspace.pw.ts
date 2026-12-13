@@ -2,8 +2,13 @@ import { expect, test } from '@playwright/test';
 
 let cachedDemoOptions: Record<string, unknown> | null = null;
 
-async function setupIsolatedLiveTerminal(page: import('@playwright/test').Page, theme: 'dark' | 'light' = 'dark') {
+async function setupIsolatedLiveTerminal(
+    page: import('@playwright/test').Page,
+    theme: 'dark' | 'light' = 'dark',
+    initialDataMode: 'LIVE' | 'DEMO' = 'DEMO',
+) {
     await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.routeWebSocket('**/*', (ws) => ws.close());
     if (!cachedDemoOptions) {
         const demoRes = await page.request.get('/api/deribit?mode=demo');
         cachedDemoOptions = (await demoRes.json()) as Record<string, unknown>;
@@ -92,31 +97,34 @@ async function setupIsolatedLiveTerminal(page: import('@playwright/test').Page, 
         return route.continue();
     });
 
-    await page.addInitScript((selectedTheme) => {
-        localStorage.setItem(
-            'btc-terminal-ui-v1',
-            JSON.stringify({ version: 2, state: { dataMode: 'DEMO', timeframe: '1H', studyPaneOpen: false } }),
-        );
-        localStorage.setItem(
-            'btc-terminal-ux21-v1',
-            JSON.stringify({ version: 0, state: { theme: selectedTheme, topWorkspace: 'CHART' } }),
-        );
-        if (!localStorage.getItem('btc-terminal-drawings-v1')) {
+    await page.addInitScript(
+        ({ selectedTheme, mode }) => {
             localStorage.setItem(
-                'btc-terminal-drawings-v1',
-                JSON.stringify([
-                    {
-                        type: 'horizontal',
-                        id: 'd1-seed-level',
-                        points: [{ time: 1750000000, price: 67500 }],
-                        name: 'D1 Reference',
-                        locked: false,
-                        hidden: false,
-                    },
-                ]),
+                'btc-terminal-ui-v1',
+                JSON.stringify({ version: 2, state: { dataMode: mode, timeframe: '1H', studyPaneOpen: false } }),
             );
-        }
-    }, theme);
+            localStorage.setItem(
+                'btc-terminal-ux21-v1',
+                JSON.stringify({ version: 0, state: { theme: selectedTheme, topWorkspace: 'CHART' } }),
+            );
+            if (!localStorage.getItem('btc-terminal-drawings-v1')) {
+                localStorage.setItem(
+                    'btc-terminal-drawings-v1',
+                    JSON.stringify([
+                        {
+                            type: 'horizontal',
+                            id: 'd1-seed-level',
+                            points: [{ time: 1750000000, price: 67500 }],
+                            name: 'D1 Reference',
+                            locked: false,
+                            hidden: false,
+                        },
+                    ]),
+                );
+            }
+        },
+        { selectedTheme: theme, mode: initialDataMode },
+    );
 }
 
 test('D1.03 Objects control lives in left vertical toolbar without floating canvas trigger', async ({ page }) => {
@@ -178,13 +186,7 @@ test('D1.04 Net Drift and Order Flow open, close, resize in right analytical sid
     page.on('pageerror', (e) => errors.push(e.message));
 
     await page.setViewportSize({ width: 1600, height: 960 });
-    await setupIsolatedLiveTerminal(page, 'dark');
-    await page.addInitScript(() => {
-        localStorage.setItem(
-            'btc-terminal-ui-v1',
-            JSON.stringify({ version: 2, state: { dataMode: 'LIVE', timeframe: '1H', studyPaneOpen: false } }),
-        );
-    });
+    await setupIsolatedLiveTerminal(page, 'dark', 'LIVE');
     await page.goto('/');
     await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
 
@@ -245,6 +247,76 @@ test('D1.04 Net Drift and Order Flow open, close, resize in right analytical sid
     await expect(driftSidebar).toBeVisible();
     await driftSidebar.getByLabel('Close Net Drift panel').click();
     await expect(driftSidebar).toHaveCount(0);
+
+    expect(errors).toEqual([]);
+});
+
+test('D1.05 moves OHLC into top toolbar, groups settings, keeps New York clock, and avoids narrow header overlap', async ({
+    page,
+}) => {
+    test.setTimeout(90_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await setupIsolatedLiveTerminal(page, 'dark', 'LIVE');
+    await page.goto('/');
+    await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+
+    const ohlc = page.getByTestId('header-ohlc-readout');
+    await expect(ohlc).toBeVisible();
+    await expect(ohlc).toHaveAttribute('data-hovered', 'false');
+    await expect.poll(async () => (await ohlc.textContent())?.trim() ?? '').toContain('95,302.0');
+    const latestText = (await ohlc.textContent())?.trim() ?? '';
+
+    // Hover over chart to verify OHLC follows hovered candle, then exit to restore latest
+    const chartBox = (await page.locator('.tv-lightweight-charts').first().boundingBox())!;
+    await page.mouse.move(chartBox.x + chartBox.width * 0.35, chartBox.y + chartBox.height * 0.45);
+    await expect.poll(async () => ohlc.getAttribute('data-hovered')).toBe('true');
+    await expect.poll(async () => (await ohlc.textContent())?.trim() ?? '').not.toBe(latestText);
+    await page.mouse.move(10, 10);
+    await expect.poll(async () => ohlc.getAttribute('data-hovered')).toBe('false');
+    await expect.poll(async () => (await ohlc.textContent())?.trim() ?? '').toBe(latestText);
+
+    // Verify grouped chart settings + density toggle updates html[data-density]
+    await page.getByTestId('header-chart-settings-btn').click();
+    await expect(page.getByTestId('header-chart-settings-popover')).toBeVisible();
+    await page.getByTestId('density-option-compact').click();
+    await expect(page.locator('html')).toHaveAttribute('data-density', 'compact');
+    await page.keyboard.press('Escape');
+
+    // Check zero header collisions across 1366x768 and 390x844
+    const checkNoOverlap = async () => {
+        const header = page.getByTestId('terminal-header');
+        const items = [
+            page.getByTestId('venue-switch-perp'),
+            page.getByTestId('header-spot-price'),
+            page.getByTestId('header-ohlc-readout'),
+            page.getByTestId('new-york-clock'),
+            header.getByRole('button', { name: 'Layout' }),
+        ];
+        const boxes: Array<{ x: number; y: number; width: number; height: number }> = [];
+        for (const loc of items) {
+            await expect(loc).toBeVisible();
+            boxes.push((await loc.boundingBox())!);
+        }
+        for (let i = 0; i < boxes.length; i++) {
+            for (let j = i + 1; j < boxes.length; j++) {
+                const a = boxes[i],
+                    b = boxes[j];
+                const overlaps =
+                    a.x < b.x + b.width - 1 &&
+                    a.x + a.width > b.x + 1 &&
+                    a.y < b.y + b.height - 1 &&
+                    a.y + a.height > b.y + 1;
+                expect(overlaps).toBe(false);
+            }
+        }
+    };
+
+    await checkNoOverlap();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await checkNoOverlap();
 
     expect(errors).toEqual([]);
 });

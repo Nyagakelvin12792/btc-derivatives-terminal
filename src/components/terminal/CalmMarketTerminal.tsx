@@ -2,6 +2,7 @@
 import {orderPin,savePin} from '../../lib/options/wall-plans';
 import OptionsLab from './OptionsLab';
 import LayoutFile from './LayoutFile';
+import HeaderOhlcReadout from './HeaderOhlcReadout';
 
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -369,6 +370,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
     const {
         theme,
         toggleTheme,
+        densityMode,
+        setDensityMode,
         topWorkspace,
         setTopWorkspace,
         ivWallsOnlyMode,
@@ -414,6 +417,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         useShallow((s) => ({
             theme: s.theme,
             toggleTheme: s.toggleTheme,
+            densityMode: s.densityMode,
+            setDensityMode: s.setDensityMode,
             topWorkspace: s.topWorkspace,
             setTopWorkspace: s.setTopWorkspace,
             ivWallsOnlyMode: s.ivWallsOnlyMode,
@@ -460,8 +465,9 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
     useEffect(() => {
         if (typeof document !== 'undefined') {
             document.documentElement.dataset.theme = theme;
+            document.documentElement.dataset.density = densityMode;
         }
-    }, [theme]);
+    }, [theme, densityMode]);
     const marketFeed = useBinanceMarketFeed(BINANCE_INTERVALS[timeframe], dataMode === 'LIVE' && !replayActive, marketVenue);
     const venueQuote = useVenueLastPrice(marketVenue, dataMode === 'LIVE' && !replayActive);
     const liquidityFeed = useBinanceLiquidityHeatmap(dataMode === 'LIVE', {
@@ -1064,9 +1070,12 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                     className="flex h-full w-full flex-col overflow-hidden font-sans"
                 >
                 {/* Clean Header Bar */}
-                <header className="flex h-12 shrink-0 items-center justify-between gap-1.5 sm:gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 sm:px-3">
-                    {/* Left: Brand + Venue + Live/Replay Price */}
-                    <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+                <header
+                    data-testid="terminal-header"
+                    className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 sm:px-3 py-1"
+                >
+                    {/* Left: Brand + Venue + Live/Replay Price + Top-Toolbar OHLC */}
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
                         <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--gold)]/15 text-[var(--gold)] border border-[var(--gold)]/35">
                             <BrandBtcMark className="size-4" />
                         </div>
@@ -1093,18 +1102,19 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                 </button>
                             ))}
                         </div>
-                        <span className="truncate whitespace-nowrap font-mono text-[13px] font-semibold tabular-nums sm:text-base">
+                        <span data-testid="header-spot-price" className="truncate whitespace-nowrap font-mono text-[13px] font-semibold tabular-nums sm:text-base">
                             {displayedSpot.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
                         </span>
                         <span className={cn('hidden whitespace-nowrap font-mono text-[12px] font-semibold tabular-nums sm:inline', changePct === undefined ? 'text-[var(--text-secondary)]' : changePct >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]')}>
                             {changePct === undefined ? '—' : `${changePct >= 0 ? '+' : ''}${changePct.toFixed(2)}%`}
                         </span>
+                        <HeaderOhlcReadout />
                     </div>
 
-                    <NewYorkClock />
-                    <LayoutFile />
-                    {/* Right: Grouped Workspace Switcher, Sim Trade, Theme & Command Search */}
-                    <div className="flex shrink-0 items-center gap-2">
+                    {/* Right: New York Clock + Layout + Grouped Workspaces, Sim Trade, Appearance & Chart Settings */}
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 ml-auto">
+                        <NewYorkClock />
+                        <LayoutFile />
                         <Popover.Root open={workspaceMenuOpen} onOpenChange={setWorkspaceMenuOpen}>
                             <Popover.Trigger asChild>
                                 <button
@@ -1279,6 +1289,72 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                         >
                             <span>Sim Trade</span>
                         </button>
+
+                        <Popover.Root>
+                            <Popover.Trigger asChild>
+                                <button
+                                    type="button"
+                                    data-testid="header-chart-settings-btn"
+                                    aria-label="Chart settings and display density"
+                                    title="Chart appearance, density & scale settings"
+                                    className="flex size-8 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                                >
+                                    <Settings className="size-3.5" aria-hidden="true" />
+                                </button>
+                            </Popover.Trigger>
+                            <Popover.Portal>
+                                <Popover.Content
+                                    align="end"
+                                    sideOffset={6}
+                                    data-testid="header-chart-settings-popover"
+                                    className="z-[80] w-64 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 font-sans text-[13px] shadow-2xl space-y-2.5"
+                                >
+                                    <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-1.5">
+                                        <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                                            Chart &amp; Display Settings
+                                        </span>
+                                    </div>
+                                    <div>
+                                        <div className="mb-1 text-[11px] font-medium text-[var(--text-secondary)]">
+                                            Interface Density
+                                        </div>
+                                        <div className="grid grid-cols-3 gap-1" role="group" aria-label="Interface density">
+                                            {(['compact', 'standard', 'detailed'] as const).map((mode) => (
+                                                <button
+                                                    key={mode}
+                                                    type="button"
+                                                    data-testid={`density-option-${mode}`}
+                                                    aria-pressed={densityMode === mode}
+                                                    onClick={() => setDensityMode(mode)}
+                                                    className={cn(
+                                                        'rounded px-2 py-1 text-[11px] font-medium capitalize border transition-colors cursor-pointer',
+                                                        densityMode === mode
+                                                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                                                    )}
+                                                >
+                                                    {mode}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div className="space-y-1 border-t border-[var(--border-subtle)] pt-2">
+                                        <LayerToggle
+                                            label="Countdown to bar close"
+                                            checked={showBarCloseCountdown}
+                                            onCheckedChange={() => setShowBarCloseCountdown(!showBarCloseCountdown)}
+                                        />
+                                        <LayerToggle
+                                            label="Fit Scale to Candles Only"
+                                            checked={priceScaleFit === 'CANDLE_FIT'}
+                                            onCheckedChange={() =>
+                                                setPriceScaleFit((prev) => (prev === 'CANDLE_FIT' ? 'INCLUDE_WALLS' : 'CANDLE_FIT'))
+                                            }
+                                        />
+                                    </div>
+                                </Popover.Content>
+                            </Popover.Portal>
+                        </Popover.Root>
 
                         <button
                             type="button"

@@ -56,6 +56,7 @@ import {
     savePersistedChartScale,
 } from '../../lib/chart-coordination/chart-scale-persistence';
 import { Copy, Eye, EyeOff, Lock, Move, Settings, Trash2, TrendingUp, Type as TypeIcon, Undo2, Unlock, X } from 'lucide-react';
+import { publishOhlcHud } from '../../lib/workspace/hover-bus';
 import type { TerrainDataContractV2 } from '../../lib/terrain/types';
 import {auctionWindow,sessions as auctionSessions} from '../../lib/indicators/auction-window';
 import DriftWindow from './DriftWindow';
@@ -502,11 +503,7 @@ export default function MarketStructureChart({
     const vpHandlesBoxRef = useRef<HTMLDivElement | null>(null);
     const deltaHandlesBoxRef = useRef<HTMLDivElement | null>(null);
     const tpoHandlesBoxRef = useRef<HTMLDivElement | null>(null);
-    const ohlcOpenRef = useRef<HTMLElement | null>(null);
-    const ohlcHighRef = useRef<HTMLElement | null>(null);
-    const ohlcLowRef = useRef<HTMLElement | null>(null);
-    const ohlcCloseRef = useRef<HTMLElement | null>(null);
-    const ohlcDeltaRef = useRef<HTMLSpanElement | null>(null);
+    const ivOhlcSummaryRef = useRef<string | null>(null);
     const crosshairHoveringRef = useRef<boolean>(false);
     const imperativeRafRef = useRef<number | null>(null);
     const wheelSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1493,22 +1490,36 @@ export default function MarketStructureChart({
             .slice(0, 2);
     }, [callWall, data.confluenceLevels, dataMode, gammaFlip, putWall, spot]);
     const latestBar = bars.at(-1) ?? null;
-    const writeOhlcPill = useCallback((bar: DemoMarketBar) => {
-        if (ohlcOpenRef.current) ohlcOpenRef.current.textContent = bar.open.toFixed(1);
-        if (ohlcHighRef.current) ohlcHighRef.current.textContent = bar.high.toFixed(1);
-        if (ohlcLowRef.current) ohlcLowRef.current.textContent = bar.low.toFixed(1);
-        if (ohlcCloseRef.current) ohlcCloseRef.current.textContent = bar.close.toFixed(1);
-        if (ohlcDeltaRef.current) {
-            const diff = bar.close - bar.open;
-            ohlcDeltaRef.current.textContent = `${diff >= 0 ? '+' : ''}${diff.toFixed(1)}`;
-            ohlcDeltaRef.current.className = diff >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]';
-        }
+    ivOhlcSummaryRef.current =
+        ivWallsOnlyMode || showHistoricalIvWalls
+            ? `IV C $${Math.round(ivWallSnapshot.callIvWall).toLocaleString()} · P $${Math.round(ivWallSnapshot.putIvWall).toLocaleString()}${
+                  ivHistory && (ivHistory.reactions.observedTests ?? 0) > 0
+                      ? ` · ${ivHistory.reactions.observedHoldRatePct?.toFixed(0)}% observed holds (${ivHistory.reactions.observedTests})`
+                      : ivHistory?.dvolCorridor && ivHistory.dvolCorridor.length > 0
+                        ? ` · DVOL ${ivHistory.dvolCorridor[ivHistory.dvolCorridor.length - 1].dvolPct.toFixed(0)}%`
+                        : ''
+              }`
+            : null;
+    const writeOhlcPill = useCallback((bar: DemoMarketBar, isHovered = false) => {
+        const diff = bar.close - bar.open;
+        const changePct = bar.open > 0 ? (diff / bar.open) * 100 : 0;
+        publishOhlcHud({
+            open: bar.open,
+            high: bar.high,
+            low: bar.low,
+            close: bar.close,
+            delta: diff,
+            changePct,
+            isHovered,
+            timeSec: Number(bar.time),
+            ivSummary: ivOhlcSummaryRef.current,
+        });
     }, []);
     useEffect(() => {
         if (latestBar && !crosshairHoveringRef.current) {
-            writeOhlcPill(latestBar);
+            writeOhlcPill(latestBar, false);
         }
-    }, [latestBar, writeOhlcPill]);
+    }, [latestBar, writeOhlcPill, ivWallsOnlyMode, showHistoricalIvWalls, ivWallSnapshot.callIvWall, ivWallSnapshot.putIvWall]);
     const lastCvd = useCapturedCvdInPane
         ? trueFlowSnapshot?.cvdSegments.at(-1)?.finalCumulativeDeltaNotionalUsd ?? 0
         : cvdBars.findLast(isCvdBar)?.close ?? 0;
@@ -1862,7 +1873,7 @@ export default function MarketStructureChart({
             const activeBar = point ?? barsRef.current.at(-1) ?? null;
 
             if (activeBar) {
-                writeOhlcPill(activeBar);
+                writeOhlcPill(activeBar, Boolean(param.time && point));
             }
 
             let nextPrice: number | null = point?.close ?? null;
@@ -4751,6 +4762,11 @@ export default function MarketStructureChart({
                     }}
                     className="absolute inset-0"
                     onPointerDown={handleBlankChartPointerDown}
+                    onPointerLeave={() => {
+                        crosshairHoveringRef.current = false;
+                        const tail = barsRef.current.at(-1);
+                        if (tail) writeOhlcPill(tail, false);
+                    }}
                 />
                 {extraProfiles.map(({x,begin,finish,rows,levels,trail,vp,dp,tp,tpo,composite,summary})=>{
                     const common={chartRef:priceChartRef,priceSeriesRef,bars,theme};
@@ -4989,26 +5005,6 @@ export default function MarketStructureChart({
                         <span>Loading {timeframe}…</span>
                     </div>
                 )}
-                {latestBar && <div className="pointer-events-none absolute left-3 top-2 z-40 flex max-w-[54%] items-center gap-2 overflow-hidden whitespace-nowrap rounded bg-[var(--bg-canvas)]/90 border border-[var(--border-subtle)] px-2.5 py-1 font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
-                    <span>O <b ref={ohlcOpenRef} className="text-[var(--text-primary)]" /></span>
-                    <span>H <b ref={ohlcHighRef} className="text-[var(--bull)]" /></span>
-                    <span>L <b ref={ohlcLowRef} className="text-[var(--bear)]" /></span>
-                    <span>C <b ref={ohlcCloseRef} className="text-sky-400" /></span>
-                    <span ref={ohlcDeltaRef} />
-                    {(ivWallsOnlyMode || showHistoricalIvWalls) && (
-                        <span
-                            data-testid="iv-walls-ohlc-summary"
-                            className="ml-2 pl-2 border-l border-[var(--border-subtle)] text-[var(--gold)]"
-                        >
-                            IV C ${Math.round(ivWallSnapshot.callIvWall).toLocaleString()} · P ${Math.round(ivWallSnapshot.putIvWall).toLocaleString()}
-                            {ivHistory && (ivHistory.reactions.observedTests ?? 0) > 0
-                                ? ` · ${ivHistory.reactions.observedHoldRatePct?.toFixed(0)}% observed holds (${ivHistory.reactions.observedTests})`
-                                : ivHistory?.dvolCorridor && ivHistory.dvolCorridor.length > 0
-                                  ? ` · DVOL ${ivHistory.dvolCorridor[ivHistory.dvolCorridor.length - 1].dvolPct.toFixed(0)}%`
-                                  : ''}
-                        </span>
-                    )}
-                </div>}
 
                 {!hideChartTools && (
                 <ChartStudyLegend
