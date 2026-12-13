@@ -113,6 +113,7 @@ export interface Ux21StoreState {
     jevDrawerOpen: boolean;
     riskDrawerOpen: boolean;
     studyLegendCollapsed: boolean;
+    objectsManagerOpen: boolean;
     activeSettingsModal: IndicatorSettingsModalKind;
     vpSettings: VolumeProfileSettings;
     vpRange: CoordinateRange | null;
@@ -161,6 +162,8 @@ export interface Ux21StoreState {
     setChartToolsHidden: (hidden: boolean, snapshot?: HiddenToolsSnapshot | null) => void;
     setStudyLegendCollapsed: (collapsed: boolean) => void;
     toggleStudyLegendCollapsed: () => void;
+    setObjectsManagerOpen: (open: boolean) => void;
+    toggleObjectsManagerOpen: () => void;
     setActiveSettingsModal: (kind: IndicatorSettingsModalKind) => void;
     setVpSettings: (next: VolumeProfileSettings) => void;
     setVpRange: (range: CoordinateRangeUpdater) => void;
@@ -195,6 +198,7 @@ export const useUx21Store = create<Ux21StoreState>()(
             jevDrawerOpen: false,
             riskDrawerOpen: false,
             studyLegendCollapsed: false,
+            objectsManagerOpen: false,
             activeSettingsModal: null,
             vpSettings: loadPersistedVolumeProfileSettings(),
             vpRange: null,
@@ -272,6 +276,8 @@ export const useUx21Store = create<Ux21StoreState>()(
                 })),
             setStudyLegendCollapsed: (studyLegendCollapsed) => set({ studyLegendCollapsed }),
             toggleStudyLegendCollapsed: () => set((s) => ({ studyLegendCollapsed: !s.studyLegendCollapsed })),
+            setObjectsManagerOpen: (objectsManagerOpen) => set({ objectsManagerOpen }),
+            toggleObjectsManagerOpen: () => set((s) => ({ objectsManagerOpen: !s.objectsManagerOpen })),
             setActiveSettingsModal: (activeSettingsModal) => set({ activeSettingsModal }),
             setVpSettings: (vpSettings) => {
                 savePersistedVolumeProfileSettings(vpSettings);

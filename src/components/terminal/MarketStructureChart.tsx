@@ -55,7 +55,7 @@ import {
     loadPersistedChartScale,
     savePersistedChartScale,
 } from '../../lib/chart-coordination/chart-scale-persistence';
-import { Copy, Eye, EyeOff, Lock, Move, Settings, Trash2, Type as TypeIcon, Undo2, Unlock } from 'lucide-react';
+import { Copy, Eye, EyeOff, Lock, Move, Settings, Trash2, Type as TypeIcon, Undo2, Unlock, X } from 'lucide-react';
 import type { TerrainDataContractV2 } from '../../lib/terrain/types';
 import {auctionWindow,sessions as auctionSessions} from '../../lib/indicators/auction-window';
 import DriftWindow from './DriftWindow';
@@ -666,6 +666,8 @@ export default function MarketStructureChart({
         setAmtDeltaSettings,
         setSavedRiskPosition,
         setActiveSettingsModal,
+        objectsManagerOpen,
+        setObjectsManagerOpen,
     } = useUx21Store(
         useShallow((s) => ({
             theme: s.theme,
@@ -699,6 +701,8 @@ export default function MarketStructureChart({
             setAmtDeltaSettings: s.setAmtDeltaSettings,
             setSavedRiskPosition: s.setSavedRiskPosition,
             setActiveSettingsModal: s.setActiveSettingsModal,
+            objectsManagerOpen: s.objectsManagerOpen,
+            setObjectsManagerOpen: s.setObjectsManagerOpen,
         })),
     );
     const range = storeVpRange;
@@ -4765,10 +4769,33 @@ export default function MarketStructureChart({
                 {floating&&<DriftWindow prices={plotPrices} venue={getVenueDisplayLabel(marketVenue)} light={theme==='light'}
                     style={studySettings.style} change={patch=>handleUpdateStudySettings({...studySettings,style:{...studySettings.style,...patch}})}
                     time={sharedCrosshairTimeSec} hover={handleHoverTimeFromLowerPane} bounds={visibleTimeBounds} data={netDrift} unavailable={replayActive?'Historical options unavailable in replay':dataMode!=='LIVE'?'Switch to Live to see Deribit trades':netDriftLoading&&!netDrift?'Loading Deribit trades…':''} onClose={()=>setFloating(false)} onDock={()=>{maximize(null);setActiveOrderFlowStudy('NET_DRIFT');setStudyPaneOpen(true);setFloating(false)}}/>}
-                {anchorsReady && !hideChartTools && <details className="absolute bottom-9 left-2 z-40 open:top-1 open:bottom-auto open:max-h-[95%] open:overflow-auto rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2 text-xs text-[var(--text-primary)] shadow-xl">
-                    <summary className="cursor-pointer">Objects</summary>
-                    <div className="max-h-[60vh] w-96 max-w-[85vw] overflow-auto space-y-2 pt-2">
-                        <p className="text-[var(--text-secondary)]">Add a study, then click a candle to anchor it. Settings apply to one copy. Link moves two anchors together. JEV includes this study in level analysis.</p>
+                {anchorsReady && !hideChartTools && objectsManagerOpen && (
+                    <aside
+                        id="objects-manager-panel"
+                        data-testid="objects-manager-panel"
+                        role="dialog"
+                        aria-label="Objects"
+                        onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                setObjectsManagerOpen(false);
+                            }
+                        }}
+                        className="absolute left-2 top-2 z-[45] flex max-h-[88%] w-[min(396px,calc(100vw-60px))] flex-col overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)] shadow-2xl"
+                    >
+                        <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-3 py-2">
+                            <span className="font-semibold tracking-tight text-[var(--text-primary)]">Objects &amp; Layout</span>
+                            <button
+                                type="button"
+                                aria-label="Close Objects"
+                                onClick={() => setObjectsManagerOpen(false)}
+                                className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                            >
+                                <X className="size-3.5" aria-hidden="true" />
+                            </button>
+                        </div>
+                        <div className="flex-1 overflow-auto p-2.5 space-y-2">
+                            <p className="text-[var(--text-secondary)]">Add a study, then click a candle to anchor it. Settings apply to one copy. Link moves two anchors together. JEV includes this study in level analysis.</p>
                         <details><summary className="cursor-pointer font-semibold text-[var(--accent)]">Chart layout and stacked panels</summary>
                         <div className="flex flex-wrap gap-2 border-b border-slate-700 pb-2">
                             <input placeholder="Template name" className="w-24" value={templateName} onChange={e=>setTemplateName(e.target.value)}/>
@@ -4796,10 +4823,10 @@ export default function MarketStructureChart({
                         </details>
                         <label>Filter objects <select aria-label="Filter by timeframe" value={filterTf} onChange={e=>setFilterTf(e.target.value)}><option value="">All</option>{Object.keys(TIMEFRAME_SECONDS).map(t=><option key={t}>{t}</option>)}</select></label>
                         <div className="font-semibold">Add to chart</div>
-                        <button className="block font-semibold text-[var(--accent)]" onClick={e=>{const id=crypto.randomUUID();setPickAnchor(id);e.currentTarget.closest('details')?.removeAttribute('open');}}>+ Anchored VWAP · current settings</button>
-                        <button onClick={e=>{setPickAnchor('center:'+crypto.randomUUID());e.currentTarget.closest('details')?.removeAttribute('open');}}>+ Anchored VWAP · center line</button>
-                        <button className="block" onClick={e=>{setPickAnchor('vp:'+crypto.randomUUID());e.currentTarget.closest('details')?.removeAttribute('open');}}>+ Volume Profile · bar estimate</button>
-                        {['delta','tpo','cvd'].map(k=><button key={k} className="block" onClick={e=>{setPickAnchor(k+':'+crypto.randomUUID());e.currentTarget.closest('details')?.removeAttribute('open');}}>+ {k==='delta'?'Delta Profile · bar estimate':k==='cvd'?'Anchored CVD · CVD pane':'TPO · bar estimate'}</button>)}
+                        <button className="block font-semibold text-[var(--accent)]" onClick={()=>{const id=crypto.randomUUID();setPickAnchor(id);setObjectsManagerOpen(false);}}>+ Anchored VWAP · current settings</button>
+                        <button onClick={()=>{setPickAnchor('center:'+crypto.randomUUID());setObjectsManagerOpen(false);}}>+ Anchored VWAP · center line</button>
+                        <button className="block" onClick={()=>{setPickAnchor('vp:'+crypto.randomUUID());setObjectsManagerOpen(false);}}>+ Volume Profile · bar estimate</button>
+                        {['delta','tpo','cvd'].map(k=><button key={k} className="block" onClick={()=>{setPickAnchor(k+':'+crypto.randomUUID());setObjectsManagerOpen(false);}}>+ {k==='delta'?'Delta Profile · bar estimate':k==='cvd'?'Anchored CVD · CVD pane':'TPO · bar estimate'}</button>)}
                         <div className="flex flex-wrap gap-2 text-sky-300">
                         <button onClick={()=>showFavorites(!favorites)}>{favorites?'Show all':'Favorites'}</button>
                         <button onClick={()=>copyStudies(selectedCopies())}>Copy selected</button>
@@ -4867,7 +4894,7 @@ export default function MarketStructureChart({
                                 <span className="col-span-3">{label} · {new Date(x.time*1000).toISOString().slice(0,16)} UTC {x.end?'to '+new Date(x.end*1000).toISOString().slice(0,16):'· developing'}</span>
                                 <button disabled={x.locked} title="Click then pick a candle, or drag here onto the main chart. Ctrl or Command drag copies the group."
                                     draggable onDragStart={e=>{e.dataTransfer.setData('application/x-study',JSON.stringify({id:x.id,copy:e.ctrlKey||e.metaKey}));e.dataTransfer.effectAllowed='copyMove'}}
-                                    onClick={e=>{setPickAnchor(x.id);e.currentTarget.closest('details')?.removeAttribute('open');}}>Move</button>
+                                    onClick={()=>{setPickAnchor(x.id);setObjectsManagerOpen(false);}}>Move</button>
                                 <button onClick={()=>updateExtra(x.id,{hidden:!x.hidden})}>{x.hidden?'Show':'Hide'}</button>
                                 <button disabled={x.locked} onClick={()=>updateExtra(x.id,{deleted:true})}>Remove</button>
                                 {x.group&&<button onClick={()=>{
@@ -4881,8 +4908,8 @@ export default function MarketStructureChart({
                                 }}>Link {x.profile?'VWAP':'profile'}</button>
                                 {x.group&&<button disabled={x.locked} onClick={()=>updateExtra(x.id,{group:undefined})}>Unlink</button>}
                                 {x.profile&&<>
-                                    <button disabled={x.locked} onClick={e=>{setPickAnchor('split:'+x.id);e.currentTarget.closest('details')?.removeAttribute('open')}}>Split copies</button>
-                                    <button disabled={x.locked} onClick={e=>{setPickAnchor('end:'+x.id);e.currentTarget.closest('details')?.removeAttribute('open')}}>Set end</button>
+                                    <button disabled={x.locked} onClick={()=>{setPickAnchor('split:'+x.id);setObjectsManagerOpen(false);}}>Split copies</button>
+                                    <button disabled={x.locked} onClick={()=>{setPickAnchor('end:'+x.id);setObjectsManagerOpen(false);}}>Set end</button>
                                     <button disabled={x.locked} onClick={()=>updateExtra(x.id,{end:undefined})}>Extend live</button>
                                     {x.kind!=='tpo'&&<button disabled={x.locked} onClick={()=>updateExtra(x.id,{trail:!x.trail})}>{x.trail?'Static levels':'Developing trail'}</button>}
                                 </>}
@@ -4939,7 +4966,8 @@ export default function MarketStructureChart({
                             </div>)}
                         </div>})}
                     </div>
-                </details>}
+                </aside>
+                )}
                 {pickAnchor && <div className="absolute inset-0 z-50 cursor-crosshair" onClick={e=>{const t=anchorAt(e.clientX);if(t)saveExtra(pickAnchor,t);}}>
                     <button className="rounded bg-slate-900 p-2 text-xs text-white" onClick={e=>{e.stopPropagation();setPickAnchor(null);}}>Select an anchor candle · Cancel</button>
                 </div>}

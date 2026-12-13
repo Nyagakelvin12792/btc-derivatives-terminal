@@ -408,6 +408,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         chartToolsHidden,
         hiddenToolsSnapshot,
         setChartToolsHidden,
+        objectsManagerOpen,
+        toggleObjectsManagerOpen,
     } = useUx21Store(
         useShallow((s) => ({
             theme: s.theme,
@@ -451,6 +453,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             chartToolsHidden: s.chartToolsHidden,
             hiddenToolsSnapshot: s.hiddenToolsSnapshot,
             setChartToolsHidden: s.setChartToolsHidden,
+            objectsManagerOpen: s.objectsManagerOpen,
+            toggleObjectsManagerOpen: s.toggleObjectsManagerOpen,
         })),
     );
     useEffect(() => {
@@ -1604,6 +1608,21 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                             )}
                                         >
                                             {chartToolsHidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            data-testid="left-rail-objects-btn"
+                                            aria-label="Objects"
+                                            aria-expanded={objectsManagerOpen}
+                                            aria-controls="objects-manager-panel"
+                                            title="Objects & layout manager (studies, drawings, templates)"
+                                            onClick={toggleObjectsManagerOpen}
+                                            className={cn(
+                                                'flex size-8 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer',
+                                                objectsManagerOpen && 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]/40',
+                                            )}
+                                        >
+                                            <LayersStackIcon className="size-3.5" aria-hidden="true" />
                                         </button>
                                         <div className="my-1 h-px w-6 shrink-0 bg-[var(--border-subtle)]" />
                                         <button

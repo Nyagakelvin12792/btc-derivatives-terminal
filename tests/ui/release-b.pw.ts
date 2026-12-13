@@ -22,8 +22,8 @@ test('multiple studies, comparison grid and saved panes', async ({ page }) => {
     await drift.getByRole('button', { name: 'Dock below' }).click();
     await expect(drift).toHaveCount(0);
     await expect(page.getByTestId('net-drift-panel').first()).toBeVisible();
-    const menu = page.locator('summary').filter({ hasText: 'Objects' });
-    const box = menu.locator('..');
+    const menu = page.getByTestId('left-rail-objects-btn');
+    const box = page.getByTestId('objects-manager-panel');
     const click = (name: string) => box.getByRole('button', { name, exact: true }).click();
     for (const [i, label] of [
         'Anchored VWAP',
@@ -89,8 +89,8 @@ test('linked copies move and undo as one operation', async ({ page }) => {
         localStorage.setItem('btc-terminal-ui-v1', JSON.stringify({ version: 2, state: { dataMode: 'DEMO' } })),
     );
     await page.goto('/');
-    const menu = page.locator('summary').filter({ hasText: 'Objects' });
-    const box = menu.locator('..');
+    const menu = page.getByTestId('left-rail-objects-btn');
+    const box = page.getByTestId('objects-manager-panel');
     const click = (name: string) => box.getByRole('button', { name, exact: true }).first().click();
     const read = () =>
         page.evaluate(
@@ -148,8 +148,8 @@ test('cross-chart drawing copies survive reload and replay entry', async ({ page
             );
     });
     await page.goto('/');
-    const menu = page.locator('summary').filter({ hasText: 'Objects' });
-    const box = menu.locator('..');
+    const menu = page.getByTestId('left-rail-objects-btn');
+    const box = page.getByTestId('objects-manager-panel');
     await menu.click();
     await box.getByText('Chart layout and stacked panels').click();
     await box.getByRole('button', { name: '2 charts', exact: true }).click();
@@ -213,8 +213,8 @@ test('mixed intervals, swing pairs, linked paste, pan and pane drag survive relo
         localStorage.setItem('btc-terminal-ui-v1', JSON.stringify({ version: 2, state: { dataMode: 'DEMO' } })),
     );
     await page.goto('/');
-    const menu = page.locator('summary').filter({ hasText: 'Objects' });
-    const box = menu.locator('..');
+    const menu = page.getByTestId('left-rail-objects-btn');
+    const box = page.getByTestId('objects-manager-panel');
     const click = (name: string) => box.getByRole('button', { name, exact: true }).first().click();
     const read = () => page.evaluate(() => JSON.parse(localStorage.getItem('btc-extra-anchors-v1') || '[]'));
     await page.getByRole('button', { name: '15m', exact: true }).first().click();
@@ -294,7 +294,7 @@ test('a private layout file restores linked studies in a second browser context'
             });
             await p.goto('/');
         }
-        const menu = page.locator('summary').filter({ hasText: 'Objects' });
+        const menu = page.getByTestId('left-rail-objects-btn');
         await menu.click();
         await page.getByText(/Swing anchors ·/).click();
         await page.getByText(/\+ Swing high/).click();
