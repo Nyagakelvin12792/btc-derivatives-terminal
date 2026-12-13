@@ -1,3 +1,4 @@
+import { syncCrosshair } from '../../lib/chart-coordination/sync-crosshair';
 import { useMemo } from 'react';
 import { useBinanceMarketFeed } from '../../lib/binance/use-market-feed';
 import { createDemoMarketBars } from '../../lib/ui/market-fixtures';
@@ -300,7 +301,7 @@ export default function ComparisonChart({
     useEffect(() => {
         const { chart, candles } = state.current!;
         const b = linkCursor && cursor ? bars.findLast((x) => x.time <= cursor && cursor < x.time + step) : null;
-        if (b) chart.setCrosshairPosition(b.close, b.time as UTCTimestamp, candles);
+        if (b) syncCrosshair(chart, b.close, b.time as UTCTimestamp, candles);
         else chart.clearCrosshairPosition();
     }, [cursor, bars, linkCursor, step]);
     useEffect(() => {
