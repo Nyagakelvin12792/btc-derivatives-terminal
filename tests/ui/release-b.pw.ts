@@ -14,7 +14,8 @@ test('multiple studies, comparison grid and saved panes', async ({ page }) => {
         localStorage.setItem('btc-terminal-ui-v1', JSON.stringify({ version: 2, state: { dataMode: 'DEMO' } })),
     );
     await page.goto('/');
-    await page.getByText('Net Drift ▾', { exact: true }).click();
+    await page.getByTestId('right-rail-net-drift-btn').click();
+    await page.getByTestId('right-sidebar-net-drift-floating-btn').click();
     const drift = page.getByLabel('Floating Net Drift', { exact: true });
     await expect(drift.getByText(/Switch to Live/)).toBeVisible();
     await drift.getByRole('button', { name: 'Expand' }).click();

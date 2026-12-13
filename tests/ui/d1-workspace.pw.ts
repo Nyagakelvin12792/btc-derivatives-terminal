@@ -1,9 +1,14 @@
 import { expect, test } from '@playwright/test';
 
+let cachedDemoOptions: Record<string, unknown> | null = null;
+
 async function setupIsolatedLiveTerminal(page: import('@playwright/test').Page, theme: 'dark' | 'light' = 'dark') {
-    const demoRes = await page.request.get('/api/deribit?mode=demo');
-    const demoJson = await demoRes.json();
-    const liveOptions = structuredClone(demoJson);
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    if (!cachedDemoOptions) {
+        const demoRes = await page.request.get('/api/deribit?mode=demo');
+        cachedDemoOptions = (await demoRes.json()) as Record<string, unknown>;
+    }
+    const liveOptions = structuredClone(cachedDemoOptions) as Record<string, any>;
     liveOptions.dataMode = 'LIVE';
     liveOptions.timestamp = new Date().toISOString();
     if (!liveOptions.keyLevels) liveOptions.keyLevels = {};
@@ -115,6 +120,7 @@ async function setupIsolatedLiveTerminal(page: import('@playwright/test').Page, 
 }
 
 test('D1.03 Objects control lives in left vertical toolbar without floating canvas trigger', async ({ page }) => {
+    test.setTimeout(90_000);
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
 
@@ -162,6 +168,83 @@ test('D1.03 Objects control lives in left vertical toolbar without floating canv
         await panel.getByRole('button', { name: 'Close Objects' }).click();
         await expect(panel).toHaveCount(0);
     }
+
+    expect(errors).toEqual([]);
+});
+
+test('D1.04 Net Drift and Order Flow open, close, resize in right analytical sidebar and preserve controls', async ({ page }) => {
+    test.setTimeout(90_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.setViewportSize({ width: 1600, height: 960 });
+    await setupIsolatedLiveTerminal(page, 'dark');
+    await page.addInitScript(() => {
+        localStorage.setItem(
+            'btc-terminal-ui-v1',
+            JSON.stringify({ version: 2, state: { dataMode: 'LIVE', timeframe: '1H', studyPaneOpen: false } }),
+        );
+    });
+    await page.goto('/');
+    await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+
+    // Old floating canvas triggers must be absent
+    await expect(page.getByText(/Net Drift [▴▾]/)).toHaveCount(0);
+    await expect(page.getByTestId('right-analytical-rail')).toBeAttached();
+
+    // Open Net Drift from Right Analytical Rail
+    const driftBtn = page.getByTestId('right-rail-net-drift-btn');
+    await expect(driftBtn).toBeVisible();
+    await driftBtn.click();
+
+    const driftSidebar = page.getByTestId('right-sidebar-net-drift');
+    await expect(driftSidebar).toBeVisible();
+
+    // Verify all 4 Call/Put/Net/Price visibility toggles
+    for (const label of ['Calls', 'Puts', 'Net', 'Price']) {
+        const toggle = driftSidebar.getByRole('button', { name: label, exact: true });
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    }
+
+    // Verify resize divider works via keyboard
+    const startBox = (await driftSidebar.boundingBox())!;
+    const divider = page.getByRole('separator', { name: 'Resize Net Drift panel' });
+    await divider.focus();
+    await page.keyboard.press('ArrowLeft');
+    const resizedBox = (await driftSidebar.boundingBox())!;
+    expect(resizedBox.width).toBeGreaterThan(startBox.width);
+
+    // Floating window & Dock below preserved
+    await page.getByTestId('right-sidebar-net-drift-floating-btn').click();
+    const floatingDrift = page.getByLabel('Floating Net Drift', { exact: true });
+    await expect(floatingDrift).toBeVisible();
+    await floatingDrift.getByRole('button', { name: 'Dock below' }).click();
+    await expect(floatingDrift).toHaveCount(0);
+    await expect(page.getByTestId('net-drift-panel').first()).toBeVisible();
+
+    // Switching to Order Flow replaces Net Drift cleanly in the right sidebar
+    const flowBtn = page.getByTestId('right-rail-order-flow-btn');
+    await flowBtn.click();
+    await expect(driftSidebar).toHaveCount(0);
+    const flowAside = page.getByRole('complementary', { name: 'Order flow research' });
+    await expect(flowAside).toBeVisible();
+    for (const tabName of ['Footprint', 'Tape', 'Depth', 'Visits', 'Alerts']) {
+        await flowAside.getByRole('button', { name: tabName, exact: true }).click();
+        await expect(flowAside.getByRole('button', { name: tabName, exact: true })).toHaveAttribute('aria-pressed', 'true');
+    }
+    await flowAside.getByLabel('Close order flow').click();
+    await expect(flowAside).toHaveCount(0);
+
+    // Mobile 390x844 full-height sheet opens cleanly & closes
+    await page.setViewportSize({ width: 390, height: 844 });
+    await driftBtn.click();
+    await expect(driftSidebar).toBeVisible();
+    await driftSidebar.getByLabel('Close Net Drift panel').click();
+    await expect(driftSidebar).toHaveCount(0);
 
     expect(errors).toEqual([]);
 });

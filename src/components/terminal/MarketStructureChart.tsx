@@ -55,10 +55,11 @@ import {
     loadPersistedChartScale,
     savePersistedChartScale,
 } from '../../lib/chart-coordination/chart-scale-persistence';
-import { Copy, Eye, EyeOff, Lock, Move, Settings, Trash2, Type as TypeIcon, Undo2, Unlock, X } from 'lucide-react';
+import { Copy, Eye, EyeOff, Lock, Move, Settings, Trash2, TrendingUp, Type as TypeIcon, Undo2, Unlock, X } from 'lucide-react';
 import type { TerrainDataContractV2 } from '../../lib/terrain/types';
 import {auctionWindow,sessions as auctionSessions} from '../../lib/indicators/auction-window';
 import DriftWindow from './DriftWindow';
+import RightNetDriftSidebar from './RightNetDriftSidebar';
 import IndicatorSettingsModal from './IndicatorSettingsModal';
 import {confirmedOrigins,reorder} from './workspace-grid';
 import ComparisonChart, {type TileLine,type TileProjection} from './ComparisonChart';
@@ -668,6 +669,8 @@ export default function MarketStructureChart({
         setActiveSettingsModal,
         objectsManagerOpen,
         setObjectsManagerOpen,
+        sidePaneWidths,
+        setSidePaneWidth,
     } = useUx21Store(
         useShallow((s) => ({
             theme: s.theme,
@@ -703,6 +706,8 @@ export default function MarketStructureChart({
             setActiveSettingsModal: s.setActiveSettingsModal,
             objectsManagerOpen: s.objectsManagerOpen,
             setObjectsManagerOpen: s.setObjectsManagerOpen,
+            sidePaneWidths: s.sidePaneWidths,
+            setSidePaneWidth: s.setSidePaneWidth,
         })),
     );
     const range = storeVpRange;
@@ -2278,6 +2283,7 @@ export default function MarketStructureChart({
 
     type ExtraAnchor={tile?:number,onlyTf?:string,width?:1|2|3|4,opacity?:number,dash?:0|1|2,av?:AvwapSettings,vp?:typeof storeVpSettings,dp?:typeof deltaSettings,tp?:typeof tpoSettings,id:string,venue:string,time:number,hidden:boolean,end?:number,profile?:boolean,locked?:boolean,name?:string,color?:string,bands?:boolean,group?:string,deleted?:boolean,source?:typeof avwapSettings.priceSource,period?:typeof tpoSettings.periodMinutes,clock?:boolean,rows?:number,kind?:"delta"|"tpo"|"cvd",va?:number,sd?:number,watch?:boolean,favorite?:boolean,trail?:boolean};
     const [floating,setFloating]=useState(false);
+    const [rightSidebarPanel, setRightSidebarPanel] = useState<'NONE' | 'ORDER_FLOW' | 'NET_DRIFT'>('NONE');
     const [editing,editStudy]=useState<string|null>(null);
     const [extras,setExtras]=useState<ExtraAnchor[]>([]);
     const [anchorsReady,setAnchorsReady]=useState(false);
@@ -4720,13 +4726,14 @@ export default function MarketStructureChart({
             <div className="grid min-w-0 flex-1" style={{gridTemplateColumns:layout.grid===1?'1fr':'repeat(2,minmax(0,1fr))',gridTemplateRows:layout.grid===4?'repeat(2,minmax(0,1fr))':'1fr'}}>
             <div
                 ref={chartSurfaceRef}
-                className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
+                className="relative grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_42px] grid-rows-[42px_42px_1fr] overflow-hidden"
                 role="group"
                 aria-label={`${dataMode === 'LIVE' ? 'Live' : 'Demo'} BTC price chart with options structure overlays`}
                 data-drawing-count={drawings.length}
                 data-selected-drawing-id={selectedDrawingId ?? ''}
                 data-volume-panel="hidden"
             >
+                <div className="relative col-start-1 row-span-full h-full min-h-0 min-w-0 overflow-hidden">
                 <div
                     ref={chartHostRef}
                     onDragOver={e=>{if(e.dataTransfer.types.includes('application/x-study'))e.preventDefault()}}
@@ -4754,18 +4761,6 @@ export default function MarketStructureChart({
                 })}
                 {selectedStudy&&settingsFor(selectedStudy)}
                 {extraProfiles.length>0 && <canvas ref={profileCanvas} className="absolute inset-0 z-10 h-full w-full pointer-events-none"/>}
-                <button aria-expanded={floating} className="absolute bottom-9 left-24 z-30 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-semibold text-[var(--accent)]" onClick={()=>setFloating(!floating)}>Net Drift {floating?'▴':'▾'}</button>
-                <FlowResearch inspectPrint={inspectPrint} candlesLive={marketFeed.state==='LIVE'} key={jevContextKey+deskScope+timeframe} live={!replayActive&&dataMode==='LIVE'} venue={marketVenue} scope={deskScope} tf={timeframe} step={TIMEFRAME_SECONDS[timeframe]}
-                    bars={bars} now={observationAsOfMs} levels={deskLevels}
-                    trades={causalReplayTrades} healthy={!!amtTradeFeed?.connected&&amtTradeFeed.coverage.sequenceState==='LIVE'&&amtTradeFeed.coverage.quality!=='UNAVAILABLE'&&causalReplayTrades.at(-1)?.venue===marketVenue&&Math.abs(observationAsOfMs-(causalReplayTrades.at(-1)?.tradeTime??0))<10000}
-                    gap={amtTradeFeed?.coverage.gapCount??0} depthGap={liquidityFeed.sequence.gapCount}
-                    book={!liquidityFeed.resyncRequired&&liquidityFeed.sequence.state==='LIVE'&&liquidityFeed.connected&&liquidityFeed.topBook?.venue===marketVenue&&Math.abs(observationAsOfMs-liquidityFeed.topBook.eventTime)<3500?liquidityFeed.topBook:null}
-                    ctx={{observed:jevMarketContext.observedAtMs,driftAt:jevMarketContext.drift.sampleEndMs,drift:jevMarketContext.drift.signedPremiumUsd,liquidity:null,skew:jevMarketContext.available?data.lab?.terms[0]?.rr25??null:null,expiry:data.lab?.terms[0]?.expiry??''}}
-                    showFoot={!!chartLayers.footprint} showDepth={!!chartLayers.liquidityHeatmap} toggle={toggleChartLayer}
-                    host={()=>chartHostRef.current} price={y=>priceSeriesRef.current?.coordinateToPrice(y)??null}
-                    xy={(t,p)=>[t?priceChartRef.current?.timeScale().timeToCoordinate(t as DemoMarketBar['time'])??null:null,priceSeriesRef.current?.priceToCoordinate(p)??null]}
-                    go={t=>{const i=bars.findIndex(b=>Number(b.time)===t);if(i>=0)priceChartRef.current?.timeScale().setVisibleLogicalRange({from:i-30,to:i+15});else setDrawingStatus('Candle outside loaded range')}}
-                />
                 {floating&&<DriftWindow prices={plotPrices} venue={getVenueDisplayLabel(marketVenue)} light={theme==='light'}
                     style={studySettings.style} change={patch=>handleUpdateStudySettings({...studySettings,style:{...studySettings.style,...patch}})}
                     time={sharedCrosshairTimeSec} hover={handleHoverTimeFromLowerPane} bounds={visibleTimeBounds} data={netDrift} unavailable={replayActive?'Historical options unavailable in replay':dataMode!=='LIVE'?'Switch to Live to see Deribit trades':netDriftLoading&&!netDrift?'Loading Deribit trades…':''} onClose={()=>setFloating(false)} onDock={()=>{maximize(null);setActiveOrderFlowStudy('NET_DRIFT');setStudyPaneOpen(true);setFloating(false)}}/>}
@@ -6202,6 +6197,94 @@ export default function MarketStructureChart({
                             ? 'LOADING HISTORICAL REPLAY...'
                             : replayCoverageSummary ?? `REPLAY · ${getVenueDisplayLabel(marketVenue)} · ${replayPrecisionMode}`}
                     </div>
+                )}
+                </div>
+                <div
+                    data-testid="right-analytical-rail"
+                    aria-hidden="true"
+                    className="pointer-events-none col-start-3 row-span-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)]/95"
+                />
+                <FlowResearch
+                    externalOpen={rightSidebarPanel === 'ORDER_FLOW'}
+                    onOpenChange={(next) => setRightSidebarPanel(next ? 'ORDER_FLOW' : 'NONE')}
+                    sidebarWidth={sidePaneWidths.analyticalSidebar}
+                    onResizeSidebarWidth={(w) => setSidePaneWidth('analyticalSidebar', w)}
+                    inspectPrint={inspectPrint}
+                    candlesLive={marketFeed.state === 'LIVE'}
+                    key={jevContextKey + deskScope + timeframe}
+                    live={!replayActive && dataMode === 'LIVE'}
+                    venue={marketVenue}
+                    scope={deskScope}
+                    tf={timeframe}
+                    step={TIMEFRAME_SECONDS[timeframe]}
+                    bars={bars}
+                    now={observationAsOfMs}
+                    levels={deskLevels}
+                    trades={causalReplayTrades}
+                    healthy={!!amtTradeFeed?.connected && amtTradeFeed.coverage.sequenceState === 'LIVE' && amtTradeFeed.coverage.quality !== 'UNAVAILABLE' && causalReplayTrades.at(-1)?.venue === marketVenue && Math.abs(observationAsOfMs - (causalReplayTrades.at(-1)?.tradeTime ?? 0)) < 10000}
+                    gap={amtTradeFeed?.coverage.gapCount ?? 0}
+                    depthGap={liquidityFeed.sequence.gapCount}
+                    book={!liquidityFeed.resyncRequired && liquidityFeed.sequence.state === 'LIVE' && liquidityFeed.connected && liquidityFeed.topBook?.venue === marketVenue && Math.abs(observationAsOfMs - liquidityFeed.topBook.eventTime) < 3500 ? liquidityFeed.topBook : null}
+                    ctx={{ observed: jevMarketContext.observedAtMs, driftAt: jevMarketContext.drift.sampleEndMs, drift: jevMarketContext.drift.signedPremiumUsd, liquidity: null, skew: jevMarketContext.available ? data.lab?.terms[0]?.rr25 ?? null : null, expiry: data.lab?.terms[0]?.expiry ?? '' }}
+                    showFoot={!!chartLayers.footprint}
+                    showDepth={!!chartLayers.liquidityHeatmap}
+                    toggle={toggleChartLayer}
+                    host={() => chartHostRef.current}
+                    price={(y) => priceSeriesRef.current?.coordinateToPrice(y) ?? null}
+                    xy={(t, p) => [t ? priceChartRef.current?.timeScale().timeToCoordinate(t as DemoMarketBar['time']) ?? null : null, priceSeriesRef.current?.priceToCoordinate(p) ?? null]}
+                    go={(t) => { const i = bars.findIndex((b) => Number(b.time) === t); if (i >= 0) priceChartRef.current?.timeScale().setVisibleLogicalRange({ from: i - 30, to: i + 15 }); else setDrawingStatus('Candle outside loaded range'); }}
+                />
+                <button
+                    type="button"
+                    data-testid="right-rail-net-drift-btn"
+                    aria-label="Net Drift"
+                    aria-expanded={rightSidebarPanel === 'NET_DRIFT'}
+                    title="Net Drift (Deribit USD options flow)"
+                    onClick={() => setRightSidebarPanel((prev) => (prev === 'NET_DRIFT' ? 'NONE' : 'NET_DRIFT'))}
+                    className={cn(
+                        'col-start-3 row-start-2 justify-self-center self-start mt-1.5 z-30 flex h-8 w-8 items-center justify-center rounded-[var(--radius-sm)] border transition-colors cursor-pointer',
+                        rightSidebarPanel === 'NET_DRIFT'
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]',
+                    )}
+                >
+                    <TrendingUp className="size-4" aria-hidden="true" />
+                </button>
+                {rightSidebarPanel === 'NET_DRIFT' && (
+                    <RightNetDriftSidebar
+                        width={sidePaneWidths.analyticalSidebar}
+                        onResizeWidth={(w) => setSidePaneWidth('analyticalSidebar', w)}
+                        onClose={() => setRightSidebarPanel('NONE')}
+                        light={theme === 'light'}
+                        venueLabel={getVenueDisplayLabel(marketVenue)}
+                        dteFilterLabel={dteFilter}
+                        data={netDrift}
+                        unavailableReason={
+                            replayActive
+                                ? 'Historical options unavailable in replay'
+                                : dataMode !== 'LIVE'
+                                  ? 'Switch to Live to see Deribit trades'
+                                  : netDriftLoading && !netDrift
+                                    ? 'Loading Deribit trades…'
+                                    : ''
+                        }
+                        style={studySettings.style}
+                        onStyleChange={(patch) => handleUpdateStudySettings({ ...studySettings, style: { ...studySettings.style, ...patch } })}
+                        prices={plotPrices}
+                        sharedCrosshairTimeSec={sharedCrosshairTimeSec}
+                        floatingOpen={floating}
+                        onToggleFloating={() => {
+                            const next = !floating;
+                            setFloating(next);
+                            if (next) setRightSidebarPanel('NONE');
+                        }}
+                        onDockBelow={() => {
+                            maximize(null);
+                            setActiveOrderFlowStudy('NET_DRIFT');
+                            setStudyPaneOpen(true);
+                            setFloating(false);
+                        }}
+                    />
                 )}
             </div>
             {Array.from({length:layout.grid-1},(_,i)=><ComparisonChart primaryTf={timeframe} interval={layout.intervals?.[i+2]} setIntervalForTile={tf=>setLayout(prev=>({...prev,intervals:{...prev.intervals,[i+2]:tf}}))}

@@ -52,6 +52,7 @@ export interface SidePaneWidths {
     simTrade: number;
     jev: number;
     risk: number;
+    analyticalSidebar: number;
 }
 
 export interface HiddenToolsSnapshot {
@@ -218,7 +219,7 @@ export const useUx21Store = create<Ux21StoreState>()(
             tradingDrawerOpen: false,
             tradingDrawerTab: 'POSITIONS',
             tradingDrawerHeight: 220,
-            sidePaneWidths: { simTrade: 348, jev: 348, risk: 348 },
+            sidePaneWidths: { simTrade: 348, jev: 348, risk: 348, analyticalSidebar: 360 },
             showBarCloseCountdown: true,
             chartToolsHidden: false,
             hiddenToolsSnapshot: null,
@@ -485,6 +486,11 @@ export const useUx21Store = create<Ux21StoreState>()(
                             typeof p.sidePaneWidths?.risk === 'number' && Number.isFinite(p.sidePaneWidths.risk)
                                 ? Math.round(Math.max(280, Math.min(560, p.sidePaneWidths.risk)))
                                 : 348,
+                        analyticalSidebar:
+                            typeof p.sidePaneWidths?.analyticalSidebar === 'number' &&
+                            Number.isFinite(p.sidePaneWidths.analyticalSidebar)
+                                ? Math.round(Math.max(280, Math.min(560, p.sidePaneWidths.analyticalSidebar)))
+                                : 360,
                     },
                     showBarCloseCountdown: p.showBarCloseCountdown ?? true,
                 };
