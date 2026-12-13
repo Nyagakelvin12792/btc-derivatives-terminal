@@ -3,6 +3,7 @@ import {orderPin,savePin} from '../../lib/options/wall-plans';
 import OptionsLab from './OptionsLab';
 import LayoutFile from './LayoutFile';
 import HeaderOhlcReadout from './HeaderOhlcReadout';
+import HeaderGammaRegimeBadge from './HeaderGammaRegimeBadge';
 
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -1109,6 +1110,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                             {changePct === undefined ? '—' : `${changePct >= 0 ? '+' : ''}${changePct.toFixed(2)}%`}
                         </span>
                         <HeaderOhlcReadout />
+                        <HeaderGammaRegimeBadge />
                     </div>
 
                     {/* Right: New York Clock + Layout + Grouped Workspaces, Sim Trade, Appearance & Chart Settings */}

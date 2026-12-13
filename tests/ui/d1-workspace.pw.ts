@@ -320,3 +320,57 @@ test('D1.05 moves OHLC into top toolbar, groups settings, keeps New York clock, 
 
     expect(errors).toEqual([]);
 });
+
+test('D1.06 replaces permanent gamma plot captions with header badge and resolves right-edge label collisions', async ({
+    page,
+}) => {
+    test.setTimeout(90_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await setupIsolatedLiveTerminal(page, 'dark', 'LIVE');
+    await page.goto('/');
+    await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+
+    // Permanent plot captions removed from chart area
+    await expect(page.getByText('MODEL · POSITIVE GAMMA')).toHaveCount(0);
+    await expect(page.getByText('MODEL · NEGATIVE GAMMA')).toHaveCount(0);
+    await expect(page.getByText('NEGATIVE GAMMA · LOCAL PIN')).toHaveCount(0);
+
+    // Compact header gamma regime badge + inspection popover
+    const badge = page.getByTestId('header-gamma-regime-badge');
+    await expect(badge).toBeVisible();
+    await expect(badge).toHaveAttribute('data-regime', 'POSITIVE');
+    await badge.click();
+    const popover = page.getByTestId('header-gamma-regime-popover');
+    await expect(popover).toBeVisible();
+    await expect(popover).toContainText('Gamma Flip');
+    await expect(popover).toContainText('Local pin context');
+    await page.keyboard.press('Escape');
+
+    // Right-edge labels must not overlap each other
+    const labelCount = await page.getByTestId('right-edge-resolved-label').count();
+    const boxes: Array<{ x: number; y: number; width: number; height: number }> = [];
+    for (let i = 0; i < labelCount; i++) {
+        const b = await page.getByTestId('right-edge-resolved-label').nth(i).boundingBox();
+        if (b) boxes.push(b);
+    }
+    for (let i = 0; i < boxes.length; i++) {
+        for (let j = i + 1; j < boxes.length; j++) {
+            const a = boxes[i],
+                b = boxes[j];
+            const overlaps =
+                a.x < b.x + b.width - 1 &&
+                a.x + a.width > b.x + 1 &&
+                a.y < b.y + b.height - 1 &&
+                a.y + a.height > b.y + 1;
+            expect(overlaps).toBe(false);
+        }
+    }
+
+    // Badge remains visible and unobstructed at 390x844
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(badge).toBeVisible();
+    expect(errors).toEqual([]);
+});

@@ -72,3 +72,50 @@ export function subscribeOhlcHud(listener: OhlcListener): () => void {
         ohlcListeners.delete(listener);
     };
 }
+
+export interface GammaRegimeHudPayload {
+    regime: 'POSITIVE' | 'NEGATIVE' | 'UNKNOWN';
+    gammaFlip: number | null;
+    flipPosition: 'IN_VIEW' | 'ABOVE_VIEW' | 'BELOW_VIEW' | 'UNKNOWN';
+    localPinActive: boolean;
+    crossingsCount: number;
+    optionsDegraded: boolean;
+    spot: number | null;
+}
+
+type GammaListener = (payload: GammaRegimeHudPayload | null) => void;
+const gammaListeners = new Set<GammaListener>();
+let currentGammaHud: GammaRegimeHudPayload | null = null;
+
+/**
+ * Publishes modeled dealer gamma regime and flip viewport state to the header badge.
+ */
+export function publishGammaRegimeHud(payload: GammaRegimeHudPayload | null): void {
+    if (
+        currentGammaHud &&
+        payload &&
+        currentGammaHud.regime === payload.regime &&
+        currentGammaHud.gammaFlip === payload.gammaFlip &&
+        currentGammaHud.flipPosition === payload.flipPosition &&
+        currentGammaHud.localPinActive === payload.localPinActive &&
+        currentGammaHud.crossingsCount === payload.crossingsCount &&
+        currentGammaHud.optionsDegraded === payload.optionsDegraded
+    ) {
+        return;
+    }
+    currentGammaHud = payload;
+    for (const listener of gammaListeners) {
+        listener(payload);
+    }
+}
+
+export function getGammaRegimeHud(): GammaRegimeHudPayload | null {
+    return currentGammaHud;
+}
+
+export function subscribeGammaRegimeHud(listener: GammaListener): () => void {
+    gammaListeners.add(listener);
+    return () => {
+        gammaListeners.delete(listener);
+    };
+}

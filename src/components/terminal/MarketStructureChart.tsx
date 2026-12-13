@@ -56,7 +56,7 @@ import {
     savePersistedChartScale,
 } from '../../lib/chart-coordination/chart-scale-persistence';
 import { Copy, Eye, EyeOff, Lock, Move, Settings, Trash2, TrendingUp, Type as TypeIcon, Undo2, Unlock, X } from 'lucide-react';
-import { publishOhlcHud } from '../../lib/workspace/hover-bus';
+import { publishGammaRegimeHud, publishOhlcHud } from '../../lib/workspace/hover-bus';
 import type { TerrainDataContractV2 } from '../../lib/terrain/types';
 import {auctionWindow,sessions as auctionSessions} from '../../lib/indicators/auction-window';
 import DriftWindow from './DriftWindow';
@@ -127,7 +127,7 @@ import CandleFootprintCanvasOverlay, {
     type ProjectedTradeVpLayout,
 } from './CandleFootprintCanvasOverlay';
 import LeftFootprintExecutionPane from './LeftFootprintExecutionPane';
-import { resolveRightEdgeLabels } from '../../lib/market-structure/label-layout';
+import { resolveRightEdgeLabels, type RightEdgeLevelInput } from '../../lib/market-structure/label-layout';
 import type { OverlayDensityMode, PriceScaleFitMode } from '../../lib/ui/design-tokens';
 import FixedRangeVolumeProfileCanvas, { type FixedRangeVolumeProfileHandle } from './FixedRangeVolumeProfileCanvas';
 import TradingSessionsOverlay, { type TradingSessionsOverlayHandle } from './TradingSessionsOverlay';
@@ -1520,6 +1520,38 @@ export default function MarketStructureChart({
             writeOhlcPill(latestBar, false);
         }
     }, [latestBar, writeOhlcPill, ivWallsOnlyMode, showHistoricalIvWalls, ivWallSnapshot.callIvWall, ivWallSnapshot.putIvWall]);
+    const gammaCrossingsCount = data.keyLevels?.gammaFlip?.crossings?.length ?? 0;
+    useEffect(() => {
+        const hostH = overlayLayout.height || chartHostRectRef.current.height || 460;
+        const flipCoord = priceSeriesRef.current && gammaFlip > 0 ? priceSeriesRef.current.priceToCoordinate(gammaFlip) : null;
+        let flipPosition: 'IN_VIEW' | 'ABOVE_VIEW' | 'BELOW_VIEW' | 'UNKNOWN' = 'UNKNOWN';
+        if (!optionsDegraded && gammaFlip > 0) {
+            if (flipCoord !== null && flipCoord !== undefined) {
+                const y = Number(flipCoord);
+                flipPosition = y < 0 ? 'ABOVE_VIEW' : y > hostH ? 'BELOW_VIEW' : 'IN_VIEW';
+            } else {
+                flipPosition = spot > gammaFlip ? 'BELOW_VIEW' : 'ABOVE_VIEW';
+            }
+        }
+        publishGammaRegimeHud({
+            regime: optionsDegraded ? 'UNKNOWN' : positiveGamma ? 'POSITIVE' : 'NEGATIVE',
+            gammaFlip: !optionsDegraded && gammaFlip > 0 ? gammaFlip : null,
+            flipPosition,
+            localPinActive: !optionsDegraded && localPinActive,
+            crossingsCount: gammaCrossingsCount,
+            optionsDegraded,
+            spot,
+        });
+    }, [
+        gammaCrossingsCount,
+        gammaFlip,
+        localPinActive,
+        optionsDegraded,
+        overlayLayout.flipY,
+        overlayLayout.height,
+        positiveGamma,
+        spot,
+    ]);
     const lastCvd = useCapturedCvdInPane
         ? trueFlowSnapshot?.cvdSegments.at(-1)?.finalCumulativeDeltaNotionalUsd ?? 0
         : cvdBars.findLast(isCvdBar)?.close ?? 0;
@@ -5152,14 +5184,100 @@ export default function MarketStructureChart({
                 )}
 
                 {!hideChartTools && !optionsDegraded && chartLayers.gammaRegime && data.keyLevels?.gammaFlip?.crossings?.length===1 && (data.keyLevels.gammaFlip.curve?.at(-1)?.gexExposure??0)>0 && <div className="pointer-events-none absolute inset-0 z-10">
-                    <div ref={gammaTopRef} className={cn('absolute inset-x-0 top-0 border-b border-emerald-400/25 bg-emerald-400/[0.045]', positiveGamma && 'bg-emerald-400/[0.075]')} style={{ height: Math.max(0, overlayLayout.flipY) }}><span className="absolute left-3 top-[74px] rounded border border-emerald-400/20 bg-[#07120f]/90 px-2 py-1 text-[10px] font-bold text-emerald-300">MODEL · POSITIVE GAMMA</span></div>
-                    <div ref={gammaBottomRef} className={cn('absolute inset-x-0 bottom-0 border-t border-rose-400/20 bg-rose-400/[0.035]', !positiveGamma && 'bg-rose-400/[0.07]')} style={{ top: Math.max(0, overlayLayout.flipY) }}><span className="absolute bottom-8 left-3 rounded border border-rose-400/20 bg-[#140a0e]/90 px-2 py-1 text-[10px] font-bold text-rose-300">{localPinActive ? 'NEGATIVE GAMMA · LOCAL PIN' : 'MODEL · NEGATIVE GAMMA'}</span></div>
+                    <div ref={gammaTopRef} className={cn('absolute inset-x-0 top-0 border-b border-emerald-400/25 bg-emerald-400/[0.035]', positiveGamma && 'bg-emerald-400/[0.06]')} style={{ height: Math.max(0, overlayLayout.flipY) }} />
+                    <div ref={gammaBottomRef} className={cn('absolute inset-x-0 bottom-0 border-t border-rose-400/20 bg-rose-400/[0.03]', !positiveGamma && 'bg-rose-400/[0.055]')} style={{ top: Math.max(0, overlayLayout.flipY) }} />
                 </div>}
 
-                {!hideChartTools && !ivWallsOnlyMode && chartLayers.walls && overlayLayout.callY !== null && <div ref={callWallBannerRef} className="pointer-events-none absolute inset-x-0 z-20 h-2 -translate-y-1/2 border-y border-emerald-300/35 bg-emerald-400/15" style={{ top: overlayLayout.callY }}><span className="absolute right-16 -top-5 rounded bg-[#07130f]/95 px-2 py-0.5 text-[9px] font-bold text-emerald-300">CALL GEX {money(callWall)} · {dteFilter} · OI −8h</span></div>}
-                {!hideChartTools && !ivWallsOnlyMode && chartLayers.walls && overlayLayout.putY !== null && <div ref={putWallBannerRef} className="pointer-events-none absolute inset-x-0 z-20 h-2 -translate-y-1/2 border-y border-rose-300/35 bg-rose-400/15" style={{ top: overlayLayout.putY }}><span className="absolute right-16 top-2 rounded bg-[#160a0f]/95 px-2 py-0.5 text-[9px] font-bold text-rose-300">PUT GEX {money(putWall)} · {dteFilter} · OI −8h</span></div>}
-                {!hideChartTools && !ivWallsOnlyMode && chartLayers.secondaryWalls && overlayLayout.secondaryRows.map((level) => <div key={`${level.price}-${level.dte}`} className="pointer-events-none absolute inset-x-0 z-20 border-t border-dashed border-zinc-400/45" style={{ top: level.y }}><span className="absolute right-16 -top-4 text-[8px] font-semibold text-zinc-400">{money(level.price)} · {level.dte}D</span></div>)}
-                {!hideChartTools && !ivWallsOnlyMode && chartLayers.maxPain && overlayLayout.maxPainY !== null && <div ref={maxPainBannerRef} className="pointer-events-none absolute inset-x-0 z-20 border-t border-dotted border-zinc-300/45" style={{ top: overlayLayout.maxPainY }}><span className="absolute left-[52%] -top-4 text-[8px] font-semibold text-zinc-300">MAX PAIN {money(maxPain)}</span></div>}
+                {!hideChartTools && !ivWallsOnlyMode && chartLayers.walls && overlayLayout.callY !== null && <div ref={callWallBannerRef} className="pointer-events-none absolute inset-x-0 z-20 h-2 -translate-y-1/2 border-y border-emerald-300/35 bg-emerald-400/15" style={{ top: overlayLayout.callY }} />}
+                {!hideChartTools && !ivWallsOnlyMode && chartLayers.walls && overlayLayout.putY !== null && <div ref={putWallBannerRef} className="pointer-events-none absolute inset-x-0 z-20 h-2 -translate-y-1/2 border-y border-rose-300/35 bg-rose-400/15" style={{ top: overlayLayout.putY }} />}
+                {!hideChartTools && !ivWallsOnlyMode && chartLayers.secondaryWalls && overlayLayout.secondaryRows.map((level) => <div key={`${level.price}-${level.dte}`} className="pointer-events-none absolute inset-x-0 z-20 border-t border-dashed border-zinc-400/45" style={{ top: level.y }} />)}
+                {!hideChartTools && !ivWallsOnlyMode && chartLayers.maxPain && overlayLayout.maxPainY !== null && <div ref={maxPainBannerRef} className="pointer-events-none absolute inset-x-0 z-20 border-t border-dotted border-zinc-300/45" style={{ top: overlayLayout.maxPainY }} />}
+                {!hideChartTools && !ivWallsOnlyMode && (() => {
+                    const rightInputs: RightEdgeLevelInput[] = [];
+                    if (chartLayers.walls && overlayLayout.callY !== null) {
+                        rightInputs.push({
+                            id: 'call-wall',
+                            tag: `CALL GEX · ${dteFilter} · OI −8h`,
+                            price: callWall,
+                            y: overlayLayout.callY,
+                            tier: 'PRIMARY',
+                            priority: 95,
+                            color: '#10b981',
+                        });
+                    }
+                    if (chartLayers.walls && overlayLayout.putY !== null) {
+                        rightInputs.push({
+                            id: 'put-wall',
+                            tag: `PUT GEX · ${dteFilter} · OI −8h`,
+                            price: putWall,
+                            y: overlayLayout.putY,
+                            tier: 'PRIMARY',
+                            priority: 94,
+                            color: '#f43f5e',
+                        });
+                    }
+                    if (chartLayers.secondaryWalls) {
+                        overlayLayout.secondaryRows.forEach((level, idx) => {
+                            rightInputs.push({
+                                id: `sec-${level.price}-${level.dte}`,
+                                tag: `${level.dte}D`,
+                                price: level.price,
+                                y: level.y,
+                                tier: 'SECONDARY',
+                                priority: 60 - idx,
+                                color: '#94a3b8',
+                            });
+                        });
+                    }
+                    if (chartLayers.maxPain && overlayLayout.maxPainY !== null) {
+                        rightInputs.push({
+                            id: 'max-pain',
+                            tag: 'MAX PAIN',
+                            price: maxPain,
+                            y: overlayLayout.maxPainY,
+                            tier: 'SECONDARY',
+                            priority: 50,
+                            color: '#cbd5e1',
+                        });
+                    }
+                    const resolved = resolveRightEdgeLabels(rightInputs, {
+                        plotHeight: overlayLayout.height || 460,
+                        minGapPx: 22,
+                        mergeDistancePx: 8,
+                        mergeThresholdBps: 5,
+                        densityMode: 'DETAILED',
+                    });
+                    const rightOffset = Math.max(rightGutterPx + 8, 72);
+                    return resolved.map((lbl) => (
+                        <React.Fragment key={lbl.id}>
+                            {lbl.isOffset && (
+                                <div
+                                    data-testid="right-edge-label-connector"
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute z-20 w-2 border-r border-t border-b border-dashed"
+                                    style={{
+                                        right: rightOffset - 4,
+                                        top: Math.min(lbl.anchorY, lbl.displayY),
+                                        height: Math.max(1, Math.abs(lbl.displayY - lbl.anchorY)),
+                                        borderColor: lbl.color,
+                                        opacity: 0.55,
+                                    }}
+                                />
+                            )}
+                            <span
+                                data-testid="right-edge-resolved-label"
+                                className="pointer-events-none absolute z-20 -translate-y-1/2 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-1.5 py-0.5 font-mono text-[9px] font-semibold tabular-nums shadow-sm"
+                                style={{
+                                    right: rightOffset,
+                                    top: lbl.displayY,
+                                    color: lbl.id === 'call-wall' ? 'var(--bull)' : lbl.id === 'put-wall' ? 'var(--bear)' : 'var(--text-secondary)',
+                                }}
+                            >
+                                {lbl.combinedTag} ${lbl.formattedPrice}
+                            </span>
+                        </React.Fragment>
+                    ));
+                })()}
 
                 <FixedRangeVolumeProfileCanvas
                     ref={vpCanvasRef}
