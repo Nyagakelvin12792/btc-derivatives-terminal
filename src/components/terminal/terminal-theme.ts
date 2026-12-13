@@ -90,6 +90,84 @@ export function getDataIntegrityDotClasses(status: DataIntegrityStatus): string 
     }
 }
 
+export function getThemeIntegrityBadgeClasses(status: DataIntegrityStatus): string {
+    switch (status) {
+        case 'READY':
+            return 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]';
+        case 'LOADING':
+            return 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]';
+        case 'PARTIAL':
+            return 'border-[var(--warning)]/40 bg-[var(--warning-soft)] text-[var(--warning)]';
+        case 'STALE':
+            return 'border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]';
+        case 'UNAVAILABLE':
+            return 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)]';
+        case 'ERROR':
+            return 'border-[var(--bear)]/40 bg-[var(--bear-soft)] text-[var(--bear)]';
+        case 'REPLAY':
+            return 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]';
+        case 'SHADOW':
+            return 'border-[var(--accent)]/30 bg-[var(--bg-surface)] text-[var(--text-secondary)]';
+        default:
+            return 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]';
+    }
+}
+
+export function getThemeIntegrityDotClasses(status: DataIntegrityStatus): string {
+    switch (status) {
+        case 'READY':
+            return 'bg-[var(--bull)]';
+        case 'LOADING':
+            return 'bg-[var(--text-secondary)]';
+        case 'PARTIAL':
+            return 'bg-[var(--warning)]';
+        case 'STALE':
+            return 'bg-[var(--text-muted)]';
+        case 'UNAVAILABLE':
+            return 'bg-[var(--text-disabled)]';
+        case 'ERROR':
+            return 'bg-[var(--bear)]';
+        case 'REPLAY':
+            return 'bg-[var(--accent)]';
+        case 'SHADOW':
+            return 'bg-[var(--accent)]';
+        default:
+            return 'bg-[var(--text-muted)]';
+    }
+}
+
+export type UiDensityPreference = 'compact' | 'standard' | 'detailed';
+
+export function formatTerminalPrice(value: number | null | undefined, decimals = 1): string {
+    if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+    return value.toLocaleString('en-US', {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+    });
+}
+
+export function formatTerminalUsdCompact(value: number | null | undefined, signed = false): string {
+    if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+    const abs = Math.abs(value);
+    const prefix = value < 0 ? '−$' : signed && value > 0 ? '+$' : '$';
+    if (abs >= 1e9) return `${prefix}${(abs / 1e9).toFixed(2)}B`;
+    if (abs >= 1e6) return `${prefix}${(abs / 1e6).toFixed(2)}M`;
+    if (abs >= 1e3) return `${prefix}${(abs / 1e3).toFixed(2)}K`;
+    return `${prefix}${abs.toFixed(0)}`;
+}
+
+export function formatTerminalPct(value: number | null | undefined, signed = true, decimals = 2): string {
+    if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+    const prefix = signed && value > 0 ? '+' : value < 0 ? '−' : '';
+    return `${prefix}${Math.abs(value).toFixed(decimals)}%`;
+}
+
+export function formatTerminalDeltaBtc(value: number | null | undefined): string {
+    if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+    const prefix = value > 0 ? '+' : value < 0 ? '−' : '';
+    return `${prefix}${Math.abs(value).toFixed(2)} BTC`;
+}
+
 export const UX21_DARK_TOKENS = {
     canvas: '#0B0E11',
     surface: '#181A20',

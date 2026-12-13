@@ -12,16 +12,38 @@
   --border-strong: #363C47;
   --text-primary: #EAECEF;
   --text-secondary: #848E9C;
-  --text-muted: #5E6673;
+  --text-muted: #8E98A6;
+  --text-disabled: #5E6673;
   --bull: #0ECB81;
   --bull-soft: rgba(14, 203, 129, 0.14);
   --bear: #F6465D;
   --bear-soft: rgba(246, 70, 93, 0.14);
   --flow-blue: #38BDF8;
-  --accent: #F0B90B;
-  --accent-soft: rgba(240, 185, 11, 0.14);
+  --accent: #38BDF8;
+  --accent-soft: rgba(56, 189, 248, 0.14);
+  --warning: #F0B90B;
+  --warning-soft: rgba(240, 185, 11, 0.14);
   --gold: #F0B90B;
   --gold-soft: rgba(240, 185, 11, 0.14);
+  --focus-ring: rgba(56, 189, 248, 0.8);
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --ctrl-h-sm: 24px;
+  --ctrl-h-md: 32px;
+  --ctrl-h-lg: 40px;
+  --motion-fast: 120ms;
+  --motion-ui: 160ms;
+  --z-chart: 1;
+  --z-overlay: 10;
+  --z-toolbar: 25;
+  --z-panel: 35;
+  --z-floating: 45;
+  --z-popover: 60;
+  --z-modal: 80;
+  --z-toast: 90;
+  --panel-pad: 12px;
+  --row-gap: 6px;
   color-scheme: dark;
 }
 
@@ -37,16 +59,35 @@
   --text-primary: #0F172A;
   --text-secondary: #172337;
   --text-muted: #334155;
+  --text-disabled: #64748B;
   --bull: #006344;
-  --bull-soft: rgba(8, 153, 129, 0.12);
+  --bull-soft: rgba(0, 99, 68, 0.12);
   --bear: #B0163D;
-  --bear-soft: rgba(242, 54, 69, 0.12);
+  --bear-soft: rgba(176, 22, 61, 0.12);
   --flow-blue: #114CB2;
   --accent: #114CB2;
-  --accent-soft: rgba(41, 98, 255, 0.10);
+  --accent-soft: rgba(17, 76, 178, 0.10);
+  --warning: #884000;
+  --warning-soft: rgba(217, 119, 6, 0.12);
   --gold: #884000;
   --gold-soft: rgba(217, 119, 6, 0.12);
+  --focus-ring: rgba(17, 76, 178, 0.8);
   color-scheme: light;
+}
+
+[data-density="compact"] {
+  --panel-pad: 8px;
+  --row-gap: 4px;
+}
+
+[data-density="standard"] {
+  --panel-pad: 12px;
+  --row-gap: 6px;
+}
+
+[data-density="detailed"] {
+  --panel-pad: 14px;
+  --row-gap: 8px;
 }
 
 /* Light-mode surface adapter for existing dark utility classes inside calm terminal */
@@ -86,6 +127,18 @@
 [data-theme="light"] .ux21-theme-shell .text-\[\#5C697A\],
 [data-theme="light"] .ux21-theme-shell .text-zinc-500 {
   color: #334155 !important;
+}
+[data-theme="light"] .ux21-theme-shell .text-\[\#E6B450\] {
+  color: #884000 !important;
+}
+[data-theme="light"] .ux21-theme-shell .text-\[\#2CC7A0\] {
+  color: #006344 !important;
+}
+[data-theme="light"] .ux21-theme-shell .text-\[\#E06379\] {
+  color: #B0163D !important;
+}
+[data-theme="light"] .ux21-theme-shell .text-\[\#39A9F5\] {
+  color: #114CB2 !important;
 }
 [data-theme="light"] * {
   scrollbar-color: #CBD5E1 #F5F7FA;
