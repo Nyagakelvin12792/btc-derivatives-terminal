@@ -27,7 +27,7 @@ The original subjective ratings were analytical tools 8/10, chart cleanliness 5/
 
 ### D.1 | Workspace redesign
 
-- [ ] D1.01 Capture the current workspace and inventory all controls, keyboard shortcuts, chart layers and saved settings. Check desktop and phone screenshots in both themes. Reproduce the gamma collision, OHLC clutter, Studies clutter and confusing amber depth display. Record evidence in docs/ai-coordination/D1-workspace.md.
+- [x] D1.01 Capture the current workspace and inventory all controls, keyboard shortcuts, chart layers and saved settings. Check desktop and phone screenshots in both themes. Reproduce the gamma collision, OHLC clutter, Studies clutter and confusing amber depth display. Record evidence in docs/ai-coordination/D1-workspace.md.
 - [ ] D1.02 Compare TradingView legends and object management, DeepCharts contextual flow, absorption and footprint, Bookmap historical liquidity versus executions, ATAS clusters, imbalances and volume statistics, and Sierra Chart study configuration and precise inspection. Check the design document includes primary source URLs, observed behavior, proposed changes and a distinct terminal design for each.
 - [ ] D1.03 Move Objects to the left vertical toolbar. Check saved objects open, select, hide, edit and restore from the new control. Remove the old floating trigger.
 - [ ] D1.04 Move Net Drift and Order Flow into the right analytical sidebar. Check both open, close and resize. Preserve Net Drift docking, floating, time and price scales, call, put, net and price toggles, linked crosshairs and all five Order Flow tabs.

@@ -2,20 +2,22 @@
 
 No tasks from LOOP.md have passed yet. Release D through PR #27 is the starting baseline only. Main a654fc0a81f0c077c65e4c7d6b5c980327350980 passed 699 tests across 130 files and the production build before this documentation change.
 
+- D1.01 · 2026-12-13 UTC · `agent/gemini-d1-workspace` · Baseline audit, 16-viewport Dark/Light screenshots + CDP telemetry (`msedge`, 0 page errors) · PASS · `docs/ai-coordination/D1-workspace.md`, `docs/ai-coordination/D1-SKILLS-AUDIT.md`, `docs/ai-coordination/D1-FEATURE-PARITY.md`, `docs/ai-coordination/D1-PERFORMANCE.md`, `docs/ai-coordination/screenshots/d1-baseline/`
+
 Append one line per verified task with ID, UTC date, branch, commit reference, acceptance check, result and evidence path.
 
 # In progress
 
-- Run 1 has not started. Rounds used 0 of 10.
-- Next task D1.01. Capture the workspace before changing controls.
+- Run 1 in progress. Rounds used 1 of 10.
+- Next task D1.02. Research reference platforms and define the unified D1 design system and CSS tokens.
 - Active task none. Consecutive failures 0 of 3.
-- Owner for first run Antigravity, Builder and Visual Engine. Use an isolated agent/gemini task branch based on current main.
+- Owner for first run Antigravity, Builder and Visual Engine. Use an isolated `agent/gemini-d1-workspace` branch based on current `main`.
 - Preserve the original studies, settings, drawings, simulation history and open field checks.
 - At each attempt record starting SHA, task, planned verification, files, attempt count and next action here.
 
 ## Round log
 
-Append one entry per attempt. Record UTC date, run and round number, task ID, attempt, PASS / FAIL / BLOCKED, work performed, affected paths, commands, expected and actual results, evidence location, commit subject, risks and next action. Preserve older entries. Record the run stop reason and next task at handoff.
+- 2026-12-13 UTC | Run 1 Round 1 | `D1.01` | Attempt 1 | **PASS** | Inspected installed local skills, documented full workspace control/shortcut/persistence/feature-parity inventories, captured 16 Dark & Light screenshots across 8 viewports (`1920x1080` to `390x844`) + collision screenshot + `msedge` CDP telemetry, and reproduced gamma collision, OHLC clutter, expanded Studies clutter, floating button collisions, header overlap on `390x844`, and `LIQUIDITY` badge + amber depth display. | Paths: `docs/ai-coordination/D1-SKILLS-AUDIT.md`, `docs/ai-coordination/D1-FEATURE-PARITY.md`, `docs/ai-coordination/D1-workspace.md`, `docs/ai-coordination/D1-PERFORMANCE.md`, `docs/ai-coordination/d1-baseline-metrics.json`, `docs/ai-coordination/screenshots/d1-baseline/*`, `LOOP.md`, `PROGRESS.md` | Commands: `npx tsc --noEmit` (0 errors), `npx vitest run --maxWorkers=4` (130 files / 699 passed), `npm run build` (21 routes passed), `d1-baseline-audit.mjs` (16/16 captures, 0 page errors) | Prev SHA: `49c85ee8d77f30d097fea7c772992e9bd9e40e29` | Commit: `D1.01 Capture baseline workspace audit, parity matrix, skills audit, and performance` | Risks: baseline idle FPS 35.7 FPS & 73 drag layout recalcs; phone header overlap at 390px | Next: Start Round 2 (`D1.02`).
 
 # Needs human
 
