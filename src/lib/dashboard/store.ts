@@ -99,6 +99,7 @@ export interface TerminalState {
         sessions?: boolean;
     };
     toggleChartLayer: (layer: keyof TerminalState['chartLayers']) => void;
+    setChartLayers: (patch: Partial<TerminalState['chartLayers']>) => void;
     vpApproachMode: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD';
     setVpApproachMode: (mode: 'DAILY' | 'WEEKLY' | 'PREV_SESSION' | 'FREE_HOLD') => void;
     resetWorkspaceUi: () => void;
@@ -196,6 +197,13 @@ export const useTerminalStore = create<TerminalState>()(persist((set) => ({
             ...defaultChartLayers,
             ...state.chartLayers,
             [layer]: !(state.chartLayers[layer] ?? defaultChartLayers[layer]),
+        },
+    })),
+    setChartLayers: (patch) => set((state) => ({
+        chartLayers: {
+            ...defaultChartLayers,
+            ...state.chartLayers,
+            ...patch,
         },
     })),
     vpApproachMode: 'FREE_HOLD',

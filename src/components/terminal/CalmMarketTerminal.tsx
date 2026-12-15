@@ -28,6 +28,8 @@ import {
     Eye,
     EyeOff,
     LayoutDashboard,
+    Maximize2,
+    Minimize2,
     Moon,
     Mountain,
     MoveRight,
@@ -102,6 +104,12 @@ import type { TrueFlowSnapshotV1 } from '../../lib/orderflow/true-flow-contracts
 import type { WorkspaceTab } from '../../lib/dashboard/types';
 import { useShallow } from 'zustand/react/shallow';
 import { useTerminalStore, useUx21Store } from '../../lib/dashboard/store';
+import {
+    resolveWorkspacePresetPatch,
+    WORKSPACE_PRESET_LABELS,
+    type WorkspacePresetId,
+    type WorkspacePresetSnapshot,
+} from '../../lib/dashboard/workspace-presets';
 import { cn } from '../../lib/ui/cn';
 import { DERIBIT_DTE_FILTERS, type DeribitDteFilter } from '../../lib/deribit/dte-filter';
 import { prefetchBinanceMarketInterval, useBinanceMarketFeed } from '../../lib/binance/use-market-feed';
@@ -341,6 +349,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         setSelectedExpiryFilter,
         chartLayers,
         toggleChartLayer,
+        setChartLayers,
         resetWorkspaceUi,
         vpApproachMode,
         setVpApproachMode,
@@ -364,6 +373,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             setSelectedExpiryFilter: s.setSelectedExpiryFilter,
             chartLayers: s.chartLayers,
             toggleChartLayer: s.toggleChartLayer,
+            setChartLayers: s.setChartLayers,
             resetWorkspaceUi: s.resetWorkspaceUi,
             vpApproachMode: s.vpApproachMode,
             setVpApproachMode: s.setVpApproachMode,
@@ -415,6 +425,15 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         setChartToolsHidden,
         objectsManagerOpen,
         toggleObjectsManagerOpen,
+        workspacePreset,
+        setWorkspacePreset,
+        customWorkspaceSnapshot,
+        setCustomWorkspaceSnapshot,
+        rightSidebarPanel,
+        setRightSidebarPanel,
+        focusMode,
+        focusModePriorState,
+        setFocusMode,
     } = useUx21Store(
         useShallow((s) => ({
             theme: s.theme,
@@ -462,8 +481,126 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             setChartToolsHidden: s.setChartToolsHidden,
             objectsManagerOpen: s.objectsManagerOpen,
             toggleObjectsManagerOpen: s.toggleObjectsManagerOpen,
+            workspacePreset: s.workspacePreset,
+            setWorkspacePreset: s.setWorkspacePreset,
+            customWorkspaceSnapshot: s.customWorkspaceSnapshot,
+            setCustomWorkspaceSnapshot: s.setCustomWorkspaceSnapshot,
+            rightSidebarPanel: s.rightSidebarPanel,
+            setRightSidebarPanel: s.setRightSidebarPanel,
+            focusMode: s.focusMode,
+            focusModePriorState: s.focusModePriorState,
+            setFocusMode: s.setFocusMode,
         })),
     );
+    const applyWorkspacePreset = useCallback(
+        (nextPreset: WorkspacePresetId) => {
+            if (topWorkspace !== 'CHART') setTopWorkspace('CHART');
+            const currentSnap: WorkspacePresetSnapshot = {
+                chartLayers: { ...chartLayers },
+                studyPaneOpen,
+                activeOrderFlowStudy,
+                rightSidebarPanel,
+                jevDrawerOpen,
+                showDeltaProfile,
+                showTpoProfile,
+                showHistoricalIvWalls,
+            };
+            if (workspacePreset === 'CUSTOM' && nextPreset !== 'CUSTOM') {
+                setCustomWorkspaceSnapshot(currentSnap);
+            }
+            const nextSnap = resolveWorkspacePresetPatch(nextPreset, customWorkspaceSnapshot, currentSnap);
+            setChartLayers(nextSnap.chartLayers);
+            setStudyPaneOpen(nextSnap.studyPaneOpen);
+            setActiveOrderFlowStudy(nextSnap.activeOrderFlowStudy);
+            setRightSidebarPanel(nextSnap.rightSidebarPanel);
+            setJevDrawerOpen(nextSnap.jevDrawerOpen);
+            setShowDeltaProfile(nextSnap.showDeltaProfile);
+            setShowTpoProfile(nextSnap.showTpoProfile);
+            setShowHistoricalIvWalls(nextSnap.showHistoricalIvWalls);
+            setWorkspacePreset(nextPreset);
+        },
+        [
+            activeOrderFlowStudy,
+            chartLayers,
+            customWorkspaceSnapshot,
+            jevDrawerOpen,
+            rightSidebarPanel,
+            setActiveOrderFlowStudy,
+            setChartLayers,
+            setCustomWorkspaceSnapshot,
+            setJevDrawerOpen,
+            setRightSidebarPanel,
+            setShowDeltaProfile,
+            setShowHistoricalIvWalls,
+            setShowTpoProfile,
+            setStudyPaneOpen,
+            setTopWorkspace,
+            setWorkspacePreset,
+            showDeltaProfile,
+            showHistoricalIvWalls,
+            showTpoProfile,
+            studyPaneOpen,
+            topWorkspace,
+            workspacePreset,
+        ],
+    );
+    const toggleFocusMode = useCallback(() => {
+        if (!focusMode) {
+            setFocusMode(true, {
+                rightSidebarPanel,
+                jevDrawerOpen,
+                riskDrawerOpen,
+                strategyDrawerOpen,
+                studyPaneOpen,
+                orderTicketOpen,
+                tradingBottomOpen,
+                diagnosticsOpen,
+                tipsOpen,
+            });
+            setRightSidebarPanel('NONE');
+            setJevDrawerOpen(false);
+            setRiskDrawerOpen(false);
+            setStrategyDrawerOpen(false);
+            setStudyPaneOpen(false);
+            setOrderTicketOpen(false);
+            setTradingBottomOpen(false);
+            setDiagnosticsOpen(false);
+            setTipsOpen(false);
+            return;
+        }
+        const prior = focusModePriorState;
+        setFocusMode(false, null);
+        if (prior) {
+            setRightSidebarPanel(prior.rightSidebarPanel);
+            setJevDrawerOpen(prior.jevDrawerOpen);
+            setRiskDrawerOpen(prior.riskDrawerOpen);
+            setStrategyDrawerOpen(prior.strategyDrawerOpen);
+            setStudyPaneOpen(prior.studyPaneOpen);
+            setOrderTicketOpen(prior.orderTicketOpen);
+            setTradingBottomOpen(prior.tradingBottomOpen);
+            setDiagnosticsOpen(prior.diagnosticsOpen);
+            setTipsOpen(prior.tipsOpen);
+        }
+    }, [
+        diagnosticsOpen,
+        focusMode,
+        focusModePriorState,
+        jevDrawerOpen,
+        orderTicketOpen,
+        rightSidebarPanel,
+        riskDrawerOpen,
+        setFocusMode,
+        setJevDrawerOpen,
+        setRightSidebarPanel,
+        setRiskDrawerOpen,
+        setStrategyDrawerOpen,
+        setStudyPaneOpen,
+        setTradingBottomOpen,
+        strategyDrawerOpen,
+        studyPaneOpen,
+        tipsOpen,
+        tradingBottomOpen,
+    ]);
     useEffect(() => {
         if (typeof document !== 'undefined') {
             document.documentElement.dataset.theme = theme;
@@ -765,11 +902,16 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'r') {
                 event.preventDefault();
                 toggleRiskDrawer();
+                return;
+            }
+            if (!event.ctrlKey && !event.metaKey && !event.altKey && event.shiftKey && event.key.toLowerCase() === 'f') {
+                event.preventDefault();
+                toggleFocusMode();
             }
         };
         window.addEventListener('keydown', handler);
         return () => window.removeEventListener('keydown', handler);
-    }, [toggleRiskDrawer]);
+    }, [toggleFocusMode, toggleRiskDrawer]);
 
     const isLiveOptionsUnavailable = (dataMode === 'LIVE' && (isError || data.dataMode !== 'LIVE')) || replayActive;
 
@@ -1114,10 +1256,58 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                         <HeaderGammaRegimeBadge />
                     </div>
 
-                    {/* Right: New York Clock + Layout + Grouped Workspaces, Sim Trade, Appearance & Chart Settings */}
+                    {/* Right: Presets, New York Clock, Focus Mode, Workspaces, Sim Trade & Settings */}
                     <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 ml-auto">
+                        {!focusMode && (
+                            <div
+                                data-testid="workspace-preset-switcher"
+                                role="group"
+                                aria-label="Workspace presets"
+                                className="hidden xl:inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[12px]"
+                            >
+                                {(['ANALYSIS', 'EXECUTION', 'RESEARCH', 'CUSTOM'] as const).map((presetId) => {
+                                    const active = workspacePreset === presetId;
+                                    const meta = WORKSPACE_PRESET_LABELS[presetId];
+                                    return (
+                                        <button
+                                            key={presetId}
+                                            type="button"
+                                            data-testid={`preset-btn-${presetId.toLowerCase()}`}
+                                            aria-pressed={active}
+                                            title={meta.description}
+                                            onClick={() => applyWorkspacePreset(presetId)}
+                                            className={cn(
+                                                'rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
+                                                active
+                                                    ? 'bg-[var(--bg-elevated)] text-[var(--accent)]'
+                                                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                                            )}
+                                        >
+                                            {meta.label}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
                         <NewYorkClock />
-                        <LayoutFile />
+                        <button
+                            type="button"
+                            data-testid="header-focus-mode-btn"
+                            aria-pressed={focusMode}
+                            title={focusMode ? 'Exit Focus Mode (Shift+F)' : 'Enter Focus Mode (Shift+F)'}
+                            onClick={toggleFocusMode}
+                            className={cn(
+                                'flex shrink-0 whitespace-nowrap h-8 items-center gap-1 rounded-md border px-2 text-[12px] font-medium transition-colors cursor-pointer',
+                                focusMode
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                    : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                            )}
+                        >
+                            {focusMode ? <Minimize2 className="size-3.5" aria-hidden="true" /> : <Maximize2 className="size-3.5" aria-hidden="true" />}
+                            <span className={cn(focusMode ? 'inline' : 'hidden sm:inline')}>{focusMode ? 'Exit Focus' : 'Focus'}</span>
+                        </button>
+                        {!focusMode && <LayoutFile />}
+                        {!focusMode && (
                         <Popover.Root open={workspaceMenuOpen} onOpenChange={setWorkspaceMenuOpen}>
                             <Popover.Trigger asChild>
                                 <button
@@ -1166,6 +1356,36 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                                 >
                                                     <Icon className="size-3.5 shrink-0" />
                                                     <span>{label}</span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+
+                                    <div className="px-2 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                        Workspace Presets
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-1 pb-2 border-b border-[var(--border-subtle)]">
+                                        {(['ANALYSIS', 'EXECUTION', 'RESEARCH', 'CUSTOM'] as const).map((presetId) => {
+                                            const active = workspacePreset === presetId;
+                                            const meta = WORKSPACE_PRESET_LABELS[presetId];
+                                            return (
+                                                <button
+                                                    key={presetId}
+                                                    type="button"
+                                                    data-testid={`menu-preset-btn-${presetId.toLowerCase()}`}
+                                                    aria-pressed={active}
+                                                    onClick={() => {
+                                                        applyWorkspacePreset(presetId);
+                                                        setWorkspaceMenuOpen(false);
+                                                    }}
+                                                    className={cn(
+                                                        'rounded px-2 py-1 text-left text-[12px] font-medium border transition-colors cursor-pointer',
+                                                        active
+                                                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]',
+                                                    )}
+                                                >
+                                                    {meta.label}
                                                 </button>
                                             );
                                         })}
@@ -1263,9 +1483,10 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                 </Popover.Content>
                             </Popover.Portal>
                         </Popover.Root>
+                        )}
 
-                        <OptionsLab data={effectiveOptionsData} replay={replayActive} scope={exactFlow?dteFilter+" · "+exactFlow:dteFilter} drift={netDrift.data} bars={marketFeed.candles} tf={timeframe} venue={marketVenue}/>
-                        <WorkspaceAccount />
+                        {!focusMode && <OptionsLab data={effectiveOptionsData} replay={replayActive} scope={exactFlow?dteFilter+" · "+exactFlow:dteFilter} drift={netDrift.data} bars={marketFeed.candles} tf={timeframe} venue={marketVenue}/>}
+                        {!focusMode && <WorkspaceAccount />}
                         <button
                             type="button"
                             ref={jevTriggerRef}

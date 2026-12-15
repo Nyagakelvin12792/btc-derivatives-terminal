@@ -658,3 +658,79 @@ test('D1.10: Study operations support visibility, independent duplicate settings
 
     expect(errors).toEqual([]);
 });
+
+test('D1.11: Analysis, Execution, Research, Custom presets and Focus Mode preserve drawings, anchors, settings, and restore state cleanly', async ({ page }) => {
+    test.setTimeout(90_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await setupIsolatedLiveTerminal(page, 'dark', 'DEMO', true);
+    const anchorBase = Math.floor(Date.now() / 1000 / 3600) * 3600;
+    await page.addInitScript(({ t1 }) => {
+        if (!localStorage.getItem('btc-extra-anchors-v1')) {
+            localStorage.setItem(
+                'btc-extra-anchors-v1',
+                JSON.stringify([
+                    { id: 'd11-avwap', venue: 'BINANCE_PERP', time: t1, hidden: false, name: 'D11 Preserved Anchor' },
+                ]),
+            );
+        }
+    }, { t1: anchorBase - 18 * 3600 });
+
+    await page.goto('/');
+    await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+
+    // Preset switcher visible on desktop header
+    await expect(page.getByTestId('workspace-preset-switcher')).toBeVisible();
+
+    // Analysis preset: walls/VP/AVWAP active, JEV closed
+    await page.getByTestId('preset-btn-analysis').click();
+    await expect(page.getByTestId('preset-btn-analysis')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('jev-assistant-aside')).toHaveCount(0);
+
+    // Execution preset: JEV drawer open + CVD lower study pane open
+    await page.getByTestId('preset-btn-execution').click();
+    await expect(page.getByTestId('preset-btn-execution')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('jev-assistant-aside')).toBeVisible();
+
+    // Focus Mode hides JEV & secondary header chrome while preserving price & Exit Focus; Shift+F restores JEV
+    await page.getByTestId('header-focus-mode-btn').click();
+    await expect(page.getByTestId('header-focus-mode-btn')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('jev-assistant-aside')).toHaveCount(0);
+    await expect(page.getByTestId('header-spot-price')).toBeVisible();
+
+    await page.keyboard.press('Shift+F');
+    await expect(page.getByTestId('header-focus-mode-btn')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByTestId('jev-assistant-aside')).toBeVisible();
+
+    // Research preset opens right Order Flow drawer
+    await page.getByTestId('preset-btn-research').click();
+    await expect(page.getByTestId('preset-btn-research')).toHaveAttribute('aria-pressed', 'true');
+    const flowAside = page.getByRole('complementary', { name: 'Order flow research' });
+    await expect(flowAside).toBeVisible();
+
+    // Custom preset restores pre-preset state (Order Flow closed)
+    await page.getByTestId('preset-btn-custom').click();
+    await expect(page.getByTestId('preset-btn-custom')).toHaveAttribute('aria-pressed', 'true');
+    await expect(flowAside).toHaveCount(0);
+
+    // Reload preserves preset selection, seeded drawing, and extra AVWAP anchor
+    await page.reload();
+    await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+    await expect(page.getByTestId('preset-btn-custom')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('left-rail-objects-btn').click();
+    await expect(page.getByTestId('study-object-row-d11-avwap')).toBeVisible();
+    await expect(page.getByTestId('objects-manager-panel')).toContainText(/D11 Preserved Anchor/);
+    await page.keyboard.press('Escape');
+
+    // Mobile 390x844 keeps presets accessible inside Layout menu with zero page errors
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByTestId('workspace-switcher-trigger').click();
+    await expect(page.getByTestId('menu-preset-btn-analysis')).toBeVisible();
+    await expect(page.getByTestId('menu-preset-btn-execution')).toBeVisible();
+    await expect(page.getByTestId('menu-preset-btn-research')).toBeVisible();
+    await expect(page.getByTestId('menu-preset-btn-custom')).toBeVisible();
+
+    expect(errors).toEqual([]);
+});

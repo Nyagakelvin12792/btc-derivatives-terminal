@@ -42,6 +42,12 @@ import {
     type AmtDeltaSettings,
 } from '../indicators/amt-delta-tape';
 import type { StrategyTradeMarker } from '../strategy/backtest-runner';
+import type {
+    FocusModeSnapshot,
+    RightSidebarPanelId,
+    WorkspacePresetId,
+    WorkspacePresetSnapshot,
+} from './workspace-presets';
 
 export type TerminalThemeMode = 'dark' | 'light';
 export type TerminalDensityMode = 'compact' | 'standard' | 'detailed';
@@ -140,11 +146,22 @@ export interface Ux21StoreState {
     showBarCloseCountdown: boolean;
     chartToolsHidden: boolean;
     hiddenToolsSnapshot: HiddenToolsSnapshot | null;
+    workspacePreset: WorkspacePresetId;
+    customWorkspaceSnapshot: WorkspacePresetSnapshot | null;
+    rightSidebarPanel: RightSidebarPanelId;
+    focusMode: boolean;
+    focusModePriorState: FocusModeSnapshot | null;
 
     setTheme: (theme: TerminalThemeMode) => void;
     toggleTheme: () => void;
     setDensityMode: (densityMode: TerminalDensityMode) => void;
     setTopWorkspace: (tab: TopWorkspaceTab) => void;
+    setWorkspacePreset: (preset: WorkspacePresetId) => void;
+    setCustomWorkspaceSnapshot: (snapshot: WorkspacePresetSnapshot | null) => void;
+    setRightSidebarPanel: (
+        panel: RightSidebarPanelId | ((prev: RightSidebarPanelId) => RightSidebarPanelId),
+    ) => void;
+    setFocusMode: (enabled: boolean, prior?: FocusModeSnapshot | null) => void;
     setIvWallsOnlyMode: (enabled: boolean) => void;
     toggleIvWallsOnlyMode: () => void;
     setShowHistoricalIvWalls: (enabled: boolean) => void;
@@ -204,6 +221,11 @@ export const useUx21Store = create<Ux21StoreState>()(
             riskDrawerOpen: false,
             studyLegendCollapsed: true,
             objectsManagerOpen: false,
+            workspacePreset: 'CUSTOM',
+            customWorkspaceSnapshot: null,
+            rightSidebarPanel: 'NONE',
+            focusMode: false,
+            focusModePriorState: null,
             activeSettingsModal: null,
             vpSettings: loadPersistedVolumeProfileSettings(),
             vpRange: null,
@@ -232,6 +254,18 @@ export const useUx21Store = create<Ux21StoreState>()(
             toggleTheme: () => set((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' })),
             setDensityMode: (densityMode) => set({ densityMode }),
             setTopWorkspace: (topWorkspace) => set({ topWorkspace }),
+            setWorkspacePreset: (workspacePreset) => set({ workspacePreset }),
+            setCustomWorkspaceSnapshot: (customWorkspaceSnapshot) => set({ customWorkspaceSnapshot }),
+            setRightSidebarPanel: (panel) =>
+                set((s) => ({
+                    rightSidebarPanel: typeof panel === 'function' ? panel(s.rightSidebarPanel) : panel,
+                })),
+            setFocusMode: (focusMode, prior) =>
+                set((s) => ({
+                    focusMode,
+                    focusModePriorState:
+                        prior !== undefined ? prior : focusMode ? s.focusModePriorState : null,
+                })),
             setIvWallsOnlyMode: (ivWallsOnlyMode) => set({ ivWallsOnlyMode }),
             toggleIvWallsOnlyMode: () => set((s) => ({ ivWallsOnlyMode: !s.ivWallsOnlyMode })),
             setShowHistoricalIvWalls: (showHistoricalIvWalls) => set({ showHistoricalIvWalls }),
@@ -370,12 +404,14 @@ export const useUx21Store = create<Ux21StoreState>()(
         }),
         {
             name: 'btc-terminal-ux21-v1',
-            version: 6,
+            version: 7,
             partialize: (state) => ({
                 vpRange: state.vpRange, deltaRange: state.deltaRange, tpoRange: state.tpoRange,
                 theme: state.theme,
                 densityMode: state.densityMode,
                 topWorkspace: state.topWorkspace,
+                workspacePreset: state.workspacePreset,
+                customWorkspaceSnapshot: state.customWorkspaceSnapshot,
                 ivWallsOnlyMode: state.ivWallsOnlyMode,
                 showHistoricalIvWalls: state.showHistoricalIvWalls,
                 showAoiSignals: state.showAoiSignals,
@@ -416,6 +452,14 @@ export const useUx21Store = create<Ux21StoreState>()(
                     densityMode:
                         p.densityMode === 'compact' || p.densityMode === 'detailed' ? p.densityMode : 'standard',
                     topWorkspace,
+                    workspacePreset:
+                        p.workspacePreset === 'ANALYSIS' ||
+                        p.workspacePreset === 'EXECUTION' ||
+                        p.workspacePreset === 'RESEARCH' ||
+                        p.workspacePreset === 'CUSTOM'
+                            ? p.workspacePreset
+                            : 'CUSTOM',
+                    customWorkspaceSnapshot: p.customWorkspaceSnapshot ?? null,
                     ivWallsOnlyMode: p.ivWallsOnlyMode ?? false,
                     showHistoricalIvWalls: p.showHistoricalIvWalls ?? false,
                     showAoiSignals: p.showAoiSignals ?? false,
@@ -462,6 +506,17 @@ export const useUx21Store = create<Ux21StoreState>()(
                             ? p.densityMode
                             : current.densityMode,
                     topWorkspace: safeTopWorkspace,
+                    workspacePreset:
+                        p.workspacePreset === 'ANALYSIS' ||
+                        p.workspacePreset === 'EXECUTION' ||
+                        p.workspacePreset === 'RESEARCH' ||
+                        p.workspacePreset === 'CUSTOM'
+                            ? p.workspacePreset
+                            : current.workspacePreset,
+                    customWorkspaceSnapshot: p.customWorkspaceSnapshot ?? current.customWorkspaceSnapshot ?? null,
+                    rightSidebarPanel: 'NONE',
+                    focusMode: false,
+                    focusModePriorState: null,
                     studyLegendCollapsed: Boolean(p.studyLegendCollapsed ?? true),
                     showAoiSignals: p.showAoiSignals ?? false,
                     vpSettings: parsedVp.success ? parsedVp.data : DEFAULT_VOLUME_PROFILE_SETTINGS,

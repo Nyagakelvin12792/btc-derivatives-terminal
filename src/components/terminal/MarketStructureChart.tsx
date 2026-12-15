@@ -2336,7 +2336,8 @@ export default function MarketStructureChart({
 
     type ExtraAnchor={tile?:number,onlyTf?:string,width?:1|2|3|4,opacity?:number,dash?:0|1|2,av?:AvwapSettings,vp?:typeof storeVpSettings,dp?:typeof deltaSettings,tp?:typeof tpoSettings,id:string,venue:string,time:number,hidden:boolean,end?:number,profile?:boolean,locked?:boolean,name?:string,color?:string,bands?:boolean,group?:string,deleted?:boolean,source?:typeof avwapSettings.priceSource,period?:typeof tpoSettings.periodMinutes,clock?:boolean,rows?:number,kind?:"delta"|"tpo"|"cvd",va?:number,sd?:number,watch?:boolean,favorite?:boolean,trail?:boolean};
     const [floating,setFloating]=useState(false);
-    const [rightSidebarPanel, setRightSidebarPanel] = useState<'NONE' | 'ORDER_FLOW' | 'NET_DRIFT'>('NONE');
+    const rightSidebarPanel = useUx21Store((s) => s.rightSidebarPanel);
+    const setRightSidebarPanel = useUx21Store((s) => s.setRightSidebarPanel);
     const [editing,editStudy]=useState<string|null>(null);
     const [extras,setExtras]=useState<ExtraAnchor[]>([]);
     const [anchorsReady,setAnchorsReady]=useState(false);
