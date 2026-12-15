@@ -268,6 +268,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
     const [activeTool, setActiveTool] = useState<ChartTool>('cursor');
     const [keepDrawing, setKeepDrawing] = useState(false);
     const [selectedDrawing, setSelectedDrawing] = useState<DrawingObject | null>(null);
+    const jevTriggerRef = useRef<HTMLButtonElement | null>(null);
     const positionUpdateRef = useRef<((prices: PositionPrices, drawingId?: string) => void) | null>(null);
 
     const handleRegisterPositionUpdater = useCallback((updater: ((prices: PositionPrices, drawingId?: string) => void) | null) => {
@@ -1267,6 +1268,36 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                         <WorkspaceAccount />
                         <button
                             type="button"
+                            ref={jevTriggerRef}
+                            data-testid="header-jev-toggle-btn"
+                            aria-expanded={jevDrawerOpen}
+                            onClick={() => {
+                                if (topWorkspace !== 'CHART') setTopWorkspace('CHART');
+                                const next = !jevDrawerOpen;
+                                if (next && typeof window !== 'undefined' && window.innerWidth < 768) {
+                                    setRiskDrawerOpen(false);
+                                    setOrderTicketOpen(false);
+                                    setTradingBottomOpen(false);
+                                    setDiagnosticsOpen(false);
+                                    setTipsOpen(false);
+                                    setStrategyDrawerOpen(false);
+                                }
+                                setJevDrawerOpen(next);
+                            }}
+                            title="Toggle JEV Setup Card assistant"
+                            className={cn(
+                                'flex shrink-0 whitespace-nowrap h-8 items-center gap-1 px-2.5 rounded-md border text-[13px] font-medium transition-colors cursor-pointer',
+                                jevDrawerOpen
+                                    ? 'border-[var(--gold)] bg-[var(--gold-soft)] text-[var(--gold)]'
+                                    : 'border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:border-[var(--gold)]/60',
+                            )}
+                        >
+                            <JevReticleIcon className="size-3.5" aria-hidden="true" />
+                            <span>JEV</span>
+                        </button>
+
+                        <button
+                            type="button"
                             onClick={() => {
                                 if (topWorkspace !== 'CHART') setTopWorkspace('CHART');
                                 const next = !orderTicketOpen;
@@ -1897,7 +1928,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                 )}
 
                                 {/* Right Collapsible Jev Trading Analysis Assistant & Paper Risk Dock */}
-                                {jevDrawerOpen && isDesktop && (
+                                {jevDrawerOpen && (
                                     <>
                                         <SidePaneResizeDivider
                                             width={sidePaneWidths.jev}
@@ -1907,7 +1938,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                         <div
                                             data-testid="jev-assistant-aside"
                                             style={{ '--jev-w': `${sidePaneWidths.jev}px` } as React.CSSProperties}
-                                            className="w-full lg:w-[var(--jev-w)] shrink-0 h-full [&>aside]:w-full [&>aside]:lg:w-full"
+                                            className="w-full shrink-0 h-full lg:w-[var(--jev-w)] max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:bg-[var(--bg-surface)] [&>aside]:w-full [&>aside]:lg:w-full"
                                         >
                                             <JevAssistantInspector
                                                 data={effectiveOptionsData}
@@ -1922,7 +1953,10 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                                 replayCursorMs={replayCursorMs}
                                                 replaySessionId={replaySessionId}
                                                 onOpenSimulatorTicket={() => setOrderTicketOpen(true)}
-                                                onClose={() => setJevDrawerOpen(false)}
+                                                onClose={() => {
+                                                    setJevDrawerOpen(false);
+                                                    requestAnimationFrame(() => jevTriggerRef.current?.focus());
+                                                }}
                                             />
                                         </div>
                                     </>

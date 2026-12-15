@@ -414,3 +414,55 @@ test('D1.07 removes Liquidity Live from plot and shows venue and feed health in 
 
     expect(errors).toEqual([]);
 });
+
+test('D1.08: JEV drawer opens via one-click header toggle, expands evidence cleanly, restores focus on Escape, and works on mobile', async ({ page }) => {
+    test.setTimeout(90_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await setupIsolatedLiveTerminal(page, 'dark', 'DEMO');
+    await page.goto('/');
+    await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+    await page.waitForSelector('[data-testid="header-jev-toggle-btn"]');
+
+    const headerBtn = page.getByTestId('header-jev-toggle-btn');
+    await expect(headerBtn).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('jev-assistant-aside')).toHaveCount(0);
+
+    // One-click header toggle opens JEV Setup Card with collapsed evidence by default
+    await headerBtn.click();
+    await expect(headerBtn).toHaveAttribute('aria-expanded', 'true');
+    const aside = page.getByTestId('jev-assistant-aside');
+    await expect(aside).toBeVisible();
+    await expect(page.getByTestId('jev-verdict-badge')).toBeVisible();
+
+    const evidenceToggle = page.getByTestId('jev-evidence-toggle');
+    await expect(evidenceToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('jev-evidence-panel')).toHaveCount(0);
+
+    // Expanding evidence reveals detailed telemetry (visit delta & options context)
+    await evidenceToggle.click();
+    await expect(evidenceToggle).toHaveAttribute('aria-expanded', 'true');
+    const evidencePanel = page.getByTestId('jev-evidence-panel');
+    await expect(evidencePanel).toBeVisible();
+    await expect(evidencePanel).toContainText(/Visit delta/i);
+    await expect(evidencePanel).toContainText(/Options and Net Drift context/i);
+
+    // Escape closes JEV drawer and restores focus to header toggle
+    await aside.locator('aside').press('Escape');
+    await expect(page.getByTestId('jev-assistant-aside')).toHaveCount(0);
+    await expect(headerBtn).toHaveAttribute('aria-expanded', 'false');
+    await expect(headerBtn).toBeFocused();
+
+    // Mobile 390x844 drawer opens full-viewport and closes via Close button
+    await page.setViewportSize({ width: 390, height: 844 });
+    await headerBtn.click();
+    await expect(page.getByTestId('jev-assistant-aside')).toBeVisible();
+    const mobileAsideBox = (await page.getByTestId('jev-assistant-aside').boundingBox())!;
+    expect(mobileAsideBox.width).toBeGreaterThanOrEqual(380);
+    await page.getByRole('button', { name: 'Close Jev Assistant' }).click();
+    await expect(page.getByTestId('jev-assistant-aside')).toHaveCount(0);
+
+    expect(errors).toEqual([]);
+});
