@@ -880,3 +880,96 @@ test('D1.15: Heatmap survives rapid 1m/5m/1H/4H timeframe switches, pan dragging
 
     expect(errors).toEqual([]);
 });
+
+test('D1.16: Full workspace regression matrix across themes, slow feed, startup under cursor, zoom/pan, comparison charts, panels, and reload', async ({ browser, baseURL }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+
+    for (const theme of ['dark', 'light'] as const) {
+        const ctx = await browser.newContext({ baseURL, viewport: { width: 1440, height: 900 } });
+        const page = await ctx.newPage();
+        page.on('pageerror', (e) => errors.push(`${theme}: ${e.message}`));
+
+        await setupIsolatedLiveTerminal(page, theme, 'LIVE', true);
+        // Simulate a 600ms slow market feed response via Playwright route fallback
+        await page.route('**/api/binance/market*', async (route) => {
+            await new Promise((res) => setTimeout(res, 600));
+            return route.fallback();
+        });
+
+        // Startup under cursor over primary chart plot
+        await page.mouse.move(720, 420);
+        await page.goto('/');
+        await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+        await expect(page.getByTestId('header-spot-price')).toBeVisible();
+        await expect(page.getByTestId('header-ohlc-readout')).toBeVisible();
+
+        // Studies expand & collapse
+        const studyToggle = page.getByTestId('study-legend-toggle');
+        await studyToggle.click();
+        await expect(page.getByTestId('chart-study-legend-panel')).toBeVisible();
+        await studyToggle.click();
+        await expect(page.getByTestId('chart-study-legend-panel')).toHaveCount(0);
+
+        // JEV drawer open & close
+        const jevBtn = page.getByTestId('header-jev-toggle-btn');
+        await jevBtn.click();
+        await expect(page.getByTestId('jev-assistant-aside')).toBeVisible();
+        await jevBtn.click();
+        await expect(page.getByTestId('jev-assistant-aside')).toHaveCount(0);
+
+        // Net Drift right sidebar open & close
+        const driftBtn = page.getByTestId('right-rail-net-drift-btn');
+        await driftBtn.click();
+        await expect(page.getByTestId('right-sidebar-net-drift')).toBeVisible();
+        await driftBtn.click();
+        await expect(page.getByTestId('right-sidebar-net-drift')).toHaveCount(0);
+
+        // Objects & 2-chart comparison grid toggle
+        const objectsBtn = page.getByTestId('left-rail-objects-btn');
+        await objectsBtn.click();
+        const objPanel = page.getByTestId('objects-manager-panel');
+        await expect(objPanel).toBeVisible();
+        await objPanel.getByText('Chart layout and stacked panels').click();
+        await objPanel.getByRole('button', { name: '2 charts', exact: true }).click();
+        await expect(page.getByLabel('Comparison chart', { exact: true })).toHaveCount(1);
+        await objPanel.getByRole('button', { name: '1 chart', exact: true }).click();
+        await expect(page.getByLabel('Comparison chart', { exact: true })).toHaveCount(0);
+        await objectsBtn.click();
+        await expect(objPanel).toHaveCount(0);
+
+        // Reversible Focus Mode
+        const focusBtn = page.getByTestId('header-focus-mode-btn');
+        await focusBtn.click();
+        await expect(focusBtn).toHaveAttribute('aria-pressed', 'true');
+        await focusBtn.click();
+        await expect(focusBtn).toHaveAttribute('aria-pressed', 'false');
+
+        // Wheel zoom + drag pan
+        const canvas = page.locator('.tv-lightweight-charts canvas').first();
+        const box = (await canvas.boundingBox())!;
+        const cx = box.x + box.width * 0.5;
+        const cy = box.y + box.height * 0.5;
+        await page.mouse.move(cx, cy);
+        await page.mouse.wheel(0, -180);
+        await page.mouse.wheel(0, 180);
+        await page.mouse.down();
+        await page.mouse.move(cx - 100, cy, { steps: 5 });
+        await page.mouse.up();
+
+        // Reload persistence & bounding-box sanity
+        await page.reload();
+        await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+        await expect(page.getByTestId('header-spot-price')).toBeVisible();
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+
+        const spotBox = (await page.getByTestId('header-spot-price').boundingBox())!;
+        const gammaBox = (await page.getByTestId('header-gamma-regime-badge').boundingBox())!;
+        expect(spotBox.width).toBeGreaterThan(0);
+        expect(gammaBox.width).toBeGreaterThan(0);
+        expect(gammaBox.x + gammaBox.width).toBeLessThanOrEqual(1440);
+        await ctx.close();
+    }
+
+    expect(errors).toEqual([]);
+});

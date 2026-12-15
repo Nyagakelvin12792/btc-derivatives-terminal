@@ -67,3 +67,10 @@
 | JEV Assistant & Setup Card | `JevAssistantInspector.tsx`, `src/lib/amt/jev-level-watch.ts`, `jev-options-context.ts` | Working; static verbose card inside drawer | Make collapsible on right sidebar with compact Setup Card & expandable evidence (`D1.08`), preserving all rules & data disclosures | `jev-level-watch.test.ts`, `jev-level-watch.pw.ts` |
 | Session References (`PDH/PDL/PWH/PWL`) & NY Clock | `src/lib/amt/previous-extremes.ts`, `TradingSessionsOverlay.tsx`, `NewYorkClock` | Working | Keep NY Clock visible in top bar (`D1.05`) and historical confluence intact | `d1-workspace.pw.ts` |
 | Macro SVAF, Tips, Diagnostics, Layout Export/Import, Workspace Account (`/project-control`) | `MacroSvafWorkspace.tsx`, `TipsEducationDrawer.tsx`, `CandleDiagnosticsModal.tsx`, `LayoutFile.tsx`, `WorkspaceAccount.tsx` | Working (Supabase sync intentionally deferred) | Keep all routes/dialogs reachable via header Workspace/Tools menu & status bar without erasing storage keys | `workspace-transfer.test.ts`, `ux16-workspace-shell.test.ts` |
+
+---
+
+## 6. Post-D1.16 Release D.1 Parity Verification Summary
+
+- All Release D.1 tasks (`D1.01`–`D1.16`) passed with **zero feature removals**, untouched protected analytical/quant/Deribit pipelines (`src/lib/quant/`, `src/lib/deribit/`, `src/app/api/deribit/`, `STATE.md`), and preserved `useTerminalStore.workspaceMode` (`CONTEXT | FLOW | SETUP`) + backward-compatible `localStorage` migrations (`btc-terminal-ui-v1`, `btc-terminal-ux21-v1`, `btc-extra-anchors-v1`, `btc-terminal-drawings-v1`, `btc-study-templates-v1`).
+- Final verification gate: `npx tsc --noEmit` (`0` errors), `npx vitest run --maxWorkers=2` (`137` files / `721` tests passed), `npm run build` (`21` routes, `0` errors), and Playwright (`msedge`, `23/23` passed across `d1-workspace.pw.ts`, `jev-level-watch.pw.ts`, `options-lab.pw.ts`, `release-b.pw.ts`, `release-d.pw.ts`).

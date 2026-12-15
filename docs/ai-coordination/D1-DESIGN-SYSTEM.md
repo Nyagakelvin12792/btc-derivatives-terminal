@@ -71,3 +71,10 @@
 ## 5. Contextual Education Specification (`MetricTooltip.tsx`)
 
 Covers all 18 core metrics (`GEX`, `GAMMA_REGIME`, `IV_WALLS`, `IMPLIED_VOL`, `REALIZED_VOL`, `SKEW`, `OPEN_INTEREST`, `NET_DRIFT`, `CVD`, `DELTA`, `ABSORPTION`, `EXHAUSTION`, `ACCEPTANCE`, `REJECTION`, `LIQUIDITY_HEATMAP`, `TRADE_BUBBLES`, `TAPE_SPEED`, `FOOTPRINT_IMBALANCE`), always stating: **Metric & Units**, **Source**, **Interpretation**, **Key Limitation**, and **Missing-Data Semantics**.
+
+---
+
+## 6. Post-D1.16 Implementation & Visual Audit Sign-Off
+
+- Verified across Dark & Light themes at `1920x1080`, `1600x900`, `1440x900`, `1366x768`, `1280x720`, `1024x768`, `768x1024`, and `390x844` (`docs/ai-coordination/screenshots/d1-final/`, `16/16` screenshots, `0` page errors, `0` visible bounding-box overlaps).
+- Preserved WCAG AA dark & light contrast overrides (`globals.css`), tabular numerals, color + symbol/label redundancy (`+Γ Modeled`, Bid teal vs Ask amber heatmap ramps + `Resting L2` dollar legend), `120–160 ms` transitions honoring `prefers-reduced-motion`, and `60.0 FPS` / `16.67 ms` idle frame cadence (`d1-final-metrics.json`).

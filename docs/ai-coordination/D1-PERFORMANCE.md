@@ -46,3 +46,24 @@ Measured via Playwright + Chromium DevTools Protocol (`Performance.getMetrics` &
 - **Captures verified**: `8/8` screenshots (`1920x1080`, `1440x900`, `1366x768`, `390x844` in both `dark` and `light`), `0` page errors (`errors: []`).
 - **Plot clutter removed**: `gammaPlotCaptionPresent: false`, `floatingObjectsSummaryPresent: false`, `floatingLiquidityBadgePresent: false`, and `expandedStudiesPanelOnDefault: false` across all `8/8` captures.
 - **Overflow & collisions**: `scrollOverflowX: 0` and `headerOverflowX: 0` across all `8/8` captures. Zero bounding-box overlaps across all `6` desktop captures and `dark/390x844`. On `light/390x844`, `leftRailObjects` is positioned inside the scrollable left drawing rail below the fold (`y: 822` inside `overflow-y-auto` container), creating a non-visual `getBoundingClientRect` intersection with `footerFeed` (`y: 823`), while `toolbarOverflowX: 286` on `390x844` reflects the horizontal-scrolling secondary chart toolbar (`overflow-x-auto`).
+
+---
+
+## 4. Final Post-D1.16 Measurements (`D1.01` vs `D1.09` vs `D1.16`)
+
+Measured via Playwright + Chromium DevTools Protocol (`Performance.getMetrics` & `requestAnimationFrame` sampling in [`d1-final-metrics.json`](./d1-final-metrics.json)) on `http://127.0.0.1:3010` (`next start`, Microsoft Edge `msedge`, `1440x900` dark theme, populated `240`-candle LIVE fixture + options chain, default D1.12 calm settings with heatmap off until toggled):
+
+| Metric | Baseline (`D1.01`) | Post-Run-1 (`D1.09`) | Final (`D1.16`) | Net Delta (`D1.01 -> D1.16`) | Target Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Idle FPS / Avg Frame ms (`45` rAF frames) | `35.7 FPS` / `28.03 ms` (`116.6 ms` max) | `57.4 FPS` / `17.42 ms` (`33.4 ms` max) | **`60.0 FPS` / `16.67 ms` (`16.9 ms` max)** | **+68.1% FPS** / **-85.5% max frame spike** | **Meets `~60 FPS` (`<= 16.7 ms` avg)** |
+| Chart pan / drag (`15` steps + release) | `73` `LayoutCount` deltas / `7545.39 ms` | `32` `LayoutCount` deltas / `2228.39 ms` | **`25` `LayoutCount` deltas / `1833.89 ms`** | **-65.8% layouts** / **-75.7% drag window** | Materially reduced layout thrashing |
+| Crosshair Sweep latency (`8` moves + rAF) | `1541.25 ms` | `462.25 ms` | **`361.20 ms`** | **-76.6%** | Substantially faster leaf isolation (`hover-bus`) |
+| Toolbar Click latency (`Indicators` open) | `1504.33 ms` | `492.13 ms` | **`364.39 ms`** | **-75.8%** | Improved, still above `< 100 ms` aspirational budget in headless Edge |
+| JS Heap Used (`JSHeapUsedSize`) | `57.98 MB` | `34.32 MB` | **`23.08 MB`** | **-60.2%** | Bounded memory profile |
+
+### Final 16-Viewport Layout & Visual Verification (`docs/ai-coordination/screenshots/d1-final/`)
+
+- **Captures verified**: `16/16` screenshots across all `8` viewports (`1920x1080`, `1600x900`, `1440x900`, `1366x768`, `1280x720`, `1024x768`, `768x1024`, `390x844`) in both `dark` and `light` themes (`0` page errors).
+- **Visible-area collision checks**: `0` visible bounding-box overlaps (`overlaps: []` after overflow-container visibility clipping) across all `16/16` captures; `scrollOverflowX: 0` and `headerOverflowX: 0` across all `16/16` captures.
+- **Clutter & default hygiene**: `gammaPlotCaptionPresent: false`, `floatingObjectsSummaryPresent: false`, `floatingLiquidityBadgePresent: false`, `expandedStudiesPanelOnDefault: false`, and `heatmapDefaultedOff: true` across all `16/16` captures.
+- **Honest remaining caveats**: `toolbarClickMs` measured `364.39 ms` (exceeds `< 100 ms` goal in headless Edge); `toolbarOverflowX` measures `105 px` (`768x1024`) and `286 px` (`390x844`) due to intentional horizontal scroll (`overflow-x-auto`) on the secondary timeframe/DTE toolbar on tablet/phone widths.
