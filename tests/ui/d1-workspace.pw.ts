@@ -777,3 +777,47 @@ test('D1.12: Depth heatmap defaults OFF for fresh layouts, respects saved state,
 
     expect(errors).toEqual([]);
 });
+
+test('D1.13: Heatmap displays dollar legend and Bid/Ask colors with persisted Min USD, persistence, opacity, and color theme', async ({ page }) => {
+    test.setTimeout(90_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await setupIsolatedLiveTerminal(page, 'dark', 'LIVE', true);
+    await page.goto('/');
+    await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+
+    // Enable Depth Heatmap from Layers menu
+    await page.getByRole('button', { name: 'Layers' }).click();
+    await page.getByTestId('layer-toggle-liquidity-heatmap').click();
+    await page.keyboard.press('Escape');
+
+    const legend = page.getByTestId('liquidity-dollar-legend');
+    await expect(legend).toBeVisible();
+    await expect(legend).toContainText(/Resting L2/);
+    await expect(legend).toContainText(/Bid/);
+    await expect(legend).toContainText(/Ask/);
+
+    // Configure Min USD ($1M), Min Persistence (2 frames), Opacity, and Color theme
+    await page.getByTestId('liquidity-settings-btn').click();
+    const settingsPop = page.getByTestId('liquidity-settings-popover');
+    await expect(settingsPop).toBeVisible();
+    await page.getByTestId('liquidity-min-usd-select').selectOption('1000000');
+    await page.getByTestId('liquidity-min-persistence-select').selectOption('2');
+    await page.getByTestId('liquidity-color-select').selectOption('GRAPHITE_AMBER');
+    await page.getByRole('button', { name: 'Close Heatmap settings' }).click();
+
+    await expect(legend).toContainText(/\$1M/);
+    await expect(legend).toContainText(/≥2f/);
+    await expect(page.getByTestId('liquidity-heatmap')).toHaveAttribute('data-color-theme', 'GRAPHITE_AMBER');
+
+    // Reload preserves configured settings
+    await page.reload();
+    await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+    await expect(page.getByTestId('liquidity-dollar-legend')).toContainText(/\$1M/);
+    await expect(page.getByTestId('liquidity-dollar-legend')).toContainText(/≥2f/);
+    await expect(page.getByTestId('liquidity-heatmap')).toHaveAttribute('data-color-theme', 'GRAPHITE_AMBER');
+
+    expect(errors).toEqual([]);
+});

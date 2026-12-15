@@ -638,12 +638,13 @@ export default function MarketStructureChart({
     const [cvdSourceMode, setCvdSourceMode] = useState<CvdSourceMode>(() => loadPersistedStudySettings().cvdSourceMode);
     const lowerCrosshairRafRef = useRef<number | null>(null);
     const rangeBoundsRafRef = useRef<number | null>(null);
-    const [liquidityDensityMode, setLiquidityDensityMode] = useState<LiquidityDensityMode>('FOCUSED');
     const [cvdResetMarkers, setCvdResetMarkers] = useState<Array<{ time: number; x: number }>>([]);
     const [profileQueryRange, setProfileQueryRange] = useState<{ startTimeSeconds: number; endTimeSeconds: number; displayBarSeconds: number } | null>(null);
     const [showAvwapBands, setShowAvwapBands] = useState(true);
     const {
         theme,
+        liquidityHeatmapSettings,
+        setLiquidityHeatmapSettings,
         ivWallsOnlyMode,
         showHistoricalIvWalls,
         showAoiSignals,
@@ -681,6 +682,8 @@ export default function MarketStructureChart({
     } = useUx21Store(
         useShallow((s) => ({
             theme: s.theme,
+            liquidityHeatmapSettings: s.liquidityHeatmapSettings,
+            setLiquidityHeatmapSettings: s.setLiquidityHeatmapSettings,
             ivWallsOnlyMode: s.ivWallsOnlyMode,
             showHistoricalIvWalls: s.showHistoricalIvWalls,
             showAoiSignals: s.showAoiSignals,
@@ -2338,6 +2341,14 @@ export default function MarketStructureChart({
     const [floating,setFloating]=useState(false);
     const rightSidebarPanel = useUx21Store((s) => s.rightSidebarPanel);
     const setRightSidebarPanel = useUx21Store((s) => s.setRightSidebarPanel);
+    const liquidityDensityMode = liquidityHeatmapSettings.densityMode;
+    const setLiquidityDensityMode = useCallback(
+        (mode: LiquidityDensityMode | ((prev: LiquidityDensityMode) => LiquidityDensityMode)) => {
+            const resolved = typeof mode === 'function' ? mode(liquidityHeatmapSettings.densityMode) : mode;
+            setLiquidityHeatmapSettings({ densityMode: resolved });
+        },
+        [liquidityHeatmapSettings.densityMode, setLiquidityHeatmapSettings],
+    );
     const [editing,editStudy]=useState<string|null>(null);
     const [extras,setExtras]=useState<ExtraAnchor[]>([]);
     const [anchorsReady,setAnchorsReady]=useState(false);
@@ -3005,7 +3016,9 @@ export default function MarketStructureChart({
                         priceToY: coordinate,
                         timeToX: continuousTimeToX,
                         timeframeSeconds: Math.max(15, Math.min(300, Math.floor(TIMEFRAME_SECONDS[timeframe] / 12))),
-                        densityMode: liquidityDensityMode,
+                        densityMode: liquidityHeatmapSettings.densityMode,
+                        minNotionalUsd: liquidityHeatmapSettings.minNotionalUsd,
+                        minPersistenceFrames: liquidityHeatmapSettings.minPersistenceFrames,
                     })
                     : [],
                 footprintBars: chartLayers.footprint && trueFlowSnapshot
@@ -3046,7 +3059,7 @@ export default function MarketStructureChart({
         return () => {
             cancelAnimationFrame(frame);
         };
-    }, [chartFootprints, anchorIndex, barCount, barTimes, callWall, chartLayers.footprint, chartLayers.liquidityHeatmap, chartLayers.tradeVolumeProfile, deltaEndIndex, deltaStartIndex, drawingDraft, drawings, firstBarTime, gammaFlip, lastBarTime, liquidityDensityMode, liquidityFeed.frames, maxPain, paintImperativeOverlays, profile, profileEndIndex, profileLevels, profileStartIndex, putWall, secondaryLevels, timeframe, tpoEndIndex, tpoStartIndex, trueFlowSnapshot]);
+    }, [chartFootprints, anchorIndex, barCount, barTimes, callWall, chartLayers.footprint, chartLayers.liquidityHeatmap, chartLayers.tradeVolumeProfile, deltaEndIndex, deltaStartIndex, drawingDraft, drawings, firstBarTime, gammaFlip, lastBarTime, liquidityHeatmapSettings.densityMode, liquidityHeatmapSettings.minNotionalUsd, liquidityHeatmapSettings.minPersistenceFrames, liquidityFeed.frames, maxPain, paintImperativeOverlays, profile, profileEndIndex, profileLevels, profileStartIndex, putWall, secondaryLevels, timeframe, tpoEndIndex, tpoStartIndex, trueFlowSnapshot]);
 
     const refreshDrawings = useCallback(() => {
         if (drawings.length === 0 && !drawingDraft) {
@@ -5236,7 +5249,13 @@ export default function MarketStructureChart({
                     cells={liquidityFeed.sequence.state==='LIVE'&&!liquidityFeed.resyncRequired?overlayLayout.heatmapCells:[]}
                     width={overlayLayout.width} height={overlayLayout.height} state={liquidityFeed.sequence.state} connected={liquidityFeed.connected}
                     paused={liquidityFeed.paused} frameCount={liquidityFeed.frames.length} warmupPercent={liquidityFeed.coverage.warmupPercent}
-                    densityMode={liquidityDensityMode} errorMessage={liquidityFeed.error?.message}/>}
+                    densityMode={liquidityHeatmapSettings.densityMode}
+                    opacity={liquidityHeatmapSettings.opacity}
+                    colorTheme={liquidityHeatmapSettings.colorTheme}
+                    minNotionalUsd={liquidityHeatmapSettings.minNotionalUsd}
+                    minPersistenceFrames={liquidityHeatmapSettings.minPersistenceFrames}
+                    onUpdateSettings={setLiquidityHeatmapSettings}
+                    errorMessage={liquidityFeed.error?.message}/>}
 
                 {!hideChartTools && !ivWallsOnlyMode && chartLayers.footprint && (
                     <CandleFootprintCanvasOverlay

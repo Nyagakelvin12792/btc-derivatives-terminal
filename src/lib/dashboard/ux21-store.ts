@@ -42,12 +42,29 @@ import {
     type AmtDeltaSettings,
 } from '../indicators/amt-delta-tape';
 import type { StrategyTradeMarker } from '../strategy/backtest-runner';
+import type { LiquidityColorTheme, LiquidityDensityMode } from '../binance/liquidity-surface-contracts';
 import type {
     FocusModeSnapshot,
     RightSidebarPanelId,
     WorkspacePresetId,
     WorkspacePresetSnapshot,
 } from './workspace-presets';
+
+export interface PersistedLiquidityHeatmapSettings {
+    minNotionalUsd: number;
+    minPersistenceFrames: number;
+    opacity: number;
+    colorTheme: LiquidityColorTheme;
+    densityMode: LiquidityDensityMode;
+}
+
+export const DEFAULT_LIQUIDITY_HEATMAP_SETTINGS: PersistedLiquidityHeatmapSettings = {
+    minNotionalUsd: 500_000,
+    minPersistenceFrames: 1,
+    opacity: 0.65,
+    colorTheme: 'BID_ASK_SEMANTIC',
+    densityMode: 'FOCUSED',
+};
 
 export type TerminalThemeMode = 'dark' | 'light';
 export type TerminalDensityMode = 'compact' | 'standard' | 'detailed';
@@ -151,6 +168,7 @@ export interface Ux21StoreState {
     rightSidebarPanel: RightSidebarPanelId;
     focusMode: boolean;
     focusModePriorState: FocusModeSnapshot | null;
+    liquidityHeatmapSettings: PersistedLiquidityHeatmapSettings;
 
     setTheme: (theme: TerminalThemeMode) => void;
     toggleTheme: () => void;
@@ -162,6 +180,7 @@ export interface Ux21StoreState {
         panel: RightSidebarPanelId | ((prev: RightSidebarPanelId) => RightSidebarPanelId),
     ) => void;
     setFocusMode: (enabled: boolean, prior?: FocusModeSnapshot | null) => void;
+    setLiquidityHeatmapSettings: (patch: Partial<PersistedLiquidityHeatmapSettings>) => void;
     setIvWallsOnlyMode: (enabled: boolean) => void;
     toggleIvWallsOnlyMode: () => void;
     setShowHistoricalIvWalls: (enabled: boolean) => void;
@@ -226,6 +245,7 @@ export const useUx21Store = create<Ux21StoreState>()(
             rightSidebarPanel: 'NONE',
             focusMode: false,
             focusModePriorState: null,
+            liquidityHeatmapSettings: DEFAULT_LIQUIDITY_HEATMAP_SETTINGS,
             activeSettingsModal: null,
             vpSettings: loadPersistedVolumeProfileSettings(),
             vpRange: null,
@@ -265,6 +285,25 @@ export const useUx21Store = create<Ux21StoreState>()(
                     focusMode,
                     focusModePriorState:
                         prior !== undefined ? prior : focusMode ? s.focusModePriorState : null,
+                })),
+            setLiquidityHeatmapSettings: (patch) =>
+                set((s) => ({
+                    liquidityHeatmapSettings: {
+                        ...s.liquidityHeatmapSettings,
+                        ...patch,
+                        minNotionalUsd:
+                            patch.minNotionalUsd !== undefined
+                                ? Math.max(0, patch.minNotionalUsd)
+                                : s.liquidityHeatmapSettings.minNotionalUsd,
+                        minPersistenceFrames:
+                            patch.minPersistenceFrames !== undefined
+                                ? Math.max(1, Math.floor(patch.minPersistenceFrames))
+                                : s.liquidityHeatmapSettings.minPersistenceFrames,
+                        opacity:
+                            patch.opacity !== undefined
+                                ? Math.max(0.1, Math.min(1, patch.opacity))
+                                : s.liquidityHeatmapSettings.opacity,
+                    },
                 })),
             setIvWallsOnlyMode: (ivWallsOnlyMode) => set({ ivWallsOnlyMode }),
             toggleIvWallsOnlyMode: () => set((s) => ({ ivWallsOnlyMode: !s.ivWallsOnlyMode })),
@@ -433,6 +472,7 @@ export const useUx21Store = create<Ux21StoreState>()(
                 tradingDrawerHeight: state.tradingDrawerHeight,
                 sidePaneWidths: state.sidePaneWidths,
                 showBarCloseCountdown: state.showBarCloseCountdown,
+                liquidityHeatmapSettings: state.liquidityHeatmapSettings,
             }),
             migrate: (persisted, version) => {
                 const p = (persisted as Partial<Ux21StoreState & { topWorkspace?: string }> | undefined) ?? {};
@@ -475,6 +515,10 @@ export const useUx21Store = create<Ux21StoreState>()(
                     luxSessionsSettings: p.luxSessionsSettings ?? DEFAULT_LUX_SESSIONS_SETTINGS,
                     amtDeltaSettings: migratedAmt,
                     savedRiskPosition: p.savedRiskPosition ?? null,
+                    liquidityHeatmapSettings: {
+                        ...DEFAULT_LIQUIDITY_HEATMAP_SETTINGS,
+                        ...(p.liquidityHeatmapSettings ?? {}),
+                    },
                 };
             },
             merge: (persisted, current) => {
@@ -560,6 +604,10 @@ export const useUx21Store = create<Ux21StoreState>()(
                                 : 360,
                     },
                     showBarCloseCountdown: p.showBarCloseCountdown ?? true,
+                    liquidityHeatmapSettings: {
+                        ...DEFAULT_LIQUIDITY_HEATMAP_SETTINGS,
+                        ...(p.liquidityHeatmapSettings ?? {}),
+                    },
                 };
             },
         },

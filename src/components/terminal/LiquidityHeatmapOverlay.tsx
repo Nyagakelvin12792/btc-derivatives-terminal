@@ -1,12 +1,15 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Settings2, X } from 'lucide-react';
 import type { LiquidityHeatmapFrame, LiquiditySequenceState } from '../../lib/binance/types';
 import type {
+    LiquidityColorTheme,
     LiquidityDensityMode,
     LiquiditySurfaceSettings,
     ProjectedLiquiditySurfaceCell,
 } from '../../lib/binance/liquidity-surface-contracts';
+import type { PersistedLiquidityHeatmapSettings } from '../../lib/dashboard/ux21-store';
 
 const MAX_VISIBLE_COLUMNS = 120;
 const MAX_LEVELS_PER_COLUMN = 36;
@@ -24,6 +27,8 @@ export interface LiquidityHeatmapCell {
     price?: number;
     notionalUsd?: number;
     persistent?: boolean;
+    persistenceCount?: number;
+    presentationMode?: 'DETAIL' | 'PERSISTENT_ZONES';
 }
 
 export interface LiquidityHeatmapProjectionOptions {
@@ -37,6 +42,8 @@ export interface LiquidityHeatmapProjectionOptions {
     densityMode?: LiquidityDensityMode;
     minPercentile?: number;
     contrast?: number;
+    minNotionalUsd?: number;
+    minPersistenceFrames?: number;
 }
 
 export interface LiquiditySurfaceV2ProjectionOptions {
@@ -50,15 +57,20 @@ export interface LiquiditySurfaceV2ProjectionOptions {
     timeframeSeconds?: number;
 }
 
+export function formatCompactUsd(amount: number): string {
+    if (!Number.isFinite(amount) || amount <= 0) return '$0';
+    if (amount >= 1_000_000) return `$${(amount / 1_000_000).toFixed(amount >= 10_000_000 ? 1 : 2).replace(/\.0+$/, '').replace(/(\.\d)0$/, '$1')}M`;
+    if (amount >= 1_000) return `$${Math.round(amount / 1_000)}K`;
+    return `$${Math.round(amount)}`;
+}
+
 /**
  * Projects historical depth frames directly onto chart coordinates (X = time, Y = price).
- * Complies with UX16.3:
+ * Complies with D1.12/D1.13:
  * - Heatmap X coordinates match chart event times.
  * - Heatmap Y coordinates match the price scale through pan/zoom/resize.
- * - No right-side rectangular strip.
- * - Sequence gaps produce honest visual whitespace.
- * - Neutral graphite-to-amber sequential ramp (no green/red).
- * - Focused vs Full density filtering.
+ * - Filters deterministically by densityMode -> minNotionalUsd -> minPersistenceFrames -> minPercentile.
+ * - Monotonic global log scaling invariant across pan/zoom.
  */
 export function projectLiquiditySurfaceV2(
     frames: readonly LiquidityHeatmapFrame[],
@@ -68,13 +80,64 @@ export function projectLiquiditySurfaceV2(
     if (!frames.length || width <= 0 || height <= 0) return [];
 
     const densityMode = options.settings?.densityMode ?? 'FOCUSED';
-    const minPercentile = options.settings?.minPercentile ?? 0.80;
+    const minNotionalUsd = Math.max(0, options.settings?.minNotionalUsd ?? 0);
+    const minPersistenceFrames = Math.max(1, Math.floor(options.settings?.minPersistenceFrames ?? 1));
+    const minPercentile =
+        options.settings?.minPercentile !== undefined
+            ? options.settings.minPercentile
+            : minNotionalUsd > 0
+              ? 0
+              : 0.80;
     const contrast = options.settings?.contrast ?? 1.2;
     const maxLevels = Math.max(1, Math.floor(options.maxLevelsPerColumn ?? MAX_LEVELS_PER_COLUMN));
     const timeframeSec = options.timeframeSeconds ?? 60;
+    const bpsLimit = (options.settings?.focusedBpsRange ?? 200) / 10_000;
 
-    // Filter frames visible in viewport
-    const visibleFrames = frames.filter((frame) => {
+    // 1. Pre-filter across all retained frames for pan/zoom-invariant persistence & scale bounds
+    const preFilteredAll = frames.map((frame) => {
+        const mid = frame.midPrice;
+        const levels = frame.levels.filter((level) => {
+            if (!Number.isFinite(level.notionalUsd) || level.notionalUsd <= 0) return false;
+            if (level.notionalUsd < minNotionalUsd) return false;
+            if (densityMode === 'FOCUSED' && mid > 0) {
+                if (Math.abs(level.price - mid) / mid > bpsLimit) return false;
+            }
+            return true;
+        });
+        return { frame, levels };
+    });
+
+    // 2. Count distinct frames observing each (side, price) bucket for persistence gating
+    const persistenceCounts = new Map<string, number>();
+    for (const entry of preFilteredAll) {
+        const seenInFrame = new Set<string>();
+        for (const lvl of entry.levels) {
+            const key = `${lvl.side}:${Math.round(lvl.price)}`;
+            if (!seenInFrame.has(key)) {
+                seenInFrame.add(key);
+                persistenceCounts.set(key, (persistenceCounts.get(key) ?? 0) + 1);
+            }
+        }
+    }
+
+    const persistentAll = preFilteredAll.map((entry) => ({
+        frame: entry.frame,
+        levels: entry.levels.filter((lvl) => (persistenceCounts.get(`${lvl.side}:${Math.round(lvl.price)}`) ?? 0) >= minPersistenceFrames),
+    }));
+
+    const allNotionals = persistentAll
+        .flatMap((item) => item.levels.map((lvl) => lvl.notionalUsd))
+        .sort((a, b) => a - b);
+
+    if (!allNotionals.length) return [];
+
+    const cutoffIndex = Math.min(allNotionals.length - 1, Math.floor(allNotionals.length * minPercentile));
+    const minNotional = Math.max(minNotionalUsd, allNotionals[cutoffIndex] || 0);
+    // Use true global max across filtered frames so pan/zoom preserves exact monotonic ordering
+    const scaleMax = Math.max(allNotionals[allNotionals.length - 1], minNotional + 1);
+
+    // 3. Project frames visible in horizontal viewport
+    const visibleFrames = persistentAll.filter(({ frame }) => {
         const timeSec = Math.floor(frame.eventTime / 1000);
         const x = timeToX(timeSec);
         return x !== null && x >= -80 && x <= width + 80;
@@ -82,34 +145,7 @@ export function projectLiquiditySurfaceV2(
 
     if (!visibleFrames.length) return [];
 
-    // Filter levels by density mode (FOCUSED keeps +/- 200 bps from mid)
-    const bpsLimit = (options.settings?.focusedBpsRange ?? 200) / 10_000;
-    const filteredLevelsPerFrame = visibleFrames.map((frame) => {
-        const mid = frame.midPrice;
-        const valid = frame.levels.filter((level) => {
-            if (!Number.isFinite(level.notionalUsd) || level.notionalUsd <= 0) return false;
-            if (densityMode === 'FOCUSED') {
-                const distanceRatio = Math.abs(level.price - mid) / mid;
-                if (distanceRatio > bpsLimit) return false;
-            }
-            return true;
-        });
-        return { frame, levels: valid };
-    });
-
-    // Compute robust percentile cutoff across all visible levels
-    const allNotionals = filteredLevelsPerFrame
-        .flatMap((item) => item.levels.map((lvl) => lvl.notionalUsd))
-        .sort((a, b) => a - b);
-
-    if (!allNotionals.length) return [];
-
-    const cutoffIndex = Math.min(allNotionals.length - 1, Math.floor(allNotionals.length * minPercentile));
-    const minNotional = allNotionals[cutoffIndex] || 1;
-    const highIndex = Math.min(allNotionals.length - 1, Math.floor(allNotionals.length * 0.98));
-    const robustMax = Math.max(allNotionals[highIndex], minNotional + 1);
-
-    return filteredLevelsPerFrame.flatMap(({ frame, levels }) => {
+    return visibleFrames.flatMap(({ frame, levels }) => {
         const timeSec = Math.floor(frame.eventTime / 1000);
         const x = timeToX(timeSec);
         if (x === null) return [];
@@ -125,9 +161,9 @@ export function projectLiquiditySurfaceV2(
                 const y = priceToY(level.price);
                 if (y === null || y < -4 || y > height + 4) return [];
 
-                // Normalization: log1p scaled by contrast
-                const normalized = Math.min(1, Math.log1p(level.notionalUsd) / Math.log1p(robustMax));
+                const normalized = Math.min(1, Math.log1p(level.notionalUsd) / Math.log1p(scaleMax));
                 const intensity = Math.min(1, Math.pow(normalized, 1 / contrast));
+                const persistenceCount = persistenceCounts.get(`${level.side}:${Math.round(level.price)}`) ?? 1;
 
                 return [{
                     x,
@@ -139,7 +175,8 @@ export function projectLiquiditySurfaceV2(
                     price: level.price,
                     notionalUsd: level.notionalUsd,
                     bucketStart: frame.eventTime,
-                    persistent: level.notionalUsd >= robustMax * 0.85,
+                    persistent: persistenceCount >= Math.max(2, minPersistenceFrames) || level.notionalUsd >= scaleMax * 0.75,
+                    persistenceCount,
                 } satisfies ProjectedLiquiditySurfaceCell];
             });
     });
@@ -167,8 +204,10 @@ export function projectLiquidityHeatmapFrames(
             timeframeSeconds: options.timeframeSeconds,
             settings: {
                 densityMode: options.densityMode ?? 'FOCUSED',
-                minPercentile: options.minPercentile ?? 0.80,
+                minPercentile: options.minPercentile,
                 contrast: options.contrast ?? 1.2,
+                minNotionalUsd: options.minNotionalUsd ?? 0,
+                minPersistenceFrames: options.minPersistenceFrames ?? 1,
             },
             maxColumns: options.maxColumns,
             maxLevelsPerColumn: options.maxLevelsPerColumn,
@@ -186,6 +225,8 @@ export function projectLiquidityHeatmapFrames(
             price: cell.price,
             notionalUsd: cell.notionalUsd,
             persistent: cell.persistent,
+            persistenceCount: cell.persistenceCount,
+            presentationMode: cell.presentationMode,
         }));
     }
 
@@ -244,6 +285,11 @@ export interface LiquidityHeatmapOverlayProps {
     warmupPercent: number;
     errorMessage?: string | null;
     densityMode?: LiquidityDensityMode;
+    opacity?: number;
+    colorTheme?: LiquidityColorTheme;
+    minNotionalUsd?: number;
+    minPersistenceFrames?: number;
+    onUpdateSettings?: (patch: Partial<PersistedLiquidityHeatmapSettings>) => void;
     onToggleDensityMode?: () => void;
 }
 
@@ -255,8 +301,14 @@ export default function LiquidityHeatmapOverlay({
     paused,
     frameCount,
     densityMode = 'FOCUSED',
+    opacity = 0.65,
+    colorTheme = 'BID_ASK_SEMANTIC',
+    minNotionalUsd = 500_000,
+    minPersistenceFrames = 1,
+    onUpdateSettings,
 }: LiquidityHeatmapOverlayProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
+    const [settingsOpen, setSettingsOpen] = useState(false);
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -271,38 +323,54 @@ export default function LiquidityHeatmapOverlay({
         context.setTransform(ratio, 0, 0, ratio, 0, 0);
         context.clearRect(0, 0, width, height);
 
-        // Subordinate blending beneath candles: neutral graphite-to-amber ramp
         context.globalCompositeOperation = 'source-over';
+        const opacityScale = Math.max(0.15, Math.min(1, opacity)) / 0.65;
 
         for (const cell of cells) {
-            // Sequential graphite-to-amber ramp
-            // Low intensity -> subtle slate/graphite
-            // High intensity -> glowing amber (#E5A83B)
-            const alpha = Math.min(0.75, 0.08 + Math.pow(cell.intensity, 1.3) * 0.62);
+            const alpha = Math.min(0.92, (0.1 + Math.pow(cell.intensity, 1.2) * 0.68) * opacityScale);
 
-            if (cell.intensity > 0.85) {
-                // High liquidity concentration: Amber
-                context.fillStyle = `rgba(229, 168, 59, ${alpha})`;
-            } else if (cell.intensity > 0.5) {
-                // Moderate liquidity: Bronze/Ochre
-                context.fillStyle = `rgba(180, 130, 45, ${alpha * 0.85})`;
+            if (colorTheme === 'BID_ASK_SEMANTIC') {
+                if (cell.side === 'BID') {
+                    // Bids: teal/cyan institutional ramp
+                    context.fillStyle = cell.intensity > 0.75
+                        ? `rgba(20, 184, 166, ${alpha})`
+                        : `rgba(14, 116, 144, ${alpha * 0.85})`;
+                } else {
+                    // Asks: warm amber/orange ramp
+                    context.fillStyle = cell.intensity > 0.75
+                        ? `rgba(249, 115, 22, ${alpha})`
+                        : `rgba(217, 119, 6, ${alpha * 0.85})`;
+                }
+            } else if (colorTheme === 'GRAYSCALE') {
+                const lum = Math.round(110 + cell.intensity * 130);
+                context.fillStyle = `rgba(${lum}, ${lum + 4}, ${lum + 10}, ${alpha})`;
             } else {
-                // Baseline liquidity: Graphite/Slate
-                context.fillStyle = `rgba(50, 65, 85, ${alpha * 0.7})`;
+                if (cell.intensity > 0.85) {
+                    context.fillStyle = `rgba(229, 168, 59, ${alpha})`;
+                } else if (cell.intensity > 0.5) {
+                    context.fillStyle = `rgba(180, 130, 45, ${alpha * 0.85})`;
+                } else {
+                    context.fillStyle = `rgba(50, 65, 85, ${alpha * 0.7})`;
+                }
             }
 
             context.fillRect(cell.x, cell.y - cell.height / 2, cell.width, cell.height);
 
-            // Subtle outline for persistent resting walls
             if (cell.persistent) {
-                context.strokeStyle = `rgba(245, 190, 65, ${alpha * 0.9})`;
+                context.strokeStyle =
+                    colorTheme === 'BID_ASK_SEMANTIC'
+                        ? cell.side === 'BID'
+                            ? `rgba(45, 212, 191, ${Math.min(1, alpha * 1.05)})`
+                            : `rgba(251, 146, 60, ${Math.min(1, alpha * 1.05)})`
+                        : `rgba(245, 190, 65, ${alpha * 0.9})`;
                 context.lineWidth = 0.75;
                 context.strokeRect(cell.x, cell.y - cell.height / 2, cell.width, cell.height);
             }
         }
-    }, [cells, height, width]);
+    }, [cells, colorTheme, height, opacity, width]);
 
     const status = paused ? 'PAUSED' : state;
+    const maxObservedUsd = cells.reduce((max, c) => Math.max(max, c.notionalUsd ?? 0), 0);
     return (
         <div
             className="pointer-events-none absolute inset-0 z-[12] overflow-hidden"
@@ -311,9 +379,143 @@ export default function LiquidityHeatmapOverlay({
             data-frame-count={frameCount}
             data-cell-count={cells.length}
             data-density-mode={densityMode}
+            data-color-theme={colorTheme}
             aria-label={`Liquidity surface ${status.toLowerCase()}, ${frameCount} retained frames, ${densityMode.toLowerCase()} density`}
         >
-            <canvas ref={canvasRef} className="absolute inset-0 size-full opacity-80" aria-hidden="true" />
+            <canvas ref={canvasRef} className="absolute inset-0 size-full" aria-hidden="true" />
+
+            <div
+                data-testid="liquidity-dollar-legend"
+                className="pointer-events-auto absolute right-[88px] top-2 z-20 flex flex-col items-end gap-1 select-none"
+            >
+                <div className="flex items-center gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 px-2 py-1 text-[11px] text-[var(--text-primary)] shadow-md backdrop-blur-md">
+                    <span className="font-medium text-[var(--text-secondary)]">Resting L2</span>
+                    {colorTheme === 'BID_ASK_SEMANTIC' ? (
+                        <span className="flex items-center gap-1.5 font-mono text-[10px] tabular-nums">
+                            <span className="inline-flex items-center gap-1">
+                                <span className="h-2 w-2 rounded-xs bg-[#14B8A6]" />Bid
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                                <span className="h-2 w-2 rounded-xs bg-[#F97316]" />Ask
+                            </span>
+                        </span>
+                    ) : (
+                        <span className="inline-flex items-center gap-1 font-mono text-[10px]">
+                            <span className="h-2 w-5 rounded-xs bg-gradient-to-r from-[#324155] to-[#E5A83B]" />
+                        </span>
+                    )}
+                    <span className="font-mono text-[10.5px] tabular-nums text-[var(--text-secondary)]">
+                        {formatCompactUsd(minNotionalUsd)}–{maxObservedUsd > 0 ? formatCompactUsd(maxObservedUsd) : 'No L2'} · ≥{minPersistenceFrames}f
+                    </span>
+                    {onUpdateSettings && (
+                        <button
+                            type="button"
+                            data-testid="liquidity-settings-btn"
+                            aria-expanded={settingsOpen}
+                            aria-label="Depth Heatmap settings"
+                            title="Configure USD threshold, persistence, opacity & colors"
+                            onClick={() => setSettingsOpen((prev) => !prev)}
+                            className="rounded p-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] cursor-pointer"
+                        >
+                            <Settings2 className="h-3.5 w-3.5" />
+                        </button>
+                    )}
+                </div>
+
+                {settingsOpen && onUpdateSettings && (
+                    <div
+                        data-testid="liquidity-settings-popover"
+                        className="w-64 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)]/96 p-2.5 text-[12px] text-[var(--text-primary)] shadow-2xl space-y-2"
+                    >
+                        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-1">
+                            <span className="font-semibold text-[11px] uppercase tracking-wide text-[var(--text-secondary)]">
+                                Depth Heatmap (Visible L2)
+                            </span>
+                            <button
+                                type="button"
+                                aria-label="Close Heatmap settings"
+                                onClick={() => setSettingsOpen(false)}
+                                className="rounded p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            >
+                                <X className="h-3.5 w-3.5" />
+                            </button>
+                        </div>
+
+                        <label className="flex items-center justify-between gap-2">
+                            <span className="text-[var(--text-secondary)]">Min USD size</span>
+                            <select
+                                aria-label="Heatmap minimum USD"
+                                data-testid="liquidity-min-usd-select"
+                                value={String(minNotionalUsd)}
+                                onChange={(e) => onUpdateSettings({ minNotionalUsd: Number(e.target.value) })}
+                                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[11px] tabular-nums"
+                            >
+                                {[0, 250_000, 500_000, 1_000_000, 2_000_000, 5_000_000].map((v) => (
+                                    <option key={v} value={String(v)}>{formatCompactUsd(v)}</option>
+                                ))}
+                            </select>
+                        </label>
+
+                        <label className="flex items-center justify-between gap-2">
+                            <span className="text-[var(--text-secondary)]">Min persistence</span>
+                            <select
+                                aria-label="Heatmap minimum persistence"
+                                data-testid="liquidity-min-persistence-select"
+                                value={String(minPersistenceFrames)}
+                                onChange={(e) => onUpdateSettings({ minPersistenceFrames: Number(e.target.value) })}
+                                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[11px] tabular-nums"
+                            >
+                                {[1, 2, 3, 5].map((f) => (
+                                    <option key={f} value={String(f)}>{f} {f === 1 ? 'frame' : 'frames'}</option>
+                                ))}
+                            </select>
+                        </label>
+
+                        <label className="flex items-center justify-between gap-2">
+                            <span className="text-[var(--text-secondary)]">Opacity ({Math.round(opacity * 100)}%)</span>
+                            <input
+                                type="range"
+                                aria-label="Heatmap opacity"
+                                data-testid="liquidity-opacity-slider"
+                                min={0.2}
+                                max={1}
+                                step={0.05}
+                                value={opacity}
+                                onChange={(e) => onUpdateSettings({ opacity: Number(e.target.value) })}
+                                className="w-24 accent-[var(--accent)]"
+                            />
+                        </label>
+
+                        <label className="flex items-center justify-between gap-2">
+                            <span className="text-[var(--text-secondary)]">Colors</span>
+                            <select
+                                aria-label="Heatmap color theme"
+                                data-testid="liquidity-color-select"
+                                value={colorTheme}
+                                onChange={(e) => onUpdateSettings({ colorTheme: e.target.value as LiquidityColorTheme })}
+                                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px]"
+                            >
+                                <option value="BID_ASK_SEMANTIC">Bid / Ask</option>
+                                <option value="GRAPHITE_AMBER">Graphite / Amber</option>
+                                <option value="GRAYSCALE">Grayscale</option>
+                            </select>
+                        </label>
+
+                        <label className="flex items-center justify-between gap-2">
+                            <span className="text-[var(--text-secondary)]">Range density</span>
+                            <select
+                                aria-label="Heatmap range density"
+                                value={densityMode}
+                                onChange={(e) => onUpdateSettings({ densityMode: e.target.value as LiquidityDensityMode })}
+                                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px]"
+                            >
+                                <option value="FOCUSED">Focused (±2%)</option>
+                                <option value="FULL">Full book</option>
+                            </select>
+                        </label>
+                    </div>
+                )}
+            </div>
         </div>
     );
 }
