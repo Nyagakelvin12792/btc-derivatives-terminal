@@ -845,3 +845,38 @@ test('D1.14: Heatmap settings surface honest venue, retained-frame, and gap cove
 
     expect(errors).toEqual([]);
 });
+
+test('D1.15: Heatmap survives rapid 1m/5m/1H/4H timeframe switches, pan dragging, and synchronized crosshair sweep', async ({ page }) => {
+    test.setTimeout(90_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await setupIsolatedLiveTerminal(page, 'dark', 'LIVE', true);
+    await page.goto('/');
+    await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+
+    await page.getByRole('button', { name: 'Layers' }).click();
+    await page.getByTestId('layer-toggle-liquidity-heatmap').click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('liquidity-heatmap')).toBeVisible();
+
+    for (const tf of ['1m', '5m', '1H', '4H']) {
+        await page.getByRole('button', { name: tf, exact: true }).click();
+        await expect(page.getByTestId('liquidity-heatmap')).toBeVisible();
+    }
+
+    // Fast pan drag + crosshair sweep over chart canvas with zero page errors
+    const canvas = page.locator('.tv-lightweight-charts canvas').first();
+    const box = (await canvas.boundingBox())!;
+    const cx = box.x + box.width * 0.55;
+    const cy = box.y + box.height * 0.45;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx - 120, cy, { steps: 6 });
+    await page.mouse.up();
+    await page.mouse.move(box.x + box.width * 0.4, cy);
+    await expect(page.getByTestId('header-ohlc-readout')).toBeVisible();
+
+    expect(errors).toEqual([]);
+});

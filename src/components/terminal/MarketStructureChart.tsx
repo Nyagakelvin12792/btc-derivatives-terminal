@@ -3015,7 +3015,7 @@ export default function MarketStructureChart({
                         height: hostHeight,
                         priceToY: coordinate,
                         timeToX: continuousTimeToX,
-                        timeframeSeconds: Math.max(15, Math.min(300, Math.floor(TIMEFRAME_SECONDS[timeframe] / 12))),
+                        timeframeSeconds: TIMEFRAME_SECONDS[timeframe],
                         densityMode: liquidityHeatmapSettings.densityMode,
                         minNotionalUsd: liquidityHeatmapSettings.minNotionalUsd,
                         minPersistenceFrames: liquidityHeatmapSettings.minPersistenceFrames,

@@ -97,20 +97,47 @@ export function projectLiquiditySurfaceV2(
     const contrast = options.settings?.contrast ?? 1.2;
     const maxLevels = Math.max(1, Math.floor(options.maxLevelsPerColumn ?? MAX_LEVELS_PER_COLUMN));
     const timeframeSec = options.timeframeSeconds ?? 60;
+    const isCoarseTimeframe = timeframeSec >= 3600;
+    const presentationMode: 'DETAIL' | 'PERSISTENT_ZONES' = isCoarseTimeframe
+        ? 'PERSISTENT_ZONES'
+        : 'DETAIL';
+    const zoneBucketStep =
+        isCoarseTimeframe && frames.length >= 3
+            ? timeframeSec >= 14_400
+                ? 100
+                : 50
+            : 0;
+    const effectiveMinPersistence =
+        isCoarseTimeframe && frames.length >= 3
+            ? Math.max(2, minPersistenceFrames)
+            : minPersistenceFrames;
     const bpsLimit = (options.settings?.focusedBpsRange ?? 200) / 10_000;
+    const maxContiguousGapSec = Math.max(60, Math.min(300, timeframeSec <= 300 ? 120 : 300));
+
+    // Bucket adjacent prices cleanly on 1H/4H while keeping 1m/5m full resolution
+    const quantizePrice = (price: number) =>
+        zoneBucketStep > 0 ? Math.round(price / zoneBucketStep) * zoneBucketStep : price;
 
     // 1. Pre-filter across all retained frames for pan/zoom-invariant persistence & scale bounds
     const preFilteredAll = frames.map((frame) => {
         const mid = frame.midPrice;
-        const levels = frame.levels.filter((level) => {
-            if (!Number.isFinite(level.notionalUsd) || level.notionalUsd <= 0) return false;
-            if (level.notionalUsd < minNotionalUsd) return false;
+        const grouped = new Map<string, { side: 'BID' | 'ASK'; price: number; notionalUsd: number }>();
+        for (const level of frame.levels) {
+            if (!Number.isFinite(level.notionalUsd) || level.notionalUsd <= 0) continue;
+            if (level.notionalUsd < minNotionalUsd) continue;
             if (densityMode === 'FOCUSED' && mid > 0) {
-                if (Math.abs(level.price - mid) / mid > bpsLimit) return false;
+                if (Math.abs(level.price - mid) / mid > bpsLimit) continue;
             }
-            return true;
-        });
-        return { frame, levels };
+            const bucketPrice = quantizePrice(level.price);
+            const key = `${level.side}:${zoneBucketStep > 0 ? bucketPrice : level.price}`;
+            const prev = grouped.get(key);
+            if (prev) {
+                prev.notionalUsd += level.notionalUsd;
+            } else {
+                grouped.set(key, { side: level.side, price: bucketPrice, notionalUsd: level.notionalUsd });
+            }
+        }
+        return { frame, levels: Array.from(grouped.values()) };
     });
 
     // 2. Count distinct frames observing each (side, price) bucket for persistence gating
@@ -128,7 +155,9 @@ export function projectLiquiditySurfaceV2(
 
     const persistentAll = preFilteredAll.map((entry) => ({
         frame: entry.frame,
-        levels: entry.levels.filter((lvl) => (persistenceCounts.get(`${lvl.side}:${Math.round(lvl.price)}`) ?? 0) >= minPersistenceFrames),
+        levels: entry.levels.filter(
+            (lvl) => (persistenceCounts.get(`${lvl.side}:${Math.round(lvl.price)}`) ?? 0) >= effectiveMinPersistence,
+        ),
     }));
 
     const allNotionals = persistentAll
@@ -142,22 +171,33 @@ export function projectLiquiditySurfaceV2(
     // Use true global max across filtered frames so pan/zoom preserves exact monotonic ordering
     const scaleMax = Math.max(allNotionals[allNotionals.length - 1], minNotional + 1);
 
-    // 3. Project frames visible in horizontal viewport
-    const visibleFrames = persistentAll.filter(({ frame }) => {
-        const timeSec = Math.floor(frame.eventTime / 1000);
+    // 3. Project frames visible in horizontal viewport with unstretched contiguous widths
+    const visibleEntries: Array<{ frame: LiquidityHeatmapFrame; levels: typeof persistentAll[number]['levels']; index: number }> = [];
+    for (let i = 0; i < persistentAll.length; i++) {
+        const timeSec = Math.floor(persistentAll[i].frame.eventTime / 1000);
         const x = timeToX(timeSec);
-        return x !== null && x >= -80 && x <= width + 80;
-    });
+        if (x !== null && x >= -80 && x <= width + 80) {
+            visibleEntries.push({ frame: persistentAll[i].frame, levels: persistentAll[i].levels, index: i });
+        }
+    }
 
-    if (!visibleFrames.length) return [];
+    if (!visibleEntries.length) return [];
 
-    return visibleFrames.flatMap(({ frame, levels }) => {
+    return visibleEntries.flatMap(({ frame, levels, index }) => {
         const timeSec = Math.floor(frame.eventTime / 1000);
         const x = timeToX(timeSec);
         if (x === null) return [];
 
-        const nextX = timeToX(timeSec + timeframeSec);
-        const colWidth = nextX !== null && nextX > x ? Math.max(1.5, nextX - x) : 6;
+        const nextFrame = persistentAll[index + 1]?.frame;
+        const nextTimeSec = nextFrame ? Math.floor(nextFrame.eventTime / 1000) : null;
+        const dtSec = nextTimeSec !== null ? nextTimeSec - timeSec : null;
+        const isContiguous = dtSec !== null && dtSec > 0 && dtSec <= maxContiguousGapSec;
+        const nextSampleX = isContiguous && nextTimeSec !== null ? timeToX(nextTimeSec) : null;
+        // Never stretch an isolated or gap-bounded observation across an entire 1H/4H bar
+        const colWidth =
+            nextSampleX !== null && nextSampleX > x
+                ? Math.max(1.5, Math.min(nextSampleX - x, isCoarseTimeframe ? 10 : 32))
+                : 4;
 
         return levels
             .filter((lvl) => lvl.notionalUsd >= minNotional)
@@ -175,14 +215,15 @@ export function projectLiquiditySurfaceV2(
                     x,
                     y,
                     width: colWidth,
-                    height: 2.8,
+                    height: isCoarseTimeframe ? 3.5 : 2.8,
                     intensity,
                     side: level.side,
                     price: level.price,
                     notionalUsd: level.notionalUsd,
                     bucketStart: frame.eventTime,
-                    persistent: persistenceCount >= Math.max(2, minPersistenceFrames) || level.notionalUsd >= scaleMax * 0.75,
+                    persistent: persistenceCount >= Math.max(2, effectiveMinPersistence) || level.notionalUsd >= scaleMax * 0.75,
                     persistenceCount,
+                    presentationMode,
                 } satisfies ProjectedLiquiditySurfaceCell];
             });
     });
