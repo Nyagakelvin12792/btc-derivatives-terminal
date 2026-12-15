@@ -57,6 +57,16 @@ import {
 } from '../../lib/chart-coordination/chart-scale-persistence';
 import { Copy, Eye, EyeOff, Lock, Move, Settings, Trash2, TrendingUp, Type as TypeIcon, Undo2, Unlock, X } from 'lucide-react';
 import { publishGammaRegimeHud, publishOhlcHud } from '../../lib/workspace/hover-bus';
+import {
+    applyStudyTemplate,
+    cloneStudyForDuplicate,
+    deleteStudyTemplate,
+    listStudyTemplates,
+    reorderStudyByStep,
+    resolveStudyKind,
+    saveStudyTemplate,
+    type StudyTemplateRecord,
+} from '../../lib/workspace/study-templates';
 import type { TerrainDataContractV2 } from '../../lib/terrain/types';
 import {auctionWindow,sessions as auctionSessions} from '../../lib/indicators/auction-window';
 import DriftWindow from './DriftWindow';
@@ -2330,10 +2340,14 @@ export default function MarketStructureChart({
     const [editing,editStudy]=useState<string|null>(null);
     const [extras,setExtras]=useState<ExtraAnchor[]>([]);
     const [anchorsReady,setAnchorsReady]=useState(false);
+    const [studyTemplates,setStudyTemplates]=useState<StudyTemplateRecord[]>([]);
+    const [studyTemplateName,setStudyTemplateName]=useState('');
+    const [selectedTemplateByStudy,setSelectedTemplateByStudy]=useState<Record<string,string>>({});
     useEffect(()=>{
         try {
             const rows=JSON.parse(localStorage.getItem('btc-extra-anchors-v1') || '[]');
             setExtras(Array.isArray(rows)?rows.filter(x=>x && typeof x.id==='string' && Number.isFinite(x.time)):[]);
+            setStudyTemplates(listStudyTemplates());
             setAnchorsReady(true);
         } catch {setDrawingStatus('Saved anchors unavailable');}
     },[]);
@@ -2386,9 +2400,16 @@ export default function MarketStructureChart({
         const copies=members.map(r=>{
             const moved=time!==x.time;
             const original=freezeStudy(r);
-            return {...original,id:crypto.randomUUID(),group,watch:false,locked:false,time,
-                av:moved&&original.av?{...original.av,anchorMode:'MANUAL' as const,anchorTime:time}:original.av,
-                end:r.end===undefined?undefined:time+r.end-r.time,name:(r.name||r.kind||(r.profile?'Profile':'VWAP'))+' copy'};
+            const cloned=cloneStudyForDuplicate(original,crypto.randomUUID(),{
+                group,
+                time,
+                end:r.end===undefined?undefined:time+r.end-r.time,
+                name:(r.name||r.kind||(r.profile?'Profile':'VWAP'))+' copy',
+            });
+            if(moved&&cloned.av){
+                cloned.av={...cloned.av,anchorMode:'MANUAL' as const,anchorTime:time};
+            }
+            return cloned;
         });
         editExtras([...extras,...copies]);
     }
@@ -4893,13 +4914,20 @@ export default function MarketStructureChart({
                             <span>1h balance {session.balance?session.balance.low+' – '+session.balance.high:'pending'}</span>
                             <button onClick={()=>editExtras([...extras,{id:crypto.randomUUID(),venue:marketVenue,time:session.start,end:session.end,clock:true,profile:true,hidden:false,name:layout.session+' snapshot'}])}>Save session VP range</button></>:<span>Requires continuous 1m, 5m or 15m bars from open</span>}
                         </div>
-                        <input placeholder="Search studies or drawings" value={objectSearch} onChange={e=>setObjectSearch(e.target.value)}/>
-                        <button disabled={!pastExtras.length} onClick={()=>{setExtras(pastExtras[pastExtras.length-1]);setPastExtras(pastExtras.slice(0,-1));}}>Undo study edit</button>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <input placeholder="Search studies or drawings" value={objectSearch} onChange={e=>setObjectSearch(e.target.value)}/>
+                            <input data-testid="study-template-name-input" aria-label="New study template name" placeholder="Template name" className="w-28" value={studyTemplateName} onChange={e=>setStudyTemplateName(e.target.value)}/>
+                            <button disabled={!pastExtras.length} onClick={()=>{setExtras(pastExtras[pastExtras.length-1]);setPastExtras(pastExtras.slice(0,-1));}}>Undo study edit</button>
+                        </div>
                         {extras.map((x,i)=>{
                             if(filterTf&&x.onlyTf&&filterTf!==x.onlyTf)return null;if(favorites&&!x.favorite)return null;const label=x.name||(x.kind?x.kind.toUpperCase()+' ':x.profile?'Profile ':'AVWAP ')+(i+1);
                             if(x.venue!==marketVenue||!label.toLowerCase().includes(objectSearch.toLowerCase()))return null;
                             if(x.deleted)return <button key={x.id} className="block" onClick={()=>updateExtra(x.id,{deleted:false})}>Restore {label}</button>;
-                            return <div key={x.id} tabIndex={0} aria-label={label+' controls'}
+                            const studyKind=resolveStudyKind(x);
+                            const matchingTemplates=studyTemplates.filter(t=>t.kind===studyKind);
+                            const chosenTplId=selectedTemplateByStudy[x.id]&&matchingTemplates.some(t=>t.id===selectedTemplateByStudy[x.id])?selectedTemplateByStudy[x.id]:matchingTemplates[0]?.id??'';
+                            const chosenTpl=matchingTemplates.find(t=>t.id===chosenTplId)??null;
+                            return <div key={x.id} data-testid={`study-object-row-${x.id}`} tabIndex={0} aria-label={label+' controls'}
                                  onKeyDown={e=>{
                                     if(e.target!==e.currentTarget||!(e.ctrlKey||e.metaKey))return;
                                     if(e.key.toLowerCase()==='d'){e.preventDefault();e.stopPropagation();duplicateAt(x)}
@@ -4943,8 +4971,30 @@ export default function MarketStructureChart({
                                 {x.group&&<button onClick={()=>{
                                     duplicateAt(x);
                                 }}>Copy group</button>}
-                                <button disabled={!i} onClick={()=>{const next=extras.slice();[next[i-1],next[i]]=[next[i],next[i-1]];editExtras(next);}}>Move up</button>
-                                <button onClick={()=>editExtras([...extras,{...freezeStudy(x),id:crypto.randomUUID(),watch:false,locked:false,group:undefined,name:label+' copy'}])}>Copy</button>
+                                <button disabled={x.locked||!i} onClick={()=>editExtras(reorderStudyByStep(extras,i,-1))}>Move up</button>
+                                <button disabled={x.locked||i===extras.length-1} onClick={()=>editExtras(reorderStudyByStep(extras,i,1))}>Move down</button>
+                                <button onClick={()=>editExtras([...extras,cloneStudyForDuplicate(freezeStudy(x),crypto.randomUUID(),{group:undefined,name:label+' copy'})])}>Copy</button>
+                                <div className="col-span-3 flex flex-wrap items-center gap-1.5 rounded border border-[var(--border-subtle)]/70 bg-[var(--bg-canvas)]/50 px-1.5 py-1">
+                                    <button type="button" onClick={()=>{
+                                        const name=(studyTemplateName.trim()||`${label} preset`);
+                                        setStudyTemplates(saveStudyTemplate(name,freezeStudy(x)));
+                                        setDrawingStatus(`Saved study template "${name}"`);
+                                    }}>Save template</button>
+                                    {matchingTemplates.length>0&&<>
+                                        <select aria-label={`Templates for ${label}`} value={chosenTplId} onChange={e=>setSelectedTemplateByStudy(prev=>({...prev,[x.id]:e.target.value}))} className="min-w-0 max-w-[140px] rounded bg-[var(--bg-surface)] px-1 py-0.5">
+                                            {matchingTemplates.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
+                                        </select>
+                                        <button type="button" disabled={x.locked||!chosenTpl} onClick={()=>{
+                                            if(!chosenTpl)return;
+                                            editExtras(extras.map((item,idx)=>idx===i?applyStudyTemplate(item,chosenTpl):item));
+                                            setDrawingStatus(`Applied template "${chosenTpl.name}"`);
+                                        }}>Apply</button>
+                                        <button type="button" disabled={!chosenTpl} aria-label={`Delete template ${chosenTpl?.name??''}`} onClick={()=>{
+                                            if(!chosenTpl)return;
+                                            setStudyTemplates(deleteStudyTemplate(chosenTpl.id));
+                                        }}>Del</button>
+                                    </>}
+                                </div>
                                 <button disabled={x.locked} onClick={()=>{
                                     const group=x.group||crypto.randomUUID();
                                     editExtras([...extras.map(r=>r===x?{...r,group}:r),{id:crypto.randomUUID(),venue:x.venue,tile:x.tile,onlyTf:x.onlyTf,time:x.time,profile:!x.profile,group,hidden:false}]);

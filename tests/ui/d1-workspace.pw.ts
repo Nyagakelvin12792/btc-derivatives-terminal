@@ -553,3 +553,108 @@ test('D1.09: Studies legend defaults collapsed with active count, shows distinct
 
     expect(errors).toEqual([]);
 });
+
+test('D1.10: Study operations support visibility, independent duplicate settings, rename, lock, reorder, timeframe filter, remove, undo, templates, and legacy reload parity', async ({ page }) => {
+    test.setTimeout(90_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await setupIsolatedLiveTerminal(page, 'dark', 'DEMO', true);
+    const anchorBase = Math.floor(Date.now() / 1000 / 3600) * 3600;
+    await page.addInitScript(({ t1, t2 }) => {
+        if (!localStorage.getItem('btc-extra-anchors-v1')) {
+            // Legacy record shape without frozen av/vp blobs
+            localStorage.setItem(
+                'btc-extra-anchors-v1',
+                JSON.stringify([
+                    { id: 'leg-avwap', venue: 'BINANCE_PERP', time: t1, hidden: false, name: 'Legacy AVWAP' },
+                    { id: 'leg-vp', venue: 'BINANCE_PERP', time: t2, hidden: false, profile: true, name: 'Legacy VP' },
+                ]),
+            );
+        }
+    }, { t1: anchorBase - 24 * 3600, t2: anchorBase - 12 * 3600 });
+
+    await page.goto('/');
+    await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+
+    await page.getByTestId('left-rail-objects-btn').click();
+    const panel = page.getByTestId('objects-manager-panel');
+    await expect(panel).toBeVisible();
+
+    const origRow = page.getByTestId('study-object-row-leg-avwap');
+    await expect(origRow).toBeVisible();
+
+    // Rename + Visibility toggle
+    await origRow.getByLabel('Study name').fill('NY Primary');
+    await origRow.getByRole('button', { name: 'Hide' }).click();
+    await expect(origRow.getByRole('button', { name: 'Show' })).toBeVisible();
+    await origRow.getByRole('button', { name: 'Show' }).click();
+
+    // Duplicate -> edit copy's Show bands -> verify original stays independent
+    await origRow.getByRole('button', { name: 'Copy', exact: true }).click();
+    const copyRow = panel.locator('[data-testid^="study-object-row-"]').filter({ hasText: 'NY Primary copy' });
+    await expect(copyRow).toBeVisible();
+
+    await copyRow.getByRole('button', { name: 'Settings' }).click();
+    const modal = page.getByRole('dialog').last();
+    const showBandsBox = modal.getByLabel('Show bands');
+    const beforeChecked = await showBandsBox.isChecked();
+    await showBandsBox.setChecked(!beforeChecked);
+    await page.keyboard.press('Escape');
+
+    // Original must retain pre-edit Show bands state
+    await origRow.getByRole('button', { name: 'Settings' }).click();
+    await expect(page.getByRole('dialog').last().getByLabel('Show bands')).toBeChecked({ checked: beforeChecked });
+    await page.keyboard.press('Escape');
+
+    // Save template from copy, apply to original, verify, then Undo
+    await panel.getByTestId('study-template-name-input').fill('Band Toggle Tpl');
+    await copyRow.getByRole('button', { name: 'Save template' }).click();
+    await expect(origRow.getByLabel(/Templates for NY Primary/)).toBeVisible();
+    await origRow.getByRole('button', { name: 'Apply' }).click();
+
+    await origRow.getByRole('button', { name: 'Settings' }).click();
+    await expect(page.getByRole('dialog').last().getByLabel('Show bands')).toBeChecked({ checked: !beforeChecked });
+    await page.keyboard.press('Escape');
+
+    await panel.getByRole('button', { name: 'Undo study edit' }).click();
+    await origRow.getByRole('button', { name: 'Settings' }).click();
+    await expect(page.getByRole('dialog').last().getByLabel('Show bands')).toBeChecked({ checked: beforeChecked });
+    await page.keyboard.press('Escape');
+
+    // Lock blocks edits; Unlock restores
+    await origRow.getByRole('button', { name: 'Lock', exact: true }).click();
+    await expect(origRow.getByRole('button', { name: 'Settings' })).toBeDisabled();
+    await expect(origRow.getByRole('button', { name: 'Move down' })).toBeDisabled();
+    await origRow.getByRole('button', { name: 'Unlock', exact: true }).click();
+
+    // Reorder down & timeframe visibility filter
+    await origRow.getByRole('button', { name: 'Move down' }).click();
+    const rowOrderAfterDown = await panel.locator('[data-testid^="study-object-row-"]').evaluateAll((els) =>
+        els.map((e) => e.getAttribute('data-testid')),
+    );
+    expect(rowOrderAfterDown[1]).toBe('study-object-row-leg-avwap');
+    await origRow.getByLabel('Show on timeframe').selectOption('4H');
+    await panel.getByLabel('Filter by timeframe').selectOption('1H');
+    await expect(origRow).toHaveCount(0);
+    await panel.getByLabel('Filter by timeframe').selectOption('');
+    await expect(origRow).toBeVisible();
+
+    // Remove & Undo restores copyRow
+    await copyRow.getByRole('button', { name: 'Remove' }).click();
+    await expect(copyRow).toHaveCount(0);
+    await panel.getByRole('button', { name: 'Undo study edit' }).click();
+    await expect(copyRow).toBeVisible();
+
+    // Reload preserves renamed study, order, timeframe filter, and templates
+    await page.reload();
+    await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+    await page.getByTestId('left-rail-objects-btn').click();
+    const reloadedOrig = page.getByTestId('study-object-row-leg-avwap');
+    await expect(reloadedOrig.getByLabel('Study name')).toHaveValue('NY Primary');
+    await expect(reloadedOrig.getByLabel('Show on timeframe')).toHaveValue('4H');
+    await expect(reloadedOrig.getByLabel(/Templates for NY Primary/)).toBeVisible();
+
+    expect(errors).toEqual([]);
+});
