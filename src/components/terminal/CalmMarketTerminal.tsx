@@ -1983,47 +1983,127 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                 )}
 
                 {/* Footer Status Bar */}
-                <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-sans text-[var(--text-secondary)]">
-                    <div className="flex min-w-0 items-center gap-4">
-                        <span className="font-bold text-[#E06379]">NO LIVE EXECUTION</span>
-                        <span className="hidden items-center gap-1 sm:flex">
-                            <span className={cn('size-1.5 rounded-full', binanceState === 'LIVE' ? 'bg-[#2CC7A0]' : binanceState === 'DEMO' ? 'bg-[#E6B450]' : 'bg-[#5C697A]')} />
-                            Candles {binanceState.toLowerCase()}
+                <footer
+                    data-testid="terminal-footer"
+                    className="flex h-7 shrink-0 items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-sans text-[var(--text-secondary)]"
+                >
+                    <div
+                        data-testid="footer-feed-status"
+                        className="flex min-w-0 flex-1 items-center gap-3 overflow-x-auto whitespace-nowrap tabular-nums"
+                    >
+                        <span className="shrink-0 font-bold text-[var(--bear)]">NO LIVE EXECUTION</span>
+                        <span data-testid="footer-venue-label" className="shrink-0 font-medium text-[var(--text-primary)]">
+                            {getVenueShortLabel(marketVenue)}
                         </span>
-                        <span className="hidden items-center gap-1 md:flex">
-                            <span className={cn('size-1.5 rounded-full', deribitState === 'LIVE' ? 'bg-[#2CC7A0]' : deribitState === 'DEMO' ? 'bg-[#E6B450]' : 'bg-[#5C697A]')} />
-                            Options {deribitState.toLowerCase()}
+                        <span data-testid="footer-candles-status" className="inline-flex shrink-0 items-center gap-1">
+                            <span
+                                className={cn(
+                                    'size-1.5 rounded-full',
+                                    binanceState === 'LIVE'
+                                        ? 'bg-[var(--bull)]'
+                                        : binanceState === 'DEMO'
+                                          ? 'bg-[var(--gold)]'
+                                          : binanceState === 'STALE'
+                                            ? 'bg-[var(--warning)]'
+                                            : 'bg-[var(--text-disabled)]',
+                                )}
+                            />
+                            Candles {binanceState === 'OFFLINE' ? 'unavailable' : binanceState.toLowerCase()}
                         </span>
-                        <span className="hidden items-center gap-1 lg:flex" data-testid="footer-tape-status">
-                            <span className={cn(
-                                'size-1.5 rounded-full',
-                                dataMode === 'LIVE' && aggregateTradeFeed.capability === 'ENABLED' && aggregateTradeFeed.coverage.sequenceState === 'LIVE' && aggregateTradeFeed.stats.acceptedCount > 0
-                                    ? 'bg-[#2CC7A0]'
-                                    : dataMode === 'LIVE' && aggregateTradeFeed.capability === 'ENABLED'
-                                        ? 'bg-[#39A9F5]'
-                                        : 'bg-[#5C697A]',
-                            )} />
-                            {dataMode === 'LIVE' && aggregateTradeFeed.capability === 'ENABLED' && aggregateTradeFeed.stats.acceptedCount > 0
-                                ? `Tape ${aggregateTradeFeed.coverage.sequenceState.toLowerCase()} (${aggregateTradeFeed.stats.acceptedCount.toLocaleString()})`
-                                : dataMode === 'LIVE' && aggregateTradeFeed.capability === 'ENABLED' && aggregateTradeFeed.coverage.sequenceState === 'BUFFERING'
-                                    ? 'Tape buffering'
-                                    : 'Tape unavailable'}
+                        <span data-testid="footer-options-status" className="inline-flex shrink-0 items-center gap-1">
+                            <span
+                                className={cn(
+                                    'size-1.5 rounded-full',
+                                    deribitState === 'LIVE'
+                                        ? 'bg-[var(--bull)]'
+                                        : deribitState === 'DEMO'
+                                          ? 'bg-[var(--gold)]'
+                                          : 'bg-[var(--text-disabled)]',
+                                )}
+                            />
+                            Options {deribitState === 'OFFLINE' ? 'unavailable' : deribitState.toLowerCase()}
                         </span>
+                        <span data-testid="footer-tape-status" className="inline-flex shrink-0 items-center gap-1">
+                            <span
+                                className={cn(
+                                    'size-1.5 rounded-full',
+                                    dataMode === 'LIVE' &&
+                                        aggregateTradeFeed.capability === 'ENABLED' &&
+                                        aggregateTradeFeed.coverage.sequenceState === 'LIVE' &&
+                                        aggregateTradeFeed.stats.acceptedCount > 0
+                                        ? 'bg-[var(--bull)]'
+                                        : dataMode === 'LIVE' && aggregateTradeFeed.capability === 'ENABLED'
+                                          ? 'bg-[var(--flow-blue)]'
+                                          : 'bg-[var(--text-disabled)]',
+                                )}
+                            />
+                            {dataMode === 'LIVE' &&
+                            aggregateTradeFeed.capability === 'ENABLED' &&
+                            aggregateTradeFeed.stats.acceptedCount > 0
+                                ? aggregateTradeFeed.coverage.gapCount > 0 && aggregateTradeFeed.coverage.sequenceState === 'LIVE'
+                                    ? `Tape recovered (${aggregateTradeFeed.stats.acceptedCount.toLocaleString()})`
+                                    : `Tape ${aggregateTradeFeed.coverage.sequenceState.toLowerCase()} (${aggregateTradeFeed.stats.acceptedCount.toLocaleString()})`
+                                : dataMode === 'LIVE' &&
+                                    aggregateTradeFeed.capability === 'ENABLED' &&
+                                    aggregateTradeFeed.coverage.sequenceState === 'BUFFERING'
+                                  ? 'Tape buffering'
+                                  : 'Tape unavailable'}
+                        </span>
+                        {(() => {
+                            const depthLabel = replayActive
+                                ? 'replay'
+                                : dataMode !== 'LIVE'
+                                  ? 'unavailable'
+                                  : liquidityFeed.resyncRequired ||
+                                      liquidityFeed.sequence.state === 'GAP' ||
+                                      liquidityFeed.sequence.state === 'OFFLINE'
+                                    ? liquidityFeed.resyncRequired
+                                        ? 'resync'
+                                        : 'unavailable'
+                                    : liquidityFeed.sequence.state === 'STALE'
+                                      ? 'stale'
+                                      : liquidityFeed.paused
+                                        ? 'paused'
+                                        : liquidityFeed.sequence.state === 'LIVE'
+                                          ? liquidityFeed.sequence.gapCount > 0
+                                              ? 'recovered'
+                                              : 'live'
+                                          : liquidityFeed.sequence.state.toLowerCase();
+                            const depthDot =
+                                depthLabel === 'live' || depthLabel === 'recovered'
+                                    ? 'bg-[var(--bull)]'
+                                    : depthLabel === 'resync' || depthLabel === 'stale' || depthLabel === 'buffering'
+                                      ? 'bg-[var(--warning)]'
+                                      : 'bg-[var(--text-disabled)]';
+                            return (
+                                <span
+                                    data-testid="footer-depth-status"
+                                    title={
+                                        liquidityFeed.error?.message ??
+                                        `Depth: ${depthLabel} · ${liquidityFeed.coverage.frameCount.toLocaleString()} frames · ${liquidityFeed.sequence.gapCount} gap(s)`
+                                    }
+                                    className="inline-flex shrink-0 items-center gap-1"
+                                >
+                                    <span className={cn('size-1.5 rounded-full', depthDot)} />
+                                    Depth {depthLabel}
+                                </span>
+                            );
+                        })()}
                     </div>
-                    <div className="flex items-center gap-3">
-                        <a href="/project-control" className="text-[#8390A0] hover:text-[#D8DEE8]">PROJECT CONTROL</a>
+                    <div className="flex shrink-0 items-center gap-3">
+                        <a href="/project-control" className="hidden sm:inline text-[var(--text-secondary)] hover:text-[var(--text-primary)]">PROJECT CONTROL</a>
                         <UtcClock />
                         <span className="hidden lg:inline">Latency {marketFeed.latencyMs === null ? '—' : `${marketFeed.latencyMs} ms`}</span>
-                        <button type="button" onClick={saveLayout} className="hover:text-[#D8DEE8] transition-colors">SAVE LAYOUT</button>
-                        {savedAt && <span className="hidden text-[#2CC7A0] xl:inline">Saved {savedAt}</span>}
+                        <button type="button" onClick={saveLayout} className="hidden sm:inline hover:text-[var(--text-primary)] transition-colors">SAVE LAYOUT</button>
+                        {savedAt && <span className="hidden text-[var(--bull)] xl:inline">Saved {savedAt}</span>}
                         <button
                             type="button"
                             onClick={() => setDataMode(dataMode === 'DEMO' ? 'LIVE' : 'DEMO')}
-                            className={cn('font-bold transition-colors', dataMode === 'DEMO' ? 'text-[#E6B450]' : 'text-[#2CC7A0]')}
+                            className={cn('font-bold transition-colors', dataMode === 'DEMO' ? 'text-[var(--gold)]' : 'text-[var(--bull)]')}
                         >
                             ● {dataMode}
                         </button>
-                        <CircleHelp className="size-3 text-[#5C697A]" />
+                        <CircleHelp className="hidden sm:inline size-3 text-[var(--text-muted)]" />
                     </div>
                 </footer>
 

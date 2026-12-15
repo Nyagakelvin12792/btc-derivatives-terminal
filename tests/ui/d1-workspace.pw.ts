@@ -374,3 +374,43 @@ test('D1.06 replaces permanent gamma plot captions with header badge and resolve
     await expect(badge).toBeVisible();
     expect(errors).toEqual([]);
 });
+
+test('D1.07 removes Liquidity Live from plot and shows venue and feed health in bottom bar', async ({ page }) => {
+    test.setTimeout(90_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await setupIsolatedLiveTerminal(page, 'dark', 'LIVE');
+    await page.goto('/');
+    await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+
+    // No permanent LIQUIDITY badge on plot even if heatmap is active
+    await expect(page.getByText(/LIQUIDITY (LIVE|BUFFERING|OFFLINE|PAUSED|GAP)/)).toHaveCount(0);
+
+    // Bottom status bar displays venue and honest feed states
+    const footer = page.getByTestId('footer-feed-status');
+    await expect(footer).toBeVisible();
+    await expect(page.getByTestId('footer-venue-label')).toContainText(/BTCUSDT\.P/i);
+    await expect(page.getByTestId('footer-candles-status')).toContainText(/Candles (live|stale)/i);
+    await expect(page.getByTestId('footer-options-status')).toContainText(/Options live/i);
+    await expect(page.getByTestId('footer-tape-status')).toContainText(/Tape (live|buffering|recovered|unavailable)/i);
+    await expect(page.getByTestId('footer-depth-status')).toContainText(/Depth (resync|unavailable|live|buffering|stale|recovered)/i);
+
+    // Toggle venue updates footer venue honestly & DEMO mode reflects missing/demo state cleanly
+    await page.getByTestId('venue-switch-spot').click();
+    await expect(page.getByTestId('footer-venue-label')).toContainText(/BTCUSDT · Spot Last/i);
+    await page.getByTestId('terminal-footer').getByRole('button', { name: /● LIVE/ }).click();
+    await expect(page.getByTestId('footer-candles-status')).toContainText(/Candles demo/i);
+    await expect(page.getByTestId('footer-options-status')).toContainText(/Options demo/i);
+    await expect(page.getByTestId('footer-tape-status')).toContainText(/Tape unavailable/i);
+    await expect(page.getByTestId('footer-depth-status')).toContainText(/Depth unavailable/i);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(footer).toBeVisible();
+    const chartBox = (await page.locator('.tv-lightweight-charts').first().boundingBox())!;
+    const footerBox = (await page.getByTestId('terminal-footer').boundingBox())!;
+    expect(footerBox.y).toBeGreaterThanOrEqual(chartBox.y + chartBox.height - 2);
+
+    expect(errors).toEqual([]);
+});

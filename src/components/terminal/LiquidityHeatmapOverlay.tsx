@@ -7,7 +7,6 @@ import type {
     LiquiditySurfaceSettings,
     ProjectedLiquiditySurfaceCell,
 } from '../../lib/binance/liquidity-surface-contracts';
-import { cn } from '../../lib/ui/cn';
 
 const MAX_VISIBLE_COLUMNS = 120;
 const MAX_LEVELS_PER_COLUMN = 36;
@@ -248,26 +247,14 @@ export interface LiquidityHeatmapOverlayProps {
     onToggleDensityMode?: () => void;
 }
 
-function stateTone(state: LiquiditySequenceState, connected: boolean, paused: boolean) {
-    if (paused) return 'border-amber-400/40 bg-amber-400/10 text-amber-300';
-    if (state === 'LIVE' && connected) return 'border-emerald-400/35 bg-emerald-400/10 text-emerald-200';
-    if (state === 'BUFFERING') return 'border-amber-400/35 bg-amber-400/10 text-amber-200';
-    if (state === 'GAP' || state === 'OFFLINE') return 'border-rose-400/35 bg-rose-400/10 text-rose-200';
-    return 'border-sky-400/35 bg-sky-400/10 text-sky-200';
-}
-
 export default function LiquidityHeatmapOverlay({
     cells,
     width,
     height,
     state,
-    connected,
     paused,
     frameCount,
-    warmupPercent,
-    errorMessage,
     densityMode = 'FOCUSED',
-    onToggleDensityMode,
 }: LiquidityHeatmapOverlayProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -327,32 +314,6 @@ export default function LiquidityHeatmapOverlay({
             aria-label={`Liquidity surface ${status.toLowerCase()}, ${frameCount} retained frames, ${densityMode.toLowerCase()} density`}
         >
             <canvas ref={canvasRef} className="absolute inset-0 size-full opacity-80" aria-hidden="true" />
-            <div
-                className={cn(
-                    'absolute right-16 top-10 flex items-center gap-1.5 rounded border px-2 py-1 font-mono text-[8px] font-semibold shadow-sm backdrop-blur-sm pointer-events-auto',
-                    stateTone(state, connected, paused),
-                )}
-                title={errorMessage ?? 'Sequence-validated Binance Spot historical depth. Aligned to chart time and price.'}
-            >
-                <span>LIQUIDITY {status}</span>
-                <span className="opacity-65">·</span>
-                <span>{frameCount.toLocaleString()} FR</span>
-                <span className="opacity-65">·</span>
-                <span>{Math.round(warmupPercent)}%</span>
-                {onToggleDensityMode && (
-                    <>
-                        <span className="opacity-65">·</span>
-                        <button
-                            type="button"
-                            onClick={onToggleDensityMode}
-                            className="rounded bg-[#18212C] px-1 py-0.2 hover:text-white"
-                            data-testid="toggle-liquidity-density"
-                        >
-                            {densityMode}
-                        </button>
-                    </>
-                )}
-            </div>
         </div>
     );
 }
