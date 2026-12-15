@@ -4,6 +4,7 @@ import OptionsLab from './OptionsLab';
 import LayoutFile from './LayoutFile';
 import HeaderOhlcReadout from './HeaderOhlcReadout';
 import HeaderGammaRegimeBadge from './HeaderGammaRegimeBadge';
+import MetricTooltip from './MetricTooltip';
 
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -216,8 +217,8 @@ function levelStrike(value: unknown): number | undefined {
     return undefined;
 }
 
-function LayerToggle({ label, checked, onCheckedChange, compact: isCompact = false }: { label: string; checked: boolean; onCheckedChange: () => void; compact?: boolean }) {
-    return <div className={cn('flex items-center justify-between gap-3', isCompact ? 'py-1' : 'py-1.5')}><span className={cn('truncate text-[#D8DEE8]', isCompact ? 'text-[10px]' : 'text-[11px]')}>{label}</span><Switch.Root aria-label={`Toggle ${label}`} checked={checked} onCheckedChange={onCheckedChange} className="relative h-5 w-9 shrink-0 rounded-full border border-[#18212C] bg-[#141B24] data-[state=checked]:border-[#39A9F5]/60 data-[state=checked]:bg-[#39A9F5]/30"><Switch.Thumb className="block size-3.5 translate-x-0.5 rounded-full bg-[#8390A0] transition-transform duration-150 data-[state=checked]:translate-x-[18px] data-[state=checked]:bg-[#39A9F5] motion-reduce:transition-none" /></Switch.Root></div>;
+function LayerToggle({ label, checked, onCheckedChange, compact: isCompact = false, testId, extra }: { label: string; checked: boolean; onCheckedChange: () => void; compact?: boolean; testId?: string; extra?: React.ReactNode }) {
+    return <div className={cn('flex items-center justify-between gap-2', isCompact ? 'py-1' : 'py-1.5')}><span className={cn('flex min-w-0 items-center gap-1 truncate text-[var(--text-primary)]', isCompact ? 'text-[10px]' : 'text-[12px]')}>{label}{extra}</span><Switch.Root data-testid={testId} aria-label={`Toggle ${label}`} checked={checked} onCheckedChange={onCheckedChange} className="relative h-5 w-9 shrink-0 rounded-full border border-[var(--border-strong)] bg-[var(--bg-canvas)] data-[state=checked]:border-[var(--accent)]/60 data-[state=checked]:bg-[var(--accent)]/30"><Switch.Thumb className="block size-3.5 translate-x-0.5 rounded-full bg-[var(--text-muted)] transition-transform duration-150 data-[state=checked]:translate-x-[18px] data-[state=checked]:bg-[var(--accent)] motion-reduce:transition-none" /></Switch.Root></div>;
 }
 
 function InspectorMetric({ label, value, tone = 'neutral' }: { label: string; value: string; tone?: 'neutral' | 'positive' | 'negative' }) {
@@ -1741,6 +1742,13 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                 <LayerToggle label="Max Pain" checked={chartLayers.maxPain} onCheckedChange={() => toggleChartLayer('maxPain')} />
 
                                 <LayerToggle label="Anchored VWAP" checked={chartLayers.avwap} onCheckedChange={() => toggleChartLayer('avwap')} />
+                                <LayerToggle
+                                    label="Depth Heatmap (resting L2)"
+                                    testId="layer-toggle-liquidity-heatmap"
+                                    extra={<MetricTooltip metricId="LIQUIDITY_HEATMAP" label="Depth Heatmap info" />}
+                                    checked={Boolean(chartLayers.liquidityHeatmap)}
+                                    onCheckedChange={() => toggleChartLayer('liquidityHeatmap')}
+                                />
                                 <LayerToggle
                                     label="Countdown to bar close"
                                     checked={showBarCloseCountdown}

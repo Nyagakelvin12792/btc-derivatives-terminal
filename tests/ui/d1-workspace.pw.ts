@@ -734,3 +734,46 @@ test('D1.11: Analysis, Execution, Research, Custom presets and Focus Mode preser
 
     expect(errors).toEqual([]);
 });
+
+test('D1.12: Depth heatmap defaults OFF for fresh layouts, respects saved state, shows honest resting L2 label, and toggles off cleanly', async ({ page }) => {
+    test.setTimeout(90_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await setupIsolatedLiveTerminal(page, 'dark', 'LIVE', true);
+    await page.goto('/');
+    await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+
+    // Fresh workspace defaults heatmap OFF while studies remain intact
+    await expect(page.getByTestId('liquidity-heatmap')).toHaveCount(0);
+    await expect(page.getByTestId('study-legend-toggle')).toBeVisible();
+
+    // Open Layers -> verify honest label + default unchecked -> enable -> persists across reload
+    await page.getByRole('button', { name: 'Layers' }).click();
+    const toggle = page.getByTestId('layer-toggle-liquidity-heatmap');
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await expect(page.getByText(/Depth Heatmap \(resting L2\)/)).toBeVisible();
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('Escape');
+
+    const heatmapEl = page.getByTestId('liquidity-heatmap');
+    await expect(heatmapEl).toBeVisible();
+    // Without depth snapshots, zero cells are fabricated
+    await expect(heatmapEl).toHaveAttribute('data-cell-count', '0');
+
+    // Reload preserves explicit enabled choice
+    await page.reload();
+    await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+    await expect(page.getByTestId('liquidity-heatmap')).toBeVisible();
+
+    // Toggling off removes heatmap cleanly without hiding other studies
+    await page.getByRole('button', { name: 'Layers' }).click();
+    await page.getByTestId('layer-toggle-liquidity-heatmap').click();
+    await expect(page.getByTestId('liquidity-heatmap')).toHaveCount(0);
+    await expect(page.getByTestId('study-legend-toggle')).toBeVisible();
+
+    expect(errors).toEqual([]);
+});

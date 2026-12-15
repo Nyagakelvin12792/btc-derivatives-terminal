@@ -2998,7 +2998,7 @@ export default function MarketStructureChart({
                 vahY: profileLevels ? coordinate(profileLevels.vah) : null,
                 pocY: profileLevels ? coordinate(profileLevels.poc) : null,
                 valY: profileLevels ? coordinate(profileLevels.val) : null,
-                heatmapCells: chartLayers.liquidityHeatmap !== false
+                heatmapCells: Boolean(chartLayers.liquidityHeatmap)
                     ? projectLiquidityHeatmapFrames(liquidityFeed.frames, {
                         width: hostWidth,
                         height: hostHeight,
