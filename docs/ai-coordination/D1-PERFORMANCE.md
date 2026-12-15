@@ -29,14 +29,20 @@ Captured via Playwright + Chromium DevTools Protocol (`Performance.getMetrics` &
 
 ---
 
-## 3. Post-Run-1 Measurements (`D1.10` Checkpoint)
+## 3. Post-Run-1 Measurements (`D1.09` Checkpoint)
 
-*(To be measured after Round 10 using identical test conditions in `tests/ui/` / CDP benchmark script and recorded here honestly.)*
+Measured via Playwright + Chromium DevTools Protocol (`Performance.getMetrics` & `requestAnimationFrame` sampling in [`d1-after-run1-metrics.json`](./d1-after-run1-metrics.json)) on `http://127.0.0.1:3010` (`next start`, Microsoft Edge `msedge`, `1440x900` dark theme, populated `240`-candle LIVE fixture + options chain):
 
-| Metric | Baseline (Before) | Post-Run-1 (After `D1.10`) | Delta | Target Status |
+| Metric | Baseline (Before, `D1.01`) | Post-Run-1 (After `D1.09`) | Delta | Target Status |
 | :--- | :--- | :--- | :--- | :--- |
-| Idle FPS / Avg Frame ms | `35.7 FPS` / `28.03 ms` | *Pending Round 10* | — | — |
-| Drag `LayoutCount` deltas | `73` | *Pending Round 10* | — | — |
-| Crosshair Sweep latency | `1541.25 ms` | *Pending Round 10* | — | — |
-| Toolbar Click latency | `1504.33 ms` | *Pending Round 10* | — | — |
-| JS Heap Used | `57.98 MB` | *Pending Round 10* | — | — |
+| Idle FPS / Avg Frame ms (`45` rAF frames) | `35.7 FPS` / `28.03 ms` (`116.6 ms` max) | `57.4 FPS` / `17.42 ms` (`33.4 ms` max) | **+60.8% FPS** / **-71.4% max frame spike** | Near 60 FPS target (`17.42 ms` vs `<= 16.7 ms` budget) |
+| Chart pan / drag (`15` steps + release) | `73` `LayoutCount` deltas / `7545.39 ms` window | `32` `LayoutCount` deltas / `2228.39 ms` window | **-56.2% layouts** / **-70.5% wall ms** | Materially reduced layout thrashing; further work queued in Run 2 |
+| Crosshair Sweep latency (`8` moves + rAF) | `1541.25 ms` | `462.25 ms` | **-70.0%** | Major reduction from `hover-bus` leaf isolation |
+| Toolbar Click latency (`Indicators` open) | `1504.33 ms` | `492.13 ms` | **-67.3%** | Improved, still above `< 100 ms` target in headless Edge |
+| JS Heap Used (`JSHeapUsedSize`) | `57.98 MB` | `34.32 MB` | **-40.8%** | Within memory budget |
+
+### Layout & Visual Audit (`docs/ai-coordination/screenshots/d1-after-run1/`)
+
+- **Captures verified**: `8/8` screenshots (`1920x1080`, `1440x900`, `1366x768`, `390x844` in both `dark` and `light`), `0` page errors (`errors: []`).
+- **Plot clutter removed**: `gammaPlotCaptionPresent: false`, `floatingObjectsSummaryPresent: false`, `floatingLiquidityBadgePresent: false`, and `expandedStudiesPanelOnDefault: false` across all `8/8` captures.
+- **Overflow & collisions**: `scrollOverflowX: 0` and `headerOverflowX: 0` across all `8/8` captures. Zero bounding-box overlaps across all `6` desktop captures and `dark/390x844`. On `light/390x844`, `leftRailObjects` is positioned inside the scrollable left drawing rail below the fold (`y: 822` inside `overflow-y-auto` container), creating a non-visual `getBoundingClientRect` intersection with `footerFeed` (`y: 823`), while `toolbarOverflowX: 286` on `390x844` reflects the horizontal-scrolling secondary chart toolbar (`overflow-x-auto`).

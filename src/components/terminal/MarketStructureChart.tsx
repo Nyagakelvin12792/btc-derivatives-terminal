@@ -5048,10 +5048,20 @@ export default function MarketStructureChart({
                         luxSessionsResult?.dashboardRows.find((r) => r.enabled && r.status === 'ACTIVE')?.label ??
                         luxSessionsSettings.timezone
                     }
+                    priorLevelsSummary={
+                        previousExtremes.references.length > 0
+                            ? previousExtremes.references.slice(0, 2).map((r) => r.label).join('/')
+                            : undefined
+                    }
                     amtSummary={
                         amtSnapshot
                             ? `ΔΔ ${amtSnapshot.deltaChange >= 0 ? '+' : ''}${Math.round(amtSnapshot.deltaChange)}`
                             : 'Off'
+                    }
+                    optionsWallsSummary={
+                        !optionsDegraded && (callWall > 0 || putWall > 0)
+                            ? `C $${Math.round(callWall / 1000)}k / P $${Math.round(putWall / 1000)}k`
+                            : 'Unavailable'
                     }
                     ivWallsSummary={`C $${Math.round(ivWallSnapshot.callIvWall / 1000)}k / P $${Math.round(ivWallSnapshot.putIvWall / 1000)}k`}
                     aoiSummary={
@@ -5063,6 +5073,17 @@ export default function MarketStructureChart({
                                 ? `${aoiFlow.recentSignals.length} sigs · ${aoiFlow.monitoredLevels.length} AOIs`
                                 : `Watching ${aoiFlow.monitoredLevels.length} AOIs`
                     }
+                    extraAvwapItems={extras
+                        .filter((x) => !x.deleted && !x.profile && !x.kind && x.venue === marketVenue)
+                        .map((x) => ({
+                            id: x.id,
+                            name: x.name || 'Extra AVWAP',
+                            visible: !x.hidden,
+                            color: configFor(x).av.lineColor || '#38BDF8',
+                            summary: new Date(x.time * 1000).toISOString().slice(5, 16).replace('T', ' '),
+                            onToggleVisible: () => updateExtra(x.id, { hidden: !x.hidden }),
+                            onOpenSettings: () => editStudy(x.id),
+                        }))}
                     onRequestVpFit={handleFitVpToVisibleViewport}
                     onRequestDeltaFit={handleFitDeltaToVisibleViewport}
                     onRequestTpoFit={handleFitTpoToVisibleViewport}

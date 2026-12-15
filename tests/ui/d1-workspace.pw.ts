@@ -6,6 +6,7 @@ async function setupIsolatedLiveTerminal(
     page: import('@playwright/test').Page,
     theme: 'dark' | 'light' = 'dark',
     initialDataMode: 'LIVE' | 'DEMO' = 'DEMO',
+    preserveOnReload = false,
 ) {
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await page.routeWebSocket('**/*', (ws) => ws.close());
@@ -98,15 +99,19 @@ async function setupIsolatedLiveTerminal(
     });
 
     await page.addInitScript(
-        ({ selectedTheme, mode }) => {
-            localStorage.setItem(
-                'btc-terminal-ui-v1',
-                JSON.stringify({ version: 2, state: { dataMode: mode, timeframe: '1H', studyPaneOpen: false } }),
-            );
-            localStorage.setItem(
-                'btc-terminal-ux21-v1',
-                JSON.stringify({ version: 0, state: { theme: selectedTheme, topWorkspace: 'CHART' } }),
-            );
+        ({ selectedTheme, mode, preserve }) => {
+            if (!preserve || !localStorage.getItem('btc-terminal-ui-v1')) {
+                localStorage.setItem(
+                    'btc-terminal-ui-v1',
+                    JSON.stringify({ version: 2, state: { dataMode: mode, timeframe: '1H', studyPaneOpen: false } }),
+                );
+            }
+            if (!preserve || !localStorage.getItem('btc-terminal-ux21-v1')) {
+                localStorage.setItem(
+                    'btc-terminal-ux21-v1',
+                    JSON.stringify({ version: 0, state: { theme: selectedTheme, topWorkspace: 'CHART' } }),
+                );
+            }
             if (!localStorage.getItem('btc-terminal-drawings-v1')) {
                 localStorage.setItem(
                     'btc-terminal-drawings-v1',
@@ -123,7 +128,7 @@ async function setupIsolatedLiveTerminal(
                 );
             }
         },
-        { selectedTheme: theme, mode: initialDataMode },
+        { selectedTheme: theme, mode: initialDataMode, preserve: preserveOnReload },
     );
 }
 
@@ -421,7 +426,7 @@ test('D1.08: JEV drawer opens via one-click header toggle, expands evidence clea
     page.on('pageerror', (e) => errors.push(e.message));
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    await setupIsolatedLiveTerminal(page, 'dark', 'DEMO');
+    await setupIsolatedLiveTerminal(page, 'dark', 'DEMO', true);
     await page.goto('/');
     await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
     await page.waitForSelector('[data-testid="header-jev-toggle-btn"]');
@@ -463,6 +468,88 @@ test('D1.08: JEV drawer opens via one-click header toggle, expands evidence clea
     expect(mobileAsideBox.width).toBeGreaterThanOrEqual(380);
     await page.getByRole('button', { name: 'Close Jev Assistant' }).click();
     await expect(page.getByTestId('jev-assistant-aside')).toHaveCount(0);
+
+    expect(errors).toEqual([]);
+});
+
+test('D1.09: Studies legend defaults collapsed with active count, shows distinct studies and swing AVWAPs, reveals row controls on hover/focus/tap, and persists collapse state', async ({ page }) => {
+    test.setTimeout(90_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await setupIsolatedLiveTerminal(page, 'dark', 'DEMO', true);
+    const anchorBase = Math.floor(Date.now() / 1000 / 3600) * 3600;
+    await page.addInitScript(({ hiTime, loTime }) => {
+        if (!localStorage.getItem('btc-extra-anchors-v1')) {
+            localStorage.setItem(
+                'btc-extra-anchors-v1',
+                JSON.stringify([
+                    { id: 'swing-hi-1', venue: 'BINANCE_PERP', time: hiTime, hidden: false, profile: false, name: 'Swing High · VWAP' },
+                    { id: 'swing-lo-1', venue: 'BINANCE_PERP', time: loTime, hidden: false, profile: false, name: 'Swing Low · VWAP' },
+                ]),
+            );
+        }
+    }, { hiTime: anchorBase - 24 * 3600, loTime: anchorBase - 12 * 3600 });
+
+    await page.goto('/');
+    await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+
+    // Fresh workspace starts collapsed with active count badge
+    const toggleBtn = page.getByTestId('study-legend-toggle');
+    await expect(toggleBtn).toBeVisible();
+    await expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('chart-study-legend-panel')).toHaveCount(0);
+
+    const countBadge = page.getByTestId('study-legend-active-count');
+    const initialCountText = (await countBadge.textContent())?.trim() ?? '';
+    expect(initialCountText).toMatch(/^\d+\/11$/);
+    const initialActive = Number(initialCountText.split('/')[0]);
+
+    // Expand Studies legend and verify FRVP, Options Walls, IV Expected Move, Sessions, AVWAP & Swing High/Low AVWAPs
+    await toggleBtn.click();
+    await expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+    const panel = page.getByTestId('chart-study-legend-panel');
+    await expect(panel).toBeVisible();
+    await expect(page.getByTestId('legend-row-vp')).toContainText(/FRVP/);
+    await expect(page.getByTestId('legend-row-options-walls')).toContainText(/Options Walls/);
+    await expect(page.getByTestId('legend-row-iv-walls')).toContainText(/IV Expected Move/);
+    await expect(page.getByTestId('legend-row-sessions')).toContainText(/Sessions/);
+    await expect(page.getByTestId('legend-row-avwap')).toContainText(/AVWAP/);
+    await expect(page.getByTestId('legend-row-extra-avwap-swing-hi-1')).toContainText(/Swing High · VWAP/);
+    await expect(page.getByTestId('legend-row-extra-avwap-swing-lo-1')).toContainText(/Swing Low · VWAP/);
+
+    // Hovering FRVP row reveals controls; toggling Swing High AVWAP decrements active count
+    await page.getByTestId('legend-row-vp').hover();
+    await expect(page.getByTestId('legend-row-vp-actions')).toHaveCSS('opacity', '1');
+
+    await page.getByTestId('legend-row-extra-avwap-swing-hi-1').hover();
+    await page.getByRole('button', { name: 'Hide Swing High · VWAP' }).click();
+    await expect(countBadge).toHaveText(`${initialActive - 1}/11`);
+
+    // Clicking/tapping Swing Low row marks it selected for touch control visibility
+    const swingLoRow = page.getByTestId('legend-row-extra-avwap-swing-lo-1');
+    await swingLoRow.click();
+    await expect(swingLoRow).toHaveAttribute('data-selected', 'true');
+    await expect(page.getByTestId('legend-row-extra-avwap-swing-lo-1-actions')).toHaveCSS('opacity', '1');
+
+    // Reload preserves expanded state
+    await page.reload();
+    await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+    await expect(page.getByTestId('study-legend-toggle')).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('chart-study-legend-panel')).toBeVisible();
+
+    // Collapse again and reload preserves collapsed state
+    await page.getByTestId('study-legend-toggle').click();
+    await expect(page.getByTestId('study-legend-toggle')).toHaveAttribute('aria-expanded', 'false');
+    await page.reload();
+    await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+    await expect(page.getByTestId('study-legend-toggle')).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('chart-study-legend-panel')).toHaveCount(0);
+
+    // Responsive check at 390x844
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByTestId('study-legend-toggle')).toBeVisible();
 
     expect(errors).toEqual([]);
 });
