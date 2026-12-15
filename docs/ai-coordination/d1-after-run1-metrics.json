@@ -1,0 +1,522 @@
+{
+  "generatedAt": "2026-12-15T16:37:31.581Z",
+  "browser": "msedge",
+  "baseUrl": "http://127.0.0.1:3010",
+  "errors": [],
+  "perf1440x900Dark": {
+    "idleMetrics": {
+      "avgFrameMs": 17.42,
+      "idleFps": 57.4,
+      "maxFrameMs": 33.4
+    },
+    "drag": {
+      "dragScriptMs": 2228.39,
+      "dragDeltaLayouts": 32
+    },
+    "crosshairSweep8MovesMs": 462.25,
+    "toolbarClickMs": 492.13,
+    "jsHeapUsedMb": 34.32
+  },
+  "matrix": [
+    {
+      "theme": "dark",
+      "viewport": "1920x1080",
+      "bootMs": 34071.6,
+      "overlaps": [],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 0,
+      "studyLegendExpanded": "false",
+      "studyLegendCountText": "5/9",
+      "boxes": {
+        "studyToggle": {
+          "x": 56,
+          "y": 92,
+          "width": 143,
+          "height": 28
+        },
+        "gammaBadge": {
+          "x": 761,
+          "y": 10,
+          "width": 81,
+          "height": 28
+        },
+        "headerOhlc": {
+          "x": 347,
+          "y": 13,
+          "width": 406,
+          "height": 22
+        },
+        "jevBtn": {
+          "x": 1630,
+          "y": 8,
+          "width": 65,
+          "height": 32
+        },
+        "footerFeed": {
+          "x": 10,
+          "y": 1059,
+          "width": 1478,
+          "height": 16
+        },
+        "leftRailObjects": {
+          "x": 6,
+          "y": 681,
+          "width": 32,
+          "height": 32
+        },
+        "rightRail": {
+          "x": 1878,
+          "y": 84,
+          "width": 42,
+          "height": 932
+        }
+      },
+      "legacyPlotClutterRemoved": {
+        "gammaPlotCaptionPresent": false,
+        "floatingObjectsSummaryPresent": false,
+        "floatingLiquidityBadgePresent": false,
+        "expandedStudiesPanelOnDefault": false
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-after-run1/dark-1920x1080.png"
+    },
+    {
+      "theme": "dark",
+      "viewport": "1440x900",
+      "bootMs": 31873.7,
+      "overlaps": [],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 0,
+      "studyLegendExpanded": "false",
+      "studyLegendCountText": "5/9",
+      "boxes": {
+        "studyToggle": {
+          "x": 56,
+          "y": 117,
+          "width": 143,
+          "height": 28
+        },
+        "gammaBadge": {
+          "x": 761,
+          "y": 4,
+          "width": 81,
+          "height": 28
+        },
+        "headerOhlc": {
+          "x": 347,
+          "y": 7,
+          "width": 406,
+          "height": 22
+        },
+        "jevBtn": {
+          "x": 1150,
+          "y": 36,
+          "width": 65,
+          "height": 32
+        },
+        "footerFeed": {
+          "x": 10,
+          "y": 879,
+          "width": 997,
+          "height": 16
+        },
+        "leftRailObjects": {
+          "x": 6,
+          "y": 706,
+          "width": 32,
+          "height": 32
+        },
+        "rightRail": {
+          "x": 1398,
+          "y": 109,
+          "width": 42,
+          "height": 727
+        }
+      },
+      "legacyPlotClutterRemoved": {
+        "gammaPlotCaptionPresent": false,
+        "floatingObjectsSummaryPresent": false,
+        "floatingLiquidityBadgePresent": false,
+        "expandedStudiesPanelOnDefault": false
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-after-run1/dark-1440x900.png"
+    },
+    {
+      "theme": "dark",
+      "viewport": "1366x768",
+      "bootMs": 31894.7,
+      "overlaps": [],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 0,
+      "studyLegendExpanded": "false",
+      "studyLegendCountText": "5/9",
+      "boxes": {
+        "studyToggle": {
+          "x": 56,
+          "y": 117,
+          "width": 143,
+          "height": 28
+        },
+        "gammaBadge": {
+          "x": 761,
+          "y": 4,
+          "width": 81,
+          "height": 28
+        },
+        "headerOhlc": {
+          "x": 347,
+          "y": 7,
+          "width": 406,
+          "height": 22
+        },
+        "jevBtn": {
+          "x": 1076,
+          "y": 36,
+          "width": 65,
+          "height": 32
+        },
+        "footerFeed": {
+          "x": 10,
+          "y": 747,
+          "width": 923,
+          "height": 16
+        },
+        "leftRailObjects": {
+          "x": 6,
+          "y": 706,
+          "width": 32,
+          "height": 32
+        },
+        "rightRail": {
+          "x": 1324,
+          "y": 109,
+          "width": 42,
+          "height": 595
+        }
+      },
+      "legacyPlotClutterRemoved": {
+        "gammaPlotCaptionPresent": false,
+        "floatingObjectsSummaryPresent": false,
+        "floatingLiquidityBadgePresent": false,
+        "expandedStudiesPanelOnDefault": false
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-after-run1/dark-1366x768.png"
+    },
+    {
+      "theme": "dark",
+      "viewport": "390x844",
+      "bootMs": 31836.3,
+      "overlaps": [
+        "footerFeed <-> leftRailObjects"
+      ],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 286,
+      "studyLegendExpanded": "false",
+      "studyLegendCountText": "5/9",
+      "boxes": {
+        "studyToggle": {
+          "x": 52,
+          "y": 233,
+          "width": 143,
+          "height": 28
+        },
+        "gammaBadge": {
+          "x": 8,
+          "y": 82,
+          "width": 81,
+          "height": 28
+        },
+        "headerOhlc": {
+          "x": 8,
+          "y": 36,
+          "width": 374,
+          "height": 40
+        },
+        "jevBtn": {
+          "x": 150,
+          "y": 152,
+          "width": 65,
+          "height": 32
+        },
+        "footerFeed": {
+          "x": 10,
+          "y": 823,
+          "width": 328,
+          "height": 16
+        },
+        "leftRailObjects": {
+          "x": 4,
+          "y": 822,
+          "width": 32,
+          "height": 32
+        },
+        "rightRail": {
+          "x": 348,
+          "y": 225,
+          "width": 42,
+          "height": 555
+        }
+      },
+      "legacyPlotClutterRemoved": {
+        "gammaPlotCaptionPresent": false,
+        "floatingObjectsSummaryPresent": false,
+        "floatingLiquidityBadgePresent": false,
+        "expandedStudiesPanelOnDefault": false
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-after-run1/dark-390x844.png"
+    },
+    {
+      "theme": "light",
+      "viewport": "1920x1080",
+      "bootMs": 31993.8,
+      "overlaps": [],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 0,
+      "studyLegendExpanded": "false",
+      "studyLegendCountText": "5/9",
+      "boxes": {
+        "studyToggle": {
+          "x": 56,
+          "y": 92,
+          "width": 143,
+          "height": 28
+        },
+        "gammaBadge": {
+          "x": 761,
+          "y": 10,
+          "width": 81,
+          "height": 28
+        },
+        "headerOhlc": {
+          "x": 347,
+          "y": 13,
+          "width": 406,
+          "height": 22
+        },
+        "jevBtn": {
+          "x": 1630,
+          "y": 8,
+          "width": 65,
+          "height": 32
+        },
+        "footerFeed": {
+          "x": 10,
+          "y": 1059,
+          "width": 1478,
+          "height": 16
+        },
+        "leftRailObjects": {
+          "x": 6,
+          "y": 681,
+          "width": 32,
+          "height": 32
+        },
+        "rightRail": {
+          "x": 1878,
+          "y": 84,
+          "width": 42,
+          "height": 932
+        }
+      },
+      "legacyPlotClutterRemoved": {
+        "gammaPlotCaptionPresent": false,
+        "floatingObjectsSummaryPresent": false,
+        "floatingLiquidityBadgePresent": false,
+        "expandedStudiesPanelOnDefault": false
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-after-run1/light-1920x1080.png"
+    },
+    {
+      "theme": "light",
+      "viewport": "1440x900",
+      "bootMs": 32128.5,
+      "overlaps": [],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 0,
+      "studyLegendExpanded": "false",
+      "studyLegendCountText": "5/9",
+      "boxes": {
+        "studyToggle": {
+          "x": 56,
+          "y": 117,
+          "width": 143,
+          "height": 28
+        },
+        "gammaBadge": {
+          "x": 761,
+          "y": 4,
+          "width": 81,
+          "height": 28
+        },
+        "headerOhlc": {
+          "x": 347,
+          "y": 7,
+          "width": 406,
+          "height": 22
+        },
+        "jevBtn": {
+          "x": 1150,
+          "y": 36,
+          "width": 65,
+          "height": 32
+        },
+        "footerFeed": {
+          "x": 10,
+          "y": 879,
+          "width": 998,
+          "height": 16
+        },
+        "leftRailObjects": {
+          "x": 6,
+          "y": 706,
+          "width": 32,
+          "height": 32
+        },
+        "rightRail": {
+          "x": 1398,
+          "y": 109,
+          "width": 42,
+          "height": 727
+        }
+      },
+      "legacyPlotClutterRemoved": {
+        "gammaPlotCaptionPresent": false,
+        "floatingObjectsSummaryPresent": false,
+        "floatingLiquidityBadgePresent": false,
+        "expandedStudiesPanelOnDefault": false
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-after-run1/light-1440x900.png"
+    },
+    {
+      "theme": "light",
+      "viewport": "1366x768",
+      "bootMs": 31980.3,
+      "overlaps": [],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 0,
+      "studyLegendExpanded": "false",
+      "studyLegendCountText": "5/9",
+      "boxes": {
+        "studyToggle": {
+          "x": 56,
+          "y": 117,
+          "width": 143,
+          "height": 28
+        },
+        "gammaBadge": {
+          "x": 761,
+          "y": 4,
+          "width": 81,
+          "height": 28
+        },
+        "headerOhlc": {
+          "x": 347,
+          "y": 7,
+          "width": 406,
+          "height": 22
+        },
+        "jevBtn": {
+          "x": 1076,
+          "y": 36,
+          "width": 65,
+          "height": 32
+        },
+        "footerFeed": {
+          "x": 10,
+          "y": 747,
+          "width": 924,
+          "height": 16
+        },
+        "leftRailObjects": {
+          "x": 6,
+          "y": 706,
+          "width": 32,
+          "height": 32
+        },
+        "rightRail": {
+          "x": 1324,
+          "y": 109,
+          "width": 42,
+          "height": 595
+        }
+      },
+      "legacyPlotClutterRemoved": {
+        "gammaPlotCaptionPresent": false,
+        "floatingObjectsSummaryPresent": false,
+        "floatingLiquidityBadgePresent": false,
+        "expandedStudiesPanelOnDefault": false
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-after-run1/light-1366x768.png"
+    },
+    {
+      "theme": "light",
+      "viewport": "390x844",
+      "bootMs": 31818.6,
+      "overlaps": [
+        "footerFeed <-> leftRailObjects"
+      ],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 286,
+      "studyLegendExpanded": "false",
+      "studyLegendCountText": "5/9",
+      "boxes": {
+        "studyToggle": {
+          "x": 52,
+          "y": 233,
+          "width": 143,
+          "height": 28
+        },
+        "gammaBadge": {
+          "x": 8,
+          "y": 82,
+          "width": 81,
+          "height": 28
+        },
+        "headerOhlc": {
+          "x": 8,
+          "y": 36,
+          "width": 374,
+          "height": 40
+        },
+        "jevBtn": {
+          "x": 150,
+          "y": 152,
+          "width": 65,
+          "height": 32
+        },
+        "footerFeed": {
+          "x": 10,
+          "y": 823,
+          "width": 328,
+          "height": 16
+        },
+        "leftRailObjects": {
+          "x": 4,
+          "y": 822,
+          "width": 32,
+          "height": 32
+        },
+        "rightRail": {
+          "x": 348,
+          "y": 225,
+          "width": 42,
+          "height": 555
+        }
+      },
+      "legacyPlotClutterRemoved": {
+        "gammaPlotCaptionPresent": false,
+        "floatingObjectsSummaryPresent": false,
+        "floatingLiquidityBadgePresent": false,
+        "expandedStudiesPanelOnDefault": false
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-after-run1/light-390x844.png"
+    }
+  ]
+}

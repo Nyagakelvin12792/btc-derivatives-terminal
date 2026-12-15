@@ -1,0 +1,968 @@
+{
+  "generatedAt": "2026-12-13T20:55:25.105Z",
+  "browser": "msedge",
+  "baseUrl": "http://127.0.0.1:3098",
+  "errors": [],
+  "perf1440x900Dark": {
+    "idleMetrics": {
+      "avgFrameMs": 28.03,
+      "idleFps": 35.7,
+      "maxFrameMs": 116.6
+    },
+    "drag": {
+      "dragScriptMs": 7545.39,
+      "dragDeltaLayouts": 73
+    },
+    "crosshairSweep8MovesMs": 1541.25,
+    "toolbarClickMs": 1504.33,
+    "jsHeapUsedMb": 57.98
+  },
+  "matrix": [
+    {
+      "theme": "dark",
+      "viewport": "1920x1080",
+      "bootMs": 8102.5,
+      "overlaps": [
+        "studyLegend <-> gammaPos",
+        "gammaNeg <-> objectsSummary",
+        "gammaNeg <-> netDriftBtn"
+      ],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 0,
+      "boxes": {
+        "ohlc": null,
+        "studyLegend": {
+          "x": 56,
+          "y": 118,
+          "width": 264,
+          "height": 258
+        },
+        "gammaPos": {
+          "x": 56,
+          "y": 158,
+          "width": 152,
+          "height": 25
+        },
+        "gammaNeg": {
+          "x": 56,
+          "y": 960,
+          "width": 156,
+          "height": 25
+        },
+        "objectsSummary": {
+          "x": 61,
+          "y": 955,
+          "width": 56,
+          "height": 16
+        },
+        "netDriftBtn": {
+          "x": 140,
+          "y": 946,
+          "width": 89,
+          "height": 34
+        },
+        "orderFlowBtn": {
+          "x": 246,
+          "y": 946,
+          "width": 79,
+          "height": 34
+        },
+        "liquidityBadge": {
+          "x": 1693,
+          "y": 129,
+          "width": 91,
+          "height": 12
+        }
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-baseline/dark-1920x1080.png"
+    },
+    {
+      "theme": "dark",
+      "viewport": "1600x900",
+      "bootMs": 6653.4,
+      "overlaps": [
+        "studyLegend <-> gammaPos",
+        "gammaNeg <-> objectsSummary",
+        "gammaNeg <-> netDriftBtn"
+      ],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 0,
+      "boxes": {
+        "ohlc": null,
+        "studyLegend": {
+          "x": 56,
+          "y": 118,
+          "width": 264,
+          "height": 258
+        },
+        "gammaPos": {
+          "x": 56,
+          "y": 158,
+          "width": 152,
+          "height": 25
+        },
+        "gammaNeg": {
+          "x": 56,
+          "y": 780,
+          "width": 156,
+          "height": 25
+        },
+        "objectsSummary": {
+          "x": 61,
+          "y": 775,
+          "width": 56,
+          "height": 16
+        },
+        "netDriftBtn": {
+          "x": 140,
+          "y": 766,
+          "width": 89,
+          "height": 34
+        },
+        "orderFlowBtn": {
+          "x": 246,
+          "y": 766,
+          "width": 79,
+          "height": 34
+        },
+        "liquidityBadge": {
+          "x": 1397,
+          "y": 129,
+          "width": 67,
+          "height": 12
+        }
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-baseline/dark-1600x900.png"
+    },
+    {
+      "theme": "dark",
+      "viewport": "1440x900",
+      "bootMs": 7613.6,
+      "overlaps": [
+        "studyLegend <-> gammaPos",
+        "gammaNeg <-> objectsSummary",
+        "gammaNeg <-> netDriftBtn"
+      ],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 0,
+      "boxes": {
+        "ohlc": null,
+        "studyLegend": {
+          "x": 56,
+          "y": 118,
+          "width": 264,
+          "height": 258
+        },
+        "gammaPos": {
+          "x": 56,
+          "y": 158,
+          "width": 152,
+          "height": 25
+        },
+        "gammaNeg": {
+          "x": 56,
+          "y": 780,
+          "width": 156,
+          "height": 25
+        },
+        "objectsSummary": {
+          "x": 61,
+          "y": 775,
+          "width": 56,
+          "height": 16
+        },
+        "netDriftBtn": {
+          "x": 140,
+          "y": 766,
+          "width": 89,
+          "height": 34
+        },
+        "orderFlowBtn": {
+          "x": 246,
+          "y": 766,
+          "width": 79,
+          "height": 34
+        },
+        "liquidityBadge": {
+          "x": 1213,
+          "y": 129,
+          "width": 91,
+          "height": 12
+        }
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-baseline/dark-1440x900.png"
+    },
+    {
+      "theme": "dark",
+      "viewport": "1366x768",
+      "bootMs": 7044.4,
+      "overlaps": [
+        "studyLegend <-> gammaPos",
+        "gammaNeg <-> objectsSummary",
+        "gammaNeg <-> netDriftBtn"
+      ],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 0,
+      "boxes": {
+        "ohlc": null,
+        "studyLegend": {
+          "x": 56,
+          "y": 118,
+          "width": 264,
+          "height": 258
+        },
+        "gammaPos": {
+          "x": 56,
+          "y": 158,
+          "width": 152,
+          "height": 25
+        },
+        "gammaNeg": {
+          "x": 56,
+          "y": 648,
+          "width": 156,
+          "height": 25
+        },
+        "objectsSummary": {
+          "x": 61,
+          "y": 643,
+          "width": 56,
+          "height": 16
+        },
+        "netDriftBtn": {
+          "x": 140,
+          "y": 634,
+          "width": 89,
+          "height": 34
+        },
+        "orderFlowBtn": {
+          "x": 246,
+          "y": 634,
+          "width": 79,
+          "height": 34
+        },
+        "liquidityBadge": {
+          "x": 1139,
+          "y": 129,
+          "width": 91,
+          "height": 12
+        }
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-baseline/dark-1366x768.png"
+    },
+    {
+      "theme": "dark",
+      "viewport": "1280x720",
+      "bootMs": 5915.3,
+      "overlaps": [
+        "studyLegend <-> gammaPos",
+        "gammaNeg <-> objectsSummary",
+        "gammaNeg <-> netDriftBtn"
+      ],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 0,
+      "boxes": {
+        "ohlc": null,
+        "studyLegend": {
+          "x": 56,
+          "y": 118,
+          "width": 264,
+          "height": 258
+        },
+        "gammaPos": {
+          "x": 56,
+          "y": 158,
+          "width": 152,
+          "height": 25
+        },
+        "gammaNeg": {
+          "x": 56,
+          "y": 600,
+          "width": 156,
+          "height": 25
+        },
+        "objectsSummary": {
+          "x": 61,
+          "y": 595,
+          "width": 56,
+          "height": 16
+        },
+        "netDriftBtn": {
+          "x": 140,
+          "y": 586,
+          "width": 89,
+          "height": 34
+        },
+        "orderFlowBtn": {
+          "x": 246,
+          "y": 586,
+          "width": 79,
+          "height": 34
+        },
+        "liquidityBadge": {
+          "x": 1053,
+          "y": 129,
+          "width": 91,
+          "height": 12
+        }
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-baseline/dark-1280x720.png"
+    },
+    {
+      "theme": "dark",
+      "viewport": "1024x768",
+      "bootMs": 6077.6,
+      "overlaps": [
+        "studyLegend <-> gammaPos",
+        "gammaNeg <-> objectsSummary",
+        "gammaNeg <-> netDriftBtn"
+      ],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 0,
+      "boxes": {
+        "ohlc": null,
+        "studyLegend": {
+          "x": 56,
+          "y": 118,
+          "width": 264,
+          "height": 258
+        },
+        "gammaPos": {
+          "x": 56,
+          "y": 158,
+          "width": 152,
+          "height": 25
+        },
+        "gammaNeg": {
+          "x": 56,
+          "y": 648,
+          "width": 156,
+          "height": 25
+        },
+        "objectsSummary": {
+          "x": 61,
+          "y": 643,
+          "width": 56,
+          "height": 16
+        },
+        "netDriftBtn": {
+          "x": 140,
+          "y": 634,
+          "width": 89,
+          "height": 34
+        },
+        "orderFlowBtn": {
+          "x": 246,
+          "y": 634,
+          "width": 79,
+          "height": 34
+        },
+        "liquidityBadge": {
+          "x": 797,
+          "y": 129,
+          "width": 91,
+          "height": 12
+        }
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-baseline/dark-1024x768.png"
+    },
+    {
+      "theme": "dark",
+      "viewport": "768x1024",
+      "bootMs": 5267.9,
+      "overlaps": [
+        "studyLegend <-> gammaPos",
+        "gammaNeg <-> objectsSummary",
+        "gammaNeg <-> netDriftBtn"
+      ],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 105,
+      "boxes": {
+        "ohlc": null,
+        "studyLegend": {
+          "x": 56,
+          "y": 118,
+          "width": 264,
+          "height": 258
+        },
+        "gammaPos": {
+          "x": 56,
+          "y": 158,
+          "width": 152,
+          "height": 25
+        },
+        "gammaNeg": {
+          "x": 56,
+          "y": 904,
+          "width": 156,
+          "height": 25
+        },
+        "objectsSummary": {
+          "x": 61,
+          "y": 899,
+          "width": 56,
+          "height": 16
+        },
+        "netDriftBtn": {
+          "x": 140,
+          "y": 890,
+          "width": 89,
+          "height": 34
+        },
+        "orderFlowBtn": {
+          "x": 246,
+          "y": 890,
+          "width": 79,
+          "height": 34
+        },
+        "liquidityBadge": {
+          "x": 541,
+          "y": 129,
+          "width": 91,
+          "height": 12
+        }
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-baseline/dark-768x1024.png"
+    },
+    {
+      "theme": "dark",
+      "viewport": "390x844",
+      "bootMs": 35500.6,
+      "overlaps": [
+        "studyLegend <-> gammaPos",
+        "studyLegend <-> liquidityBadge",
+        "gammaNeg <-> objectsSummary",
+        "gammaNeg <-> netDriftBtn"
+      ],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 75,
+      "toolbarOverflowX": 286,
+      "boxes": {
+        "ohlc": null,
+        "studyLegend": {
+          "x": 52,
+          "y": 118,
+          "width": 264,
+          "height": 258
+        },
+        "gammaPos": {
+          "x": 52,
+          "y": 158,
+          "width": 152,
+          "height": 25
+        },
+        "gammaNeg": {
+          "x": 52,
+          "y": 724,
+          "width": 156,
+          "height": 25
+        },
+        "objectsSummary": {
+          "x": 57,
+          "y": 719,
+          "width": 56,
+          "height": 16
+        },
+        "netDriftBtn": {
+          "x": 136,
+          "y": 710,
+          "width": 89,
+          "height": 34
+        },
+        "orderFlowBtn": {
+          "x": 242,
+          "y": 710,
+          "width": 79,
+          "height": 34
+        },
+        "liquidityBadge": {
+          "x": 183,
+          "y": 129,
+          "width": 67,
+          "height": 12
+        }
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-baseline/dark-390x844.png"
+    },
+    {
+      "theme": "light",
+      "viewport": "1920x1080",
+      "bootMs": 4820.9,
+      "overlaps": [
+        "studyLegend <-> gammaPos",
+        "gammaNeg <-> objectsSummary",
+        "gammaNeg <-> netDriftBtn"
+      ],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 0,
+      "boxes": {
+        "ohlc": null,
+        "studyLegend": {
+          "x": 56,
+          "y": 118,
+          "width": 264,
+          "height": 258
+        },
+        "gammaPos": {
+          "x": 56,
+          "y": 158,
+          "width": 152,
+          "height": 25
+        },
+        "gammaNeg": {
+          "x": 56,
+          "y": 960,
+          "width": 156,
+          "height": 25
+        },
+        "objectsSummary": {
+          "x": 61,
+          "y": 955,
+          "width": 56,
+          "height": 16
+        },
+        "netDriftBtn": {
+          "x": 140,
+          "y": 946,
+          "width": 89,
+          "height": 34
+        },
+        "orderFlowBtn": {
+          "x": 246,
+          "y": 946,
+          "width": 79,
+          "height": 34
+        },
+        "liquidityBadge": {
+          "x": 1717,
+          "y": 129,
+          "width": 67,
+          "height": 12
+        }
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-baseline/light-1920x1080.png"
+    },
+    {
+      "theme": "light",
+      "viewport": "1600x900",
+      "bootMs": 6649.6,
+      "overlaps": [
+        "studyLegend <-> gammaPos",
+        "gammaNeg <-> objectsSummary",
+        "gammaNeg <-> netDriftBtn"
+      ],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 0,
+      "boxes": {
+        "ohlc": null,
+        "studyLegend": {
+          "x": 56,
+          "y": 118,
+          "width": 264,
+          "height": 258
+        },
+        "gammaPos": {
+          "x": 56,
+          "y": 158,
+          "width": 152,
+          "height": 25
+        },
+        "gammaNeg": {
+          "x": 56,
+          "y": 780,
+          "width": 156,
+          "height": 25
+        },
+        "objectsSummary": {
+          "x": 61,
+          "y": 775,
+          "width": 56,
+          "height": 16
+        },
+        "netDriftBtn": {
+          "x": 140,
+          "y": 766,
+          "width": 89,
+          "height": 34
+        },
+        "orderFlowBtn": {
+          "x": 246,
+          "y": 766,
+          "width": 79,
+          "height": 34
+        },
+        "liquidityBadge": {
+          "x": 1373,
+          "y": 129,
+          "width": 91,
+          "height": 12
+        }
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-baseline/light-1600x900.png"
+    },
+    {
+      "theme": "light",
+      "viewport": "1440x900",
+      "bootMs": 5853.3,
+      "overlaps": [
+        "studyLegend <-> gammaPos",
+        "gammaNeg <-> objectsSummary",
+        "gammaNeg <-> netDriftBtn"
+      ],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 0,
+      "boxes": {
+        "ohlc": null,
+        "studyLegend": {
+          "x": 56,
+          "y": 118,
+          "width": 264,
+          "height": 258
+        },
+        "gammaPos": {
+          "x": 56,
+          "y": 158,
+          "width": 152,
+          "height": 25
+        },
+        "gammaNeg": {
+          "x": 56,
+          "y": 780,
+          "width": 156,
+          "height": 25
+        },
+        "objectsSummary": {
+          "x": 61,
+          "y": 775,
+          "width": 56,
+          "height": 16
+        },
+        "netDriftBtn": {
+          "x": 140,
+          "y": 766,
+          "width": 89,
+          "height": 34
+        },
+        "orderFlowBtn": {
+          "x": 246,
+          "y": 766,
+          "width": 79,
+          "height": 34
+        },
+        "liquidityBadge": {
+          "x": 1213,
+          "y": 129,
+          "width": 91,
+          "height": 12
+        }
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-baseline/light-1440x900.png"
+    },
+    {
+      "theme": "light",
+      "viewport": "1366x768",
+      "bootMs": 6204.9,
+      "overlaps": [
+        "studyLegend <-> gammaPos",
+        "gammaNeg <-> objectsSummary",
+        "gammaNeg <-> netDriftBtn"
+      ],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 0,
+      "boxes": {
+        "ohlc": null,
+        "studyLegend": {
+          "x": 56,
+          "y": 118,
+          "width": 264,
+          "height": 258
+        },
+        "gammaPos": {
+          "x": 56,
+          "y": 158,
+          "width": 152,
+          "height": 25
+        },
+        "gammaNeg": {
+          "x": 56,
+          "y": 648,
+          "width": 156,
+          "height": 25
+        },
+        "objectsSummary": {
+          "x": 61,
+          "y": 643,
+          "width": 56,
+          "height": 16
+        },
+        "netDriftBtn": {
+          "x": 140,
+          "y": 634,
+          "width": 89,
+          "height": 34
+        },
+        "orderFlowBtn": {
+          "x": 246,
+          "y": 634,
+          "width": 79,
+          "height": 34
+        },
+        "liquidityBadge": {
+          "x": 1139,
+          "y": 129,
+          "width": 91,
+          "height": 12
+        }
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-baseline/light-1366x768.png"
+    },
+    {
+      "theme": "light",
+      "viewport": "1280x720",
+      "bootMs": 5254.4,
+      "overlaps": [
+        "studyLegend <-> gammaPos",
+        "gammaNeg <-> objectsSummary",
+        "gammaNeg <-> netDriftBtn"
+      ],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 0,
+      "boxes": {
+        "ohlc": null,
+        "studyLegend": {
+          "x": 56,
+          "y": 118,
+          "width": 264,
+          "height": 258
+        },
+        "gammaPos": {
+          "x": 56,
+          "y": 158,
+          "width": 152,
+          "height": 25
+        },
+        "gammaNeg": {
+          "x": 56,
+          "y": 600,
+          "width": 156,
+          "height": 25
+        },
+        "objectsSummary": {
+          "x": 61,
+          "y": 595,
+          "width": 56,
+          "height": 16
+        },
+        "netDriftBtn": {
+          "x": 140,
+          "y": 586,
+          "width": 89,
+          "height": 34
+        },
+        "orderFlowBtn": {
+          "x": 246,
+          "y": 586,
+          "width": 79,
+          "height": 34
+        },
+        "liquidityBadge": {
+          "x": 1077,
+          "y": 129,
+          "width": 67,
+          "height": 12
+        }
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-baseline/light-1280x720.png"
+    },
+    {
+      "theme": "light",
+      "viewport": "1024x768",
+      "bootMs": 6290.8,
+      "overlaps": [
+        "studyLegend <-> gammaPos",
+        "gammaNeg <-> objectsSummary",
+        "gammaNeg <-> netDriftBtn"
+      ],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 0,
+      "boxes": {
+        "ohlc": null,
+        "studyLegend": {
+          "x": 56,
+          "y": 118,
+          "width": 264,
+          "height": 258
+        },
+        "gammaPos": {
+          "x": 56,
+          "y": 158,
+          "width": 152,
+          "height": 25
+        },
+        "gammaNeg": {
+          "x": 56,
+          "y": 648,
+          "width": 156,
+          "height": 25
+        },
+        "objectsSummary": {
+          "x": 61,
+          "y": 643,
+          "width": 56,
+          "height": 16
+        },
+        "netDriftBtn": {
+          "x": 140,
+          "y": 634,
+          "width": 89,
+          "height": 34
+        },
+        "orderFlowBtn": {
+          "x": 246,
+          "y": 634,
+          "width": 79,
+          "height": 34
+        },
+        "liquidityBadge": {
+          "x": 797,
+          "y": 129,
+          "width": 91,
+          "height": 12
+        }
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-baseline/light-1024x768.png"
+    },
+    {
+      "theme": "light",
+      "viewport": "768x1024",
+      "bootMs": 6258.1,
+      "overlaps": [
+        "studyLegend <-> gammaPos",
+        "gammaNeg <-> objectsSummary",
+        "gammaNeg <-> netDriftBtn"
+      ],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 0,
+      "toolbarOverflowX": 105,
+      "boxes": {
+        "ohlc": null,
+        "studyLegend": {
+          "x": 56,
+          "y": 118,
+          "width": 264,
+          "height": 258
+        },
+        "gammaPos": {
+          "x": 56,
+          "y": 158,
+          "width": 152,
+          "height": 25
+        },
+        "gammaNeg": {
+          "x": 56,
+          "y": 904,
+          "width": 156,
+          "height": 25
+        },
+        "objectsSummary": {
+          "x": 61,
+          "y": 899,
+          "width": 56,
+          "height": 16
+        },
+        "netDriftBtn": {
+          "x": 140,
+          "y": 890,
+          "width": 89,
+          "height": 34
+        },
+        "orderFlowBtn": {
+          "x": 246,
+          "y": 890,
+          "width": 79,
+          "height": 34
+        },
+        "liquidityBadge": {
+          "x": 541,
+          "y": 129,
+          "width": 91,
+          "height": 12
+        }
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-baseline/light-768x1024.png"
+    },
+    {
+      "theme": "light",
+      "viewport": "390x844",
+      "bootMs": 32092.2,
+      "overlaps": [
+        "studyLegend <-> gammaPos",
+        "studyLegend <-> liquidityBadge",
+        "gammaNeg <-> objectsSummary",
+        "gammaNeg <-> netDriftBtn"
+      ],
+      "scrollOverflowX": 0,
+      "headerOverflowX": 75,
+      "toolbarOverflowX": 286,
+      "boxes": {
+        "ohlc": null,
+        "studyLegend": {
+          "x": 52,
+          "y": 118,
+          "width": 264,
+          "height": 258
+        },
+        "gammaPos": {
+          "x": 52,
+          "y": 158,
+          "width": 152,
+          "height": 25
+        },
+        "gammaNeg": {
+          "x": 52,
+          "y": 724,
+          "width": 156,
+          "height": 25
+        },
+        "objectsSummary": {
+          "x": 57,
+          "y": 719,
+          "width": 56,
+          "height": 16
+        },
+        "netDriftBtn": {
+          "x": 136,
+          "y": 710,
+          "width": 89,
+          "height": 34
+        },
+        "orderFlowBtn": {
+          "x": 242,
+          "y": 710,
+          "width": 79,
+          "height": 34
+        },
+        "liquidityBadge": {
+          "x": 183,
+          "y": 129,
+          "width": 67,
+          "height": 12
+        }
+      },
+      "screenshot": "docs/ai-coordination/screenshots/d1-baseline/light-390x844.png"
+    }
+  ]
+}

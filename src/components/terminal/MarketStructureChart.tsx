@@ -55,10 +55,22 @@ import {
     loadPersistedChartScale,
     savePersistedChartScale,
 } from '../../lib/chart-coordination/chart-scale-persistence';
-import { Copy, Eye, EyeOff, Lock, Move, Settings, Trash2, Type as TypeIcon, Undo2, Unlock } from 'lucide-react';
+import { Copy, Eye, EyeOff, Lock, Move, Settings, Trash2, TrendingUp, Type as TypeIcon, Undo2, Unlock, X } from 'lucide-react';
+import { publishGammaRegimeHud, publishOhlcHud } from '../../lib/workspace/hover-bus';
+import {
+    applyStudyTemplate,
+    cloneStudyForDuplicate,
+    deleteStudyTemplate,
+    listStudyTemplates,
+    reorderStudyByStep,
+    resolveStudyKind,
+    saveStudyTemplate,
+    type StudyTemplateRecord,
+} from '../../lib/workspace/study-templates';
 import type { TerrainDataContractV2 } from '../../lib/terrain/types';
 import {auctionWindow,sessions as auctionSessions} from '../../lib/indicators/auction-window';
 import DriftWindow from './DriftWindow';
+import RightNetDriftSidebar from './RightNetDriftSidebar';
 import IndicatorSettingsModal from './IndicatorSettingsModal';
 import {confirmedOrigins,reorder} from './workspace-grid';
 import ComparisonChart, {type TileLine,type TileProjection} from './ComparisonChart';
@@ -125,7 +137,7 @@ import CandleFootprintCanvasOverlay, {
     type ProjectedTradeVpLayout,
 } from './CandleFootprintCanvasOverlay';
 import LeftFootprintExecutionPane from './LeftFootprintExecutionPane';
-import { resolveRightEdgeLabels } from '../../lib/market-structure/label-layout';
+import { resolveRightEdgeLabels, type RightEdgeLevelInput } from '../../lib/market-structure/label-layout';
 import type { OverlayDensityMode, PriceScaleFitMode } from '../../lib/ui/design-tokens';
 import FixedRangeVolumeProfileCanvas, { type FixedRangeVolumeProfileHandle } from './FixedRangeVolumeProfileCanvas';
 import TradingSessionsOverlay, { type TradingSessionsOverlayHandle } from './TradingSessionsOverlay';
@@ -501,11 +513,7 @@ export default function MarketStructureChart({
     const vpHandlesBoxRef = useRef<HTMLDivElement | null>(null);
     const deltaHandlesBoxRef = useRef<HTMLDivElement | null>(null);
     const tpoHandlesBoxRef = useRef<HTMLDivElement | null>(null);
-    const ohlcOpenRef = useRef<HTMLElement | null>(null);
-    const ohlcHighRef = useRef<HTMLElement | null>(null);
-    const ohlcLowRef = useRef<HTMLElement | null>(null);
-    const ohlcCloseRef = useRef<HTMLElement | null>(null);
-    const ohlcDeltaRef = useRef<HTMLSpanElement | null>(null);
+    const ivOhlcSummaryRef = useRef<string | null>(null);
     const crosshairHoveringRef = useRef<boolean>(false);
     const imperativeRafRef = useRef<number | null>(null);
     const wheelSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -630,12 +638,13 @@ export default function MarketStructureChart({
     const [cvdSourceMode, setCvdSourceMode] = useState<CvdSourceMode>(() => loadPersistedStudySettings().cvdSourceMode);
     const lowerCrosshairRafRef = useRef<number | null>(null);
     const rangeBoundsRafRef = useRef<number | null>(null);
-    const [liquidityDensityMode, setLiquidityDensityMode] = useState<LiquidityDensityMode>('FOCUSED');
     const [cvdResetMarkers, setCvdResetMarkers] = useState<Array<{ time: number; x: number }>>([]);
     const [profileQueryRange, setProfileQueryRange] = useState<{ startTimeSeconds: number; endTimeSeconds: number; displayBarSeconds: number } | null>(null);
     const [showAvwapBands, setShowAvwapBands] = useState(true);
     const {
         theme,
+        liquidityHeatmapSettings,
+        setLiquidityHeatmapSettings,
         ivWallsOnlyMode,
         showHistoricalIvWalls,
         showAoiSignals,
@@ -666,9 +675,15 @@ export default function MarketStructureChart({
         setAmtDeltaSettings,
         setSavedRiskPosition,
         setActiveSettingsModal,
+        objectsManagerOpen,
+        setObjectsManagerOpen,
+        sidePaneWidths,
+        setSidePaneWidth,
     } = useUx21Store(
         useShallow((s) => ({
             theme: s.theme,
+            liquidityHeatmapSettings: s.liquidityHeatmapSettings,
+            setLiquidityHeatmapSettings: s.setLiquidityHeatmapSettings,
             ivWallsOnlyMode: s.ivWallsOnlyMode,
             showHistoricalIvWalls: s.showHistoricalIvWalls,
             showAoiSignals: s.showAoiSignals,
@@ -699,6 +714,10 @@ export default function MarketStructureChart({
             setAmtDeltaSettings: s.setAmtDeltaSettings,
             setSavedRiskPosition: s.setSavedRiskPosition,
             setActiveSettingsModal: s.setActiveSettingsModal,
+            objectsManagerOpen: s.objectsManagerOpen,
+            setObjectsManagerOpen: s.setObjectsManagerOpen,
+            sidePaneWidths: s.sidePaneWidths,
+            setSidePaneWidth: s.setSidePaneWidth,
         })),
     );
     const range = storeVpRange;
@@ -1484,22 +1503,68 @@ export default function MarketStructureChart({
             .slice(0, 2);
     }, [callWall, data.confluenceLevels, dataMode, gammaFlip, putWall, spot]);
     const latestBar = bars.at(-1) ?? null;
-    const writeOhlcPill = useCallback((bar: DemoMarketBar) => {
-        if (ohlcOpenRef.current) ohlcOpenRef.current.textContent = bar.open.toFixed(1);
-        if (ohlcHighRef.current) ohlcHighRef.current.textContent = bar.high.toFixed(1);
-        if (ohlcLowRef.current) ohlcLowRef.current.textContent = bar.low.toFixed(1);
-        if (ohlcCloseRef.current) ohlcCloseRef.current.textContent = bar.close.toFixed(1);
-        if (ohlcDeltaRef.current) {
-            const diff = bar.close - bar.open;
-            ohlcDeltaRef.current.textContent = `${diff >= 0 ? '+' : ''}${diff.toFixed(1)}`;
-            ohlcDeltaRef.current.className = diff >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]';
-        }
+    ivOhlcSummaryRef.current =
+        ivWallsOnlyMode || showHistoricalIvWalls
+            ? `IV C $${Math.round(ivWallSnapshot.callIvWall).toLocaleString()} · P $${Math.round(ivWallSnapshot.putIvWall).toLocaleString()}${
+                  ivHistory && (ivHistory.reactions.observedTests ?? 0) > 0
+                      ? ` · ${ivHistory.reactions.observedHoldRatePct?.toFixed(0)}% observed holds (${ivHistory.reactions.observedTests})`
+                      : ivHistory?.dvolCorridor && ivHistory.dvolCorridor.length > 0
+                        ? ` · DVOL ${ivHistory.dvolCorridor[ivHistory.dvolCorridor.length - 1].dvolPct.toFixed(0)}%`
+                        : ''
+              }`
+            : null;
+    const writeOhlcPill = useCallback((bar: DemoMarketBar, isHovered = false) => {
+        const diff = bar.close - bar.open;
+        const changePct = bar.open > 0 ? (diff / bar.open) * 100 : 0;
+        publishOhlcHud({
+            open: bar.open,
+            high: bar.high,
+            low: bar.low,
+            close: bar.close,
+            delta: diff,
+            changePct,
+            isHovered,
+            timeSec: Number(bar.time),
+            ivSummary: ivOhlcSummaryRef.current,
+        });
     }, []);
     useEffect(() => {
         if (latestBar && !crosshairHoveringRef.current) {
-            writeOhlcPill(latestBar);
+            writeOhlcPill(latestBar, false);
         }
-    }, [latestBar, writeOhlcPill]);
+    }, [latestBar, writeOhlcPill, ivWallsOnlyMode, showHistoricalIvWalls, ivWallSnapshot.callIvWall, ivWallSnapshot.putIvWall]);
+    const gammaCrossingsCount = data.keyLevels?.gammaFlip?.crossings?.length ?? 0;
+    useEffect(() => {
+        const hostH = overlayLayout.height || chartHostRectRef.current.height || 460;
+        const flipCoord = priceSeriesRef.current && gammaFlip > 0 ? priceSeriesRef.current.priceToCoordinate(gammaFlip) : null;
+        let flipPosition: 'IN_VIEW' | 'ABOVE_VIEW' | 'BELOW_VIEW' | 'UNKNOWN' = 'UNKNOWN';
+        if (!optionsDegraded && gammaFlip > 0) {
+            if (flipCoord !== null && flipCoord !== undefined) {
+                const y = Number(flipCoord);
+                flipPosition = y < 0 ? 'ABOVE_VIEW' : y > hostH ? 'BELOW_VIEW' : 'IN_VIEW';
+            } else {
+                flipPosition = spot > gammaFlip ? 'BELOW_VIEW' : 'ABOVE_VIEW';
+            }
+        }
+        publishGammaRegimeHud({
+            regime: optionsDegraded ? 'UNKNOWN' : positiveGamma ? 'POSITIVE' : 'NEGATIVE',
+            gammaFlip: !optionsDegraded && gammaFlip > 0 ? gammaFlip : null,
+            flipPosition,
+            localPinActive: !optionsDegraded && localPinActive,
+            crossingsCount: gammaCrossingsCount,
+            optionsDegraded,
+            spot,
+        });
+    }, [
+        gammaCrossingsCount,
+        gammaFlip,
+        localPinActive,
+        optionsDegraded,
+        overlayLayout.flipY,
+        overlayLayout.height,
+        positiveGamma,
+        spot,
+    ]);
     const lastCvd = useCapturedCvdInPane
         ? trueFlowSnapshot?.cvdSegments.at(-1)?.finalCumulativeDeltaNotionalUsd ?? 0
         : cvdBars.findLast(isCvdBar)?.close ?? 0;
@@ -1853,7 +1918,7 @@ export default function MarketStructureChart({
             const activeBar = point ?? barsRef.current.at(-1) ?? null;
 
             if (activeBar) {
-                writeOhlcPill(activeBar);
+                writeOhlcPill(activeBar, Boolean(param.time && point));
             }
 
             let nextPrice: number | null = point?.close ?? null;
@@ -2274,13 +2339,27 @@ export default function MarketStructureChart({
 
     type ExtraAnchor={tile?:number,onlyTf?:string,width?:1|2|3|4,opacity?:number,dash?:0|1|2,av?:AvwapSettings,vp?:typeof storeVpSettings,dp?:typeof deltaSettings,tp?:typeof tpoSettings,id:string,venue:string,time:number,hidden:boolean,end?:number,profile?:boolean,locked?:boolean,name?:string,color?:string,bands?:boolean,group?:string,deleted?:boolean,source?:typeof avwapSettings.priceSource,period?:typeof tpoSettings.periodMinutes,clock?:boolean,rows?:number,kind?:"delta"|"tpo"|"cvd",va?:number,sd?:number,watch?:boolean,favorite?:boolean,trail?:boolean};
     const [floating,setFloating]=useState(false);
+    const rightSidebarPanel = useUx21Store((s) => s.rightSidebarPanel);
+    const setRightSidebarPanel = useUx21Store((s) => s.setRightSidebarPanel);
+    const liquidityDensityMode = liquidityHeatmapSettings.densityMode;
+    const setLiquidityDensityMode = useCallback(
+        (mode: LiquidityDensityMode | ((prev: LiquidityDensityMode) => LiquidityDensityMode)) => {
+            const resolved = typeof mode === 'function' ? mode(liquidityHeatmapSettings.densityMode) : mode;
+            setLiquidityHeatmapSettings({ densityMode: resolved });
+        },
+        [liquidityHeatmapSettings.densityMode, setLiquidityHeatmapSettings],
+    );
     const [editing,editStudy]=useState<string|null>(null);
     const [extras,setExtras]=useState<ExtraAnchor[]>([]);
     const [anchorsReady,setAnchorsReady]=useState(false);
+    const [studyTemplates,setStudyTemplates]=useState<StudyTemplateRecord[]>([]);
+    const [studyTemplateName,setStudyTemplateName]=useState('');
+    const [selectedTemplateByStudy,setSelectedTemplateByStudy]=useState<Record<string,string>>({});
     useEffect(()=>{
         try {
             const rows=JSON.parse(localStorage.getItem('btc-extra-anchors-v1') || '[]');
             setExtras(Array.isArray(rows)?rows.filter(x=>x && typeof x.id==='string' && Number.isFinite(x.time)):[]);
+            setStudyTemplates(listStudyTemplates());
             setAnchorsReady(true);
         } catch {setDrawingStatus('Saved anchors unavailable');}
     },[]);
@@ -2333,9 +2412,16 @@ export default function MarketStructureChart({
         const copies=members.map(r=>{
             const moved=time!==x.time;
             const original=freezeStudy(r);
-            return {...original,id:crypto.randomUUID(),group,watch:false,locked:false,time,
-                av:moved&&original.av?{...original.av,anchorMode:'MANUAL' as const,anchorTime:time}:original.av,
-                end:r.end===undefined?undefined:time+r.end-r.time,name:(r.name||r.kind||(r.profile?'Profile':'VWAP'))+' copy'};
+            const cloned=cloneStudyForDuplicate(original,crypto.randomUUID(),{
+                group,
+                time,
+                end:r.end===undefined?undefined:time+r.end-r.time,
+                name:(r.name||r.kind||(r.profile?'Profile':'VWAP'))+' copy',
+            });
+            if(moved&&cloned.av){
+                cloned.av={...cloned.av,anchorMode:'MANUAL' as const,anchorTime:time};
+            }
+            return cloned;
         });
         editExtras([...extras,...copies]);
     }
@@ -2923,14 +3009,16 @@ export default function MarketStructureChart({
                 vahY: profileLevels ? coordinate(profileLevels.vah) : null,
                 pocY: profileLevels ? coordinate(profileLevels.poc) : null,
                 valY: profileLevels ? coordinate(profileLevels.val) : null,
-                heatmapCells: chartLayers.liquidityHeatmap !== false
+                heatmapCells: Boolean(chartLayers.liquidityHeatmap)
                     ? projectLiquidityHeatmapFrames(liquidityFeed.frames, {
                         width: hostWidth,
                         height: hostHeight,
                         priceToY: coordinate,
                         timeToX: continuousTimeToX,
-                        timeframeSeconds: Math.max(15, Math.min(300, Math.floor(TIMEFRAME_SECONDS[timeframe] / 12))),
-                        densityMode: liquidityDensityMode,
+                        timeframeSeconds: TIMEFRAME_SECONDS[timeframe],
+                        densityMode: liquidityHeatmapSettings.densityMode,
+                        minNotionalUsd: liquidityHeatmapSettings.minNotionalUsd,
+                        minPersistenceFrames: liquidityHeatmapSettings.minPersistenceFrames,
                     })
                     : [],
                 footprintBars: chartLayers.footprint && trueFlowSnapshot
@@ -2971,7 +3059,7 @@ export default function MarketStructureChart({
         return () => {
             cancelAnimationFrame(frame);
         };
-    }, [chartFootprints, anchorIndex, barCount, barTimes, callWall, chartLayers.footprint, chartLayers.liquidityHeatmap, chartLayers.tradeVolumeProfile, deltaEndIndex, deltaStartIndex, drawingDraft, drawings, firstBarTime, gammaFlip, lastBarTime, liquidityDensityMode, liquidityFeed.frames, maxPain, paintImperativeOverlays, profile, profileEndIndex, profileLevels, profileStartIndex, putWall, secondaryLevels, timeframe, tpoEndIndex, tpoStartIndex, trueFlowSnapshot]);
+    }, [chartFootprints, anchorIndex, barCount, barTimes, callWall, chartLayers.footprint, chartLayers.liquidityHeatmap, chartLayers.tradeVolumeProfile, deltaEndIndex, deltaStartIndex, drawingDraft, drawings, firstBarTime, gammaFlip, lastBarTime, liquidityHeatmapSettings.densityMode, liquidityHeatmapSettings.minNotionalUsd, liquidityHeatmapSettings.minPersistenceFrames, liquidityFeed.frames, maxPain, paintImperativeOverlays, profile, profileEndIndex, profileLevels, profileStartIndex, putWall, secondaryLevels, timeframe, tpoEndIndex, tpoStartIndex, trueFlowSnapshot]);
 
     const refreshDrawings = useCallback(() => {
         if (drawings.length === 0 && !drawingDraft) {
@@ -4716,13 +4804,14 @@ export default function MarketStructureChart({
             <div className="grid min-w-0 flex-1" style={{gridTemplateColumns:layout.grid===1?'1fr':'repeat(2,minmax(0,1fr))',gridTemplateRows:layout.grid===4?'repeat(2,minmax(0,1fr))':'1fr'}}>
             <div
                 ref={chartSurfaceRef}
-                className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
+                className="relative grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_42px] grid-rows-[42px_42px_1fr] overflow-hidden"
                 role="group"
                 aria-label={`${dataMode === 'LIVE' ? 'Live' : 'Demo'} BTC price chart with options structure overlays`}
                 data-drawing-count={drawings.length}
                 data-selected-drawing-id={selectedDrawingId ?? ''}
                 data-volume-panel="hidden"
             >
+                <div className="relative col-start-1 row-span-full h-full min-h-0 min-w-0 overflow-hidden">
                 <div
                     ref={chartHostRef}
                     onDragOver={e=>{if(e.dataTransfer.types.includes('application/x-study'))e.preventDefault()}}
@@ -4740,6 +4829,11 @@ export default function MarketStructureChart({
                     }}
                     className="absolute inset-0"
                     onPointerDown={handleBlankChartPointerDown}
+                    onPointerLeave={() => {
+                        crosshairHoveringRef.current = false;
+                        const tail = barsRef.current.at(-1);
+                        if (tail) writeOhlcPill(tail, false);
+                    }}
                 />
                 {extraProfiles.map(({x,begin,finish,rows,levels,trail,vp,dp,tp,tpo,composite,summary})=>{
                     const common={chartRef:priceChartRef,priceSeriesRef,bars,theme};
@@ -4750,25 +4844,36 @@ export default function MarketStructureChart({
                 })}
                 {selectedStudy&&settingsFor(selectedStudy)}
                 {extraProfiles.length>0 && <canvas ref={profileCanvas} className="absolute inset-0 z-10 h-full w-full pointer-events-none"/>}
-                <button aria-expanded={floating} className="absolute bottom-9 left-24 z-30 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-semibold text-[var(--accent)]" onClick={()=>setFloating(!floating)}>Net Drift {floating?'▴':'▾'}</button>
-                <FlowResearch inspectPrint={inspectPrint} candlesLive={marketFeed.state==='LIVE'} key={jevContextKey+deskScope+timeframe} live={!replayActive&&dataMode==='LIVE'} venue={marketVenue} scope={deskScope} tf={timeframe} step={TIMEFRAME_SECONDS[timeframe]}
-                    bars={bars} now={observationAsOfMs} levels={deskLevels}
-                    trades={causalReplayTrades} healthy={!!amtTradeFeed?.connected&&amtTradeFeed.coverage.sequenceState==='LIVE'&&amtTradeFeed.coverage.quality!=='UNAVAILABLE'&&causalReplayTrades.at(-1)?.venue===marketVenue&&Math.abs(observationAsOfMs-(causalReplayTrades.at(-1)?.tradeTime??0))<10000}
-                    gap={amtTradeFeed?.coverage.gapCount??0} depthGap={liquidityFeed.sequence.gapCount}
-                    book={!liquidityFeed.resyncRequired&&liquidityFeed.sequence.state==='LIVE'&&liquidityFeed.connected&&liquidityFeed.topBook?.venue===marketVenue&&Math.abs(observationAsOfMs-liquidityFeed.topBook.eventTime)<3500?liquidityFeed.topBook:null}
-                    ctx={{observed:jevMarketContext.observedAtMs,driftAt:jevMarketContext.drift.sampleEndMs,drift:jevMarketContext.drift.signedPremiumUsd,liquidity:null,skew:jevMarketContext.available?data.lab?.terms[0]?.rr25??null:null,expiry:data.lab?.terms[0]?.expiry??''}}
-                    showFoot={!!chartLayers.footprint} showDepth={!!chartLayers.liquidityHeatmap} toggle={toggleChartLayer}
-                    host={()=>chartHostRef.current} price={y=>priceSeriesRef.current?.coordinateToPrice(y)??null}
-                    xy={(t,p)=>[t?priceChartRef.current?.timeScale().timeToCoordinate(t as DemoMarketBar['time'])??null:null,priceSeriesRef.current?.priceToCoordinate(p)??null]}
-                    go={t=>{const i=bars.findIndex(b=>Number(b.time)===t);if(i>=0)priceChartRef.current?.timeScale().setVisibleLogicalRange({from:i-30,to:i+15});else setDrawingStatus('Candle outside loaded range')}}
-                />
                 {floating&&<DriftWindow prices={plotPrices} venue={getVenueDisplayLabel(marketVenue)} light={theme==='light'}
                     style={studySettings.style} change={patch=>handleUpdateStudySettings({...studySettings,style:{...studySettings.style,...patch}})}
                     time={sharedCrosshairTimeSec} hover={handleHoverTimeFromLowerPane} bounds={visibleTimeBounds} data={netDrift} unavailable={replayActive?'Historical options unavailable in replay':dataMode!=='LIVE'?'Switch to Live to see Deribit trades':netDriftLoading&&!netDrift?'Loading Deribit trades…':''} onClose={()=>setFloating(false)} onDock={()=>{maximize(null);setActiveOrderFlowStudy('NET_DRIFT');setStudyPaneOpen(true);setFloating(false)}}/>}
-                {anchorsReady && !hideChartTools && <details className="absolute bottom-9 left-2 z-40 open:top-1 open:bottom-auto open:max-h-[95%] open:overflow-auto rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2 text-xs text-[var(--text-primary)] shadow-xl">
-                    <summary className="cursor-pointer">Objects</summary>
-                    <div className="max-h-[60vh] w-96 max-w-[85vw] overflow-auto space-y-2 pt-2">
-                        <p className="text-[var(--text-secondary)]">Add a study, then click a candle to anchor it. Settings apply to one copy. Link moves two anchors together. JEV includes this study in level analysis.</p>
+                {anchorsReady && !hideChartTools && objectsManagerOpen && (
+                    <aside
+                        id="objects-manager-panel"
+                        data-testid="objects-manager-panel"
+                        role="dialog"
+                        aria-label="Objects"
+                        onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                setObjectsManagerOpen(false);
+                            }
+                        }}
+                        className="absolute left-2 top-2 z-[45] flex max-h-[88%] w-[min(396px,calc(100vw-60px))] flex-col overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)] shadow-2xl"
+                    >
+                        <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-3 py-2">
+                            <span className="font-semibold tracking-tight text-[var(--text-primary)]">Objects &amp; Layout</span>
+                            <button
+                                type="button"
+                                aria-label="Close Objects"
+                                onClick={() => setObjectsManagerOpen(false)}
+                                className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                            >
+                                <X className="size-3.5" aria-hidden="true" />
+                            </button>
+                        </div>
+                        <div className="flex-1 overflow-auto p-2.5 space-y-2">
+                            <p className="text-[var(--text-secondary)]">Add a study, then click a candle to anchor it. Settings apply to one copy. Link moves two anchors together. JEV includes this study in level analysis.</p>
                         <details><summary className="cursor-pointer font-semibold text-[var(--accent)]">Chart layout and stacked panels</summary>
                         <div className="flex flex-wrap gap-2 border-b border-slate-700 pb-2">
                             <input placeholder="Template name" className="w-24" value={templateName} onChange={e=>setTemplateName(e.target.value)}/>
@@ -4796,10 +4901,10 @@ export default function MarketStructureChart({
                         </details>
                         <label>Filter objects <select aria-label="Filter by timeframe" value={filterTf} onChange={e=>setFilterTf(e.target.value)}><option value="">All</option>{Object.keys(TIMEFRAME_SECONDS).map(t=><option key={t}>{t}</option>)}</select></label>
                         <div className="font-semibold">Add to chart</div>
-                        <button className="block font-semibold text-[var(--accent)]" onClick={e=>{const id=crypto.randomUUID();setPickAnchor(id);e.currentTarget.closest('details')?.removeAttribute('open');}}>+ Anchored VWAP · current settings</button>
-                        <button onClick={e=>{setPickAnchor('center:'+crypto.randomUUID());e.currentTarget.closest('details')?.removeAttribute('open');}}>+ Anchored VWAP · center line</button>
-                        <button className="block" onClick={e=>{setPickAnchor('vp:'+crypto.randomUUID());e.currentTarget.closest('details')?.removeAttribute('open');}}>+ Volume Profile · bar estimate</button>
-                        {['delta','tpo','cvd'].map(k=><button key={k} className="block" onClick={e=>{setPickAnchor(k+':'+crypto.randomUUID());e.currentTarget.closest('details')?.removeAttribute('open');}}>+ {k==='delta'?'Delta Profile · bar estimate':k==='cvd'?'Anchored CVD · CVD pane':'TPO · bar estimate'}</button>)}
+                        <button className="block font-semibold text-[var(--accent)]" onClick={()=>{const id=crypto.randomUUID();setPickAnchor(id);setObjectsManagerOpen(false);}}>+ Anchored VWAP · current settings</button>
+                        <button onClick={()=>{setPickAnchor('center:'+crypto.randomUUID());setObjectsManagerOpen(false);}}>+ Anchored VWAP · center line</button>
+                        <button className="block" onClick={()=>{setPickAnchor('vp:'+crypto.randomUUID());setObjectsManagerOpen(false);}}>+ Volume Profile · bar estimate</button>
+                        {['delta','tpo','cvd'].map(k=><button key={k} className="block" onClick={()=>{setPickAnchor(k+':'+crypto.randomUUID());setObjectsManagerOpen(false);}}>+ {k==='delta'?'Delta Profile · bar estimate':k==='cvd'?'Anchored CVD · CVD pane':'TPO · bar estimate'}</button>)}
                         <div className="flex flex-wrap gap-2 text-sky-300">
                         <button onClick={()=>showFavorites(!favorites)}>{favorites?'Show all':'Favorites'}</button>
                         <button onClick={()=>copyStudies(selectedCopies())}>Copy selected</button>
@@ -4823,13 +4928,20 @@ export default function MarketStructureChart({
                             <span>1h balance {session.balance?session.balance.low+' – '+session.balance.high:'pending'}</span>
                             <button onClick={()=>editExtras([...extras,{id:crypto.randomUUID(),venue:marketVenue,time:session.start,end:session.end,clock:true,profile:true,hidden:false,name:layout.session+' snapshot'}])}>Save session VP range</button></>:<span>Requires continuous 1m, 5m or 15m bars from open</span>}
                         </div>
-                        <input placeholder="Search studies or drawings" value={objectSearch} onChange={e=>setObjectSearch(e.target.value)}/>
-                        <button disabled={!pastExtras.length} onClick={()=>{setExtras(pastExtras[pastExtras.length-1]);setPastExtras(pastExtras.slice(0,-1));}}>Undo study edit</button>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <input placeholder="Search studies or drawings" value={objectSearch} onChange={e=>setObjectSearch(e.target.value)}/>
+                            <input data-testid="study-template-name-input" aria-label="New study template name" placeholder="Template name" className="w-28" value={studyTemplateName} onChange={e=>setStudyTemplateName(e.target.value)}/>
+                            <button disabled={!pastExtras.length} onClick={()=>{setExtras(pastExtras[pastExtras.length-1]);setPastExtras(pastExtras.slice(0,-1));}}>Undo study edit</button>
+                        </div>
                         {extras.map((x,i)=>{
                             if(filterTf&&x.onlyTf&&filterTf!==x.onlyTf)return null;if(favorites&&!x.favorite)return null;const label=x.name||(x.kind?x.kind.toUpperCase()+' ':x.profile?'Profile ':'AVWAP ')+(i+1);
                             if(x.venue!==marketVenue||!label.toLowerCase().includes(objectSearch.toLowerCase()))return null;
                             if(x.deleted)return <button key={x.id} className="block" onClick={()=>updateExtra(x.id,{deleted:false})}>Restore {label}</button>;
-                            return <div key={x.id} tabIndex={0} aria-label={label+' controls'}
+                            const studyKind=resolveStudyKind(x);
+                            const matchingTemplates=studyTemplates.filter(t=>t.kind===studyKind);
+                            const chosenTplId=selectedTemplateByStudy[x.id]&&matchingTemplates.some(t=>t.id===selectedTemplateByStudy[x.id])?selectedTemplateByStudy[x.id]:matchingTemplates[0]?.id??'';
+                            const chosenTpl=matchingTemplates.find(t=>t.id===chosenTplId)??null;
+                            return <div key={x.id} data-testid={`study-object-row-${x.id}`} tabIndex={0} aria-label={label+' controls'}
                                  onKeyDown={e=>{
                                     if(e.target!==e.currentTarget||!(e.ctrlKey||e.metaKey))return;
                                     if(e.key.toLowerCase()==='d'){e.preventDefault();e.stopPropagation();duplicateAt(x)}
@@ -4867,22 +4979,44 @@ export default function MarketStructureChart({
                                 <span className="col-span-3">{label} · {new Date(x.time*1000).toISOString().slice(0,16)} UTC {x.end?'to '+new Date(x.end*1000).toISOString().slice(0,16):'· developing'}</span>
                                 <button disabled={x.locked} title="Click then pick a candle, or drag here onto the main chart. Ctrl or Command drag copies the group."
                                     draggable onDragStart={e=>{e.dataTransfer.setData('application/x-study',JSON.stringify({id:x.id,copy:e.ctrlKey||e.metaKey}));e.dataTransfer.effectAllowed='copyMove'}}
-                                    onClick={e=>{setPickAnchor(x.id);e.currentTarget.closest('details')?.removeAttribute('open');}}>Move</button>
+                                    onClick={()=>{setPickAnchor(x.id);setObjectsManagerOpen(false);}}>Move</button>
                                 <button onClick={()=>updateExtra(x.id,{hidden:!x.hidden})}>{x.hidden?'Show':'Hide'}</button>
                                 <button disabled={x.locked} onClick={()=>updateExtra(x.id,{deleted:true})}>Remove</button>
                                 {x.group&&<button onClick={()=>{
                                     duplicateAt(x);
                                 }}>Copy group</button>}
-                                <button disabled={!i} onClick={()=>{const next=extras.slice();[next[i-1],next[i]]=[next[i],next[i-1]];editExtras(next);}}>Move up</button>
-                                <button onClick={()=>editExtras([...extras,{...freezeStudy(x),id:crypto.randomUUID(),watch:false,locked:false,group:undefined,name:label+' copy'}])}>Copy</button>
+                                <button disabled={x.locked||!i} onClick={()=>editExtras(reorderStudyByStep(extras,i,-1))}>Move up</button>
+                                <button disabled={x.locked||i===extras.length-1} onClick={()=>editExtras(reorderStudyByStep(extras,i,1))}>Move down</button>
+                                <button onClick={()=>editExtras([...extras,cloneStudyForDuplicate(freezeStudy(x),crypto.randomUUID(),{group:undefined,name:label+' copy'})])}>Copy</button>
+                                <div className="col-span-3 flex flex-wrap items-center gap-1.5 rounded border border-[var(--border-subtle)]/70 bg-[var(--bg-canvas)]/50 px-1.5 py-1">
+                                    <button type="button" onClick={()=>{
+                                        const name=(studyTemplateName.trim()||`${label} preset`);
+                                        setStudyTemplates(saveStudyTemplate(name,freezeStudy(x)));
+                                        setDrawingStatus(`Saved study template "${name}"`);
+                                    }}>Save template</button>
+                                    {matchingTemplates.length>0&&<>
+                                        <select aria-label={`Templates for ${label}`} value={chosenTplId} onChange={e=>setSelectedTemplateByStudy(prev=>({...prev,[x.id]:e.target.value}))} className="min-w-0 max-w-[140px] rounded bg-[var(--bg-surface)] px-1 py-0.5">
+                                            {matchingTemplates.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
+                                        </select>
+                                        <button type="button" disabled={x.locked||!chosenTpl} onClick={()=>{
+                                            if(!chosenTpl)return;
+                                            editExtras(extras.map((item,idx)=>idx===i?applyStudyTemplate(item,chosenTpl):item));
+                                            setDrawingStatus(`Applied template "${chosenTpl.name}"`);
+                                        }}>Apply</button>
+                                        <button type="button" disabled={!chosenTpl} aria-label={`Delete template ${chosenTpl?.name??''}`} onClick={()=>{
+                                            if(!chosenTpl)return;
+                                            setStudyTemplates(deleteStudyTemplate(chosenTpl.id));
+                                        }}>Del</button>
+                                    </>}
+                                </div>
                                 <button disabled={x.locked} onClick={()=>{
                                     const group=x.group||crypto.randomUUID();
                                     editExtras([...extras.map(r=>r===x?{...r,group}:r),{id:crypto.randomUUID(),venue:x.venue,tile:x.tile,onlyTf:x.onlyTf,time:x.time,profile:!x.profile,group,hidden:false}]);
                                 }}>Link {x.profile?'VWAP':'profile'}</button>
                                 {x.group&&<button disabled={x.locked} onClick={()=>updateExtra(x.id,{group:undefined})}>Unlink</button>}
                                 {x.profile&&<>
-                                    <button disabled={x.locked} onClick={e=>{setPickAnchor('split:'+x.id);e.currentTarget.closest('details')?.removeAttribute('open')}}>Split copies</button>
-                                    <button disabled={x.locked} onClick={e=>{setPickAnchor('end:'+x.id);e.currentTarget.closest('details')?.removeAttribute('open')}}>Set end</button>
+                                    <button disabled={x.locked} onClick={()=>{setPickAnchor('split:'+x.id);setObjectsManagerOpen(false);}}>Split copies</button>
+                                    <button disabled={x.locked} onClick={()=>{setPickAnchor('end:'+x.id);setObjectsManagerOpen(false);}}>Set end</button>
                                     <button disabled={x.locked} onClick={()=>updateExtra(x.id,{end:undefined})}>Extend live</button>
                                     {x.kind!=='tpo'&&<button disabled={x.locked} onClick={()=>updateExtra(x.id,{trail:!x.trail})}>{x.trail?'Static levels':'Developing trail'}</button>}
                                 </>}
@@ -4939,7 +5073,8 @@ export default function MarketStructureChart({
                             </div>)}
                         </div>})}
                     </div>
-                </details>}
+                </aside>
+                )}
                 {pickAnchor && <div className="absolute inset-0 z-50 cursor-crosshair" onClick={e=>{const t=anchorAt(e.clientX);if(t)saveExtra(pickAnchor,t);}}>
                     <button className="rounded bg-slate-900 p-2 text-xs text-white" onClick={e=>{e.stopPropagation();setPickAnchor(null);}}>Select an anchor candle · Cancel</button>
                 </div>}
@@ -4966,26 +5101,6 @@ export default function MarketStructureChart({
                         <span>Loading {timeframe}…</span>
                     </div>
                 )}
-                {latestBar && <div className="pointer-events-none absolute left-3 top-2 z-40 flex max-w-[54%] items-center gap-2 overflow-hidden whitespace-nowrap rounded bg-[var(--bg-canvas)]/90 border border-[var(--border-subtle)] px-2.5 py-1 font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
-                    <span>O <b ref={ohlcOpenRef} className="text-[var(--text-primary)]" /></span>
-                    <span>H <b ref={ohlcHighRef} className="text-[var(--bull)]" /></span>
-                    <span>L <b ref={ohlcLowRef} className="text-[var(--bear)]" /></span>
-                    <span>C <b ref={ohlcCloseRef} className="text-sky-400" /></span>
-                    <span ref={ohlcDeltaRef} />
-                    {(ivWallsOnlyMode || showHistoricalIvWalls) && (
-                        <span
-                            data-testid="iv-walls-ohlc-summary"
-                            className="ml-2 pl-2 border-l border-[var(--border-subtle)] text-[var(--gold)]"
-                        >
-                            IV C ${Math.round(ivWallSnapshot.callIvWall).toLocaleString()} · P ${Math.round(ivWallSnapshot.putIvWall).toLocaleString()}
-                            {ivHistory && (ivHistory.reactions.observedTests ?? 0) > 0
-                                ? ` · ${ivHistory.reactions.observedHoldRatePct?.toFixed(0)}% observed holds (${ivHistory.reactions.observedTests})`
-                                : ivHistory?.dvolCorridor && ivHistory.dvolCorridor.length > 0
-                                  ? ` · DVOL ${ivHistory.dvolCorridor[ivHistory.dvolCorridor.length - 1].dvolPct.toFixed(0)}%`
-                                  : ''}
-                        </span>
-                    )}
-                </div>}
 
                 {!hideChartTools && (
                 <ChartStudyLegend
@@ -4997,10 +5112,20 @@ export default function MarketStructureChart({
                         luxSessionsResult?.dashboardRows.find((r) => r.enabled && r.status === 'ACTIVE')?.label ??
                         luxSessionsSettings.timezone
                     }
+                    priorLevelsSummary={
+                        previousExtremes.references.length > 0
+                            ? previousExtremes.references.slice(0, 2).map((r) => r.label).join('/')
+                            : undefined
+                    }
                     amtSummary={
                         amtSnapshot
                             ? `ΔΔ ${amtSnapshot.deltaChange >= 0 ? '+' : ''}${Math.round(amtSnapshot.deltaChange)}`
                             : 'Off'
+                    }
+                    optionsWallsSummary={
+                        !optionsDegraded && (callWall > 0 || putWall > 0)
+                            ? `C $${Math.round(callWall / 1000)}k / P $${Math.round(putWall / 1000)}k`
+                            : 'Unavailable'
                     }
                     ivWallsSummary={`C $${Math.round(ivWallSnapshot.callIvWall / 1000)}k / P $${Math.round(ivWallSnapshot.putIvWall / 1000)}k`}
                     aoiSummary={
@@ -5012,6 +5137,17 @@ export default function MarketStructureChart({
                                 ? `${aoiFlow.recentSignals.length} sigs · ${aoiFlow.monitoredLevels.length} AOIs`
                                 : `Watching ${aoiFlow.monitoredLevels.length} AOIs`
                     }
+                    extraAvwapItems={extras
+                        .filter((x) => !x.deleted && !x.profile && !x.kind && x.venue === marketVenue)
+                        .map((x) => ({
+                            id: x.id,
+                            name: x.name || 'Extra AVWAP',
+                            visible: !x.hidden,
+                            color: configFor(x).av.lineColor || '#38BDF8',
+                            summary: new Date(x.time * 1000).toISOString().slice(5, 16).replace('T', ' '),
+                            onToggleVisible: () => updateExtra(x.id, { hidden: !x.hidden }),
+                            onOpenSettings: () => editStudy(x.id),
+                        }))}
                     onRequestVpFit={handleFitVpToVisibleViewport}
                     onRequestDeltaFit={handleFitDeltaToVisibleViewport}
                     onRequestTpoFit={handleFitTpoToVisibleViewport}
@@ -5111,9 +5247,20 @@ export default function MarketStructureChart({
 
                 {!hideChartTools&&!replayActive&&dataMode==='LIVE'&&chartLayers.liquidityHeatmap&&<LiquidityHeatmapOverlay
                     cells={liquidityFeed.sequence.state==='LIVE'&&!liquidityFeed.resyncRequired?overlayLayout.heatmapCells:[]}
+                    frames={liquidityFeed.frames}
+                    venue={marketVenue}
+                    gapCount={liquidityFeed.sequence.gapCount}
+                    startedAtMs={liquidityFeed.coverage.startedAt}
+                    endedAtMs={liquidityFeed.coverage.endedAt}
                     width={overlayLayout.width} height={overlayLayout.height} state={liquidityFeed.sequence.state} connected={liquidityFeed.connected}
                     paused={liquidityFeed.paused} frameCount={liquidityFeed.frames.length} warmupPercent={liquidityFeed.coverage.warmupPercent}
-                    densityMode={liquidityDensityMode} errorMessage={liquidityFeed.error?.message}/>}
+                    densityMode={liquidityHeatmapSettings.densityMode}
+                    opacity={liquidityHeatmapSettings.opacity}
+                    colorTheme={liquidityHeatmapSettings.colorTheme}
+                    minNotionalUsd={liquidityHeatmapSettings.minNotionalUsd}
+                    minPersistenceFrames={liquidityHeatmapSettings.minPersistenceFrames}
+                    onUpdateSettings={setLiquidityHeatmapSettings}
+                    errorMessage={liquidityFeed.error?.message}/>}
 
                 {!hideChartTools && !ivWallsOnlyMode && chartLayers.footprint && (
                     <CandleFootprintCanvasOverlay
@@ -5133,14 +5280,100 @@ export default function MarketStructureChart({
                 )}
 
                 {!hideChartTools && !optionsDegraded && chartLayers.gammaRegime && data.keyLevels?.gammaFlip?.crossings?.length===1 && (data.keyLevels.gammaFlip.curve?.at(-1)?.gexExposure??0)>0 && <div className="pointer-events-none absolute inset-0 z-10">
-                    <div ref={gammaTopRef} className={cn('absolute inset-x-0 top-0 border-b border-emerald-400/25 bg-emerald-400/[0.045]', positiveGamma && 'bg-emerald-400/[0.075]')} style={{ height: Math.max(0, overlayLayout.flipY) }}><span className="absolute left-3 top-[74px] rounded border border-emerald-400/20 bg-[#07120f]/90 px-2 py-1 text-[10px] font-bold text-emerald-300">MODEL · POSITIVE GAMMA</span></div>
-                    <div ref={gammaBottomRef} className={cn('absolute inset-x-0 bottom-0 border-t border-rose-400/20 bg-rose-400/[0.035]', !positiveGamma && 'bg-rose-400/[0.07]')} style={{ top: Math.max(0, overlayLayout.flipY) }}><span className="absolute bottom-8 left-3 rounded border border-rose-400/20 bg-[#140a0e]/90 px-2 py-1 text-[10px] font-bold text-rose-300">{localPinActive ? 'NEGATIVE GAMMA · LOCAL PIN' : 'MODEL · NEGATIVE GAMMA'}</span></div>
+                    <div ref={gammaTopRef} className={cn('absolute inset-x-0 top-0 border-b border-emerald-400/25 bg-emerald-400/[0.035]', positiveGamma && 'bg-emerald-400/[0.06]')} style={{ height: Math.max(0, overlayLayout.flipY) }} />
+                    <div ref={gammaBottomRef} className={cn('absolute inset-x-0 bottom-0 border-t border-rose-400/20 bg-rose-400/[0.03]', !positiveGamma && 'bg-rose-400/[0.055]')} style={{ top: Math.max(0, overlayLayout.flipY) }} />
                 </div>}
 
-                {!hideChartTools && !ivWallsOnlyMode && chartLayers.walls && overlayLayout.callY !== null && <div ref={callWallBannerRef} className="pointer-events-none absolute inset-x-0 z-20 h-2 -translate-y-1/2 border-y border-emerald-300/35 bg-emerald-400/15" style={{ top: overlayLayout.callY }}><span className="absolute right-16 -top-5 rounded bg-[#07130f]/95 px-2 py-0.5 text-[9px] font-bold text-emerald-300">CALL GEX {money(callWall)} · {dteFilter} · OI −8h</span></div>}
-                {!hideChartTools && !ivWallsOnlyMode && chartLayers.walls && overlayLayout.putY !== null && <div ref={putWallBannerRef} className="pointer-events-none absolute inset-x-0 z-20 h-2 -translate-y-1/2 border-y border-rose-300/35 bg-rose-400/15" style={{ top: overlayLayout.putY }}><span className="absolute right-16 top-2 rounded bg-[#160a0f]/95 px-2 py-0.5 text-[9px] font-bold text-rose-300">PUT GEX {money(putWall)} · {dteFilter} · OI −8h</span></div>}
-                {!hideChartTools && !ivWallsOnlyMode && chartLayers.secondaryWalls && overlayLayout.secondaryRows.map((level) => <div key={`${level.price}-${level.dte}`} className="pointer-events-none absolute inset-x-0 z-20 border-t border-dashed border-zinc-400/45" style={{ top: level.y }}><span className="absolute right-16 -top-4 text-[8px] font-semibold text-zinc-400">{money(level.price)} · {level.dte}D</span></div>)}
-                {!hideChartTools && !ivWallsOnlyMode && chartLayers.maxPain && overlayLayout.maxPainY !== null && <div ref={maxPainBannerRef} className="pointer-events-none absolute inset-x-0 z-20 border-t border-dotted border-zinc-300/45" style={{ top: overlayLayout.maxPainY }}><span className="absolute left-[52%] -top-4 text-[8px] font-semibold text-zinc-300">MAX PAIN {money(maxPain)}</span></div>}
+                {!hideChartTools && !ivWallsOnlyMode && chartLayers.walls && overlayLayout.callY !== null && <div ref={callWallBannerRef} className="pointer-events-none absolute inset-x-0 z-20 h-2 -translate-y-1/2 border-y border-emerald-300/35 bg-emerald-400/15" style={{ top: overlayLayout.callY }} />}
+                {!hideChartTools && !ivWallsOnlyMode && chartLayers.walls && overlayLayout.putY !== null && <div ref={putWallBannerRef} className="pointer-events-none absolute inset-x-0 z-20 h-2 -translate-y-1/2 border-y border-rose-300/35 bg-rose-400/15" style={{ top: overlayLayout.putY }} />}
+                {!hideChartTools && !ivWallsOnlyMode && chartLayers.secondaryWalls && overlayLayout.secondaryRows.map((level) => <div key={`${level.price}-${level.dte}`} className="pointer-events-none absolute inset-x-0 z-20 border-t border-dashed border-zinc-400/45" style={{ top: level.y }} />)}
+                {!hideChartTools && !ivWallsOnlyMode && chartLayers.maxPain && overlayLayout.maxPainY !== null && <div ref={maxPainBannerRef} className="pointer-events-none absolute inset-x-0 z-20 border-t border-dotted border-zinc-300/45" style={{ top: overlayLayout.maxPainY }} />}
+                {!hideChartTools && !ivWallsOnlyMode && (() => {
+                    const rightInputs: RightEdgeLevelInput[] = [];
+                    if (chartLayers.walls && overlayLayout.callY !== null) {
+                        rightInputs.push({
+                            id: 'call-wall',
+                            tag: `CALL GEX · ${dteFilter} · OI −8h`,
+                            price: callWall,
+                            y: overlayLayout.callY,
+                            tier: 'PRIMARY',
+                            priority: 95,
+                            color: '#10b981',
+                        });
+                    }
+                    if (chartLayers.walls && overlayLayout.putY !== null) {
+                        rightInputs.push({
+                            id: 'put-wall',
+                            tag: `PUT GEX · ${dteFilter} · OI −8h`,
+                            price: putWall,
+                            y: overlayLayout.putY,
+                            tier: 'PRIMARY',
+                            priority: 94,
+                            color: '#f43f5e',
+                        });
+                    }
+                    if (chartLayers.secondaryWalls) {
+                        overlayLayout.secondaryRows.forEach((level, idx) => {
+                            rightInputs.push({
+                                id: `sec-${level.price}-${level.dte}`,
+                                tag: `${level.dte}D`,
+                                price: level.price,
+                                y: level.y,
+                                tier: 'SECONDARY',
+                                priority: 60 - idx,
+                                color: '#94a3b8',
+                            });
+                        });
+                    }
+                    if (chartLayers.maxPain && overlayLayout.maxPainY !== null) {
+                        rightInputs.push({
+                            id: 'max-pain',
+                            tag: 'MAX PAIN',
+                            price: maxPain,
+                            y: overlayLayout.maxPainY,
+                            tier: 'SECONDARY',
+                            priority: 50,
+                            color: '#cbd5e1',
+                        });
+                    }
+                    const resolved = resolveRightEdgeLabels(rightInputs, {
+                        plotHeight: overlayLayout.height || 460,
+                        minGapPx: 22,
+                        mergeDistancePx: 8,
+                        mergeThresholdBps: 5,
+                        densityMode: 'DETAILED',
+                    });
+                    const rightOffset = Math.max(rightGutterPx + 8, 72);
+                    return resolved.map((lbl) => (
+                        <React.Fragment key={lbl.id}>
+                            {lbl.isOffset && (
+                                <div
+                                    data-testid="right-edge-label-connector"
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute z-20 w-2 border-r border-t border-b border-dashed"
+                                    style={{
+                                        right: rightOffset - 4,
+                                        top: Math.min(lbl.anchorY, lbl.displayY),
+                                        height: Math.max(1, Math.abs(lbl.displayY - lbl.anchorY)),
+                                        borderColor: lbl.color,
+                                        opacity: 0.55,
+                                    }}
+                                />
+                            )}
+                            <span
+                                data-testid="right-edge-resolved-label"
+                                className="pointer-events-none absolute z-20 -translate-y-1/2 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-1.5 py-0.5 font-mono text-[9px] font-semibold tabular-nums shadow-sm"
+                                style={{
+                                    right: rightOffset,
+                                    top: lbl.displayY,
+                                    color: lbl.id === 'call-wall' ? 'var(--bull)' : lbl.id === 'put-wall' ? 'var(--bear)' : 'var(--text-secondary)',
+                                }}
+                            >
+                                {lbl.combinedTag} ${lbl.formattedPrice}
+                            </span>
+                        </React.Fragment>
+                    ));
+                })()}
 
                 <FixedRangeVolumeProfileCanvas
                     ref={vpCanvasRef}
@@ -6174,6 +6407,94 @@ export default function MarketStructureChart({
                             ? 'LOADING HISTORICAL REPLAY...'
                             : replayCoverageSummary ?? `REPLAY · ${getVenueDisplayLabel(marketVenue)} · ${replayPrecisionMode}`}
                     </div>
+                )}
+                </div>
+                <div
+                    data-testid="right-analytical-rail"
+                    aria-hidden="true"
+                    className="pointer-events-none col-start-3 row-span-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)]/95"
+                />
+                <FlowResearch
+                    externalOpen={rightSidebarPanel === 'ORDER_FLOW'}
+                    onOpenChange={(next) => setRightSidebarPanel(next ? 'ORDER_FLOW' : 'NONE')}
+                    sidebarWidth={sidePaneWidths.analyticalSidebar}
+                    onResizeSidebarWidth={(w) => setSidePaneWidth('analyticalSidebar', w)}
+                    inspectPrint={inspectPrint}
+                    candlesLive={marketFeed.state === 'LIVE'}
+                    key={jevContextKey + deskScope + timeframe}
+                    live={!replayActive && dataMode === 'LIVE'}
+                    venue={marketVenue}
+                    scope={deskScope}
+                    tf={timeframe}
+                    step={TIMEFRAME_SECONDS[timeframe]}
+                    bars={bars}
+                    now={observationAsOfMs}
+                    levels={deskLevels}
+                    trades={causalReplayTrades}
+                    healthy={!!amtTradeFeed?.connected && amtTradeFeed.coverage.sequenceState === 'LIVE' && amtTradeFeed.coverage.quality !== 'UNAVAILABLE' && causalReplayTrades.at(-1)?.venue === marketVenue && Math.abs(observationAsOfMs - (causalReplayTrades.at(-1)?.tradeTime ?? 0)) < 10000}
+                    gap={amtTradeFeed?.coverage.gapCount ?? 0}
+                    depthGap={liquidityFeed.sequence.gapCount}
+                    book={!liquidityFeed.resyncRequired && liquidityFeed.sequence.state === 'LIVE' && liquidityFeed.connected && liquidityFeed.topBook?.venue === marketVenue && Math.abs(observationAsOfMs - liquidityFeed.topBook.eventTime) < 3500 ? liquidityFeed.topBook : null}
+                    ctx={{ observed: jevMarketContext.observedAtMs, driftAt: jevMarketContext.drift.sampleEndMs, drift: jevMarketContext.drift.signedPremiumUsd, liquidity: null, skew: jevMarketContext.available ? data.lab?.terms[0]?.rr25 ?? null : null, expiry: data.lab?.terms[0]?.expiry ?? '' }}
+                    showFoot={!!chartLayers.footprint}
+                    showDepth={!!chartLayers.liquidityHeatmap}
+                    toggle={toggleChartLayer}
+                    host={() => chartHostRef.current}
+                    price={(y) => priceSeriesRef.current?.coordinateToPrice(y) ?? null}
+                    xy={(t, p) => [t ? priceChartRef.current?.timeScale().timeToCoordinate(t as DemoMarketBar['time']) ?? null : null, priceSeriesRef.current?.priceToCoordinate(p) ?? null]}
+                    go={(t) => { const i = bars.findIndex((b) => Number(b.time) === t); if (i >= 0) priceChartRef.current?.timeScale().setVisibleLogicalRange({ from: i - 30, to: i + 15 }); else setDrawingStatus('Candle outside loaded range'); }}
+                />
+                <button
+                    type="button"
+                    data-testid="right-rail-net-drift-btn"
+                    aria-label="Net Drift"
+                    aria-expanded={rightSidebarPanel === 'NET_DRIFT'}
+                    title="Net Drift (Deribit USD options flow)"
+                    onClick={() => setRightSidebarPanel((prev) => (prev === 'NET_DRIFT' ? 'NONE' : 'NET_DRIFT'))}
+                    className={cn(
+                        'col-start-3 row-start-2 justify-self-center self-start mt-1.5 z-30 flex h-8 w-8 items-center justify-center rounded-[var(--radius-sm)] border transition-colors cursor-pointer',
+                        rightSidebarPanel === 'NET_DRIFT'
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]',
+                    )}
+                >
+                    <TrendingUp className="size-4" aria-hidden="true" />
+                </button>
+                {rightSidebarPanel === 'NET_DRIFT' && (
+                    <RightNetDriftSidebar
+                        width={sidePaneWidths.analyticalSidebar}
+                        onResizeWidth={(w) => setSidePaneWidth('analyticalSidebar', w)}
+                        onClose={() => setRightSidebarPanel('NONE')}
+                        light={theme === 'light'}
+                        venueLabel={getVenueDisplayLabel(marketVenue)}
+                        dteFilterLabel={dteFilter}
+                        data={netDrift}
+                        unavailableReason={
+                            replayActive
+                                ? 'Historical options unavailable in replay'
+                                : dataMode !== 'LIVE'
+                                  ? 'Switch to Live to see Deribit trades'
+                                  : netDriftLoading && !netDrift
+                                    ? 'Loading Deribit trades…'
+                                    : ''
+                        }
+                        style={studySettings.style}
+                        onStyleChange={(patch) => handleUpdateStudySettings({ ...studySettings, style: { ...studySettings.style, ...patch } })}
+                        prices={plotPrices}
+                        sharedCrosshairTimeSec={sharedCrosshairTimeSec}
+                        floatingOpen={floating}
+                        onToggleFloating={() => {
+                            const next = !floating;
+                            setFloating(next);
+                            if (next) setRightSidebarPanel('NONE');
+                        }}
+                        onDockBelow={() => {
+                            maximize(null);
+                            setActiveOrderFlowStudy('NET_DRIFT');
+                            setStudyPaneOpen(true);
+                            setFloating(false);
+                        }}
+                    />
                 )}
             </div>
             {Array.from({length:layout.grid-1},(_,i)=><ComparisonChart primaryTf={timeframe} interval={layout.intervals?.[i+2]} setIntervalForTile={tf=>setLayout(prev=>({...prev,intervals:{...prev.intervals,[i+2]:tf}}))}

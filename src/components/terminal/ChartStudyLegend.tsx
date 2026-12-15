@@ -1,8 +1,18 @@
 'use client';
 
-import React from 'react';
-import { ChevronDown, ChevronRight, Eye, EyeOff, Maximize2, Settings2 } from 'lucide-react';
+import React, { useState } from 'react';
+import { ChevronDown, ChevronRight, Eye, EyeOff, Layers, Maximize2, Settings2 } from 'lucide-react';
 import { useTerminalStore, useUx21Store } from '../../lib/dashboard/store';
+
+export interface ExtraAvwapLegendItem {
+  id: string;
+  name: string;
+  visible: boolean;
+  color: string;
+  summary: string;
+  onToggleVisible: () => void;
+  onOpenSettings?: () => void;
+}
 
 export interface ChartStudyLegendProps {
   theme: 'dark' | 'light';
@@ -10,9 +20,12 @@ export interface ChartStudyLegendProps {
   deltaSummary: string;
   tpoSummary: string;
   sessionsSummary: string;
+  priorLevelsSummary?: string;
   amtSummary: string;
+  optionsWallsSummary?: string;
   ivWallsSummary: string;
   aoiSummary: string;
+  extraAvwapItems?: ExtraAvwapLegendItem[];
   onRequestVpFit?: () => void;
   onRequestDeltaFit?: () => void;
   onRequestTpoFit?: () => void;
@@ -24,6 +37,8 @@ interface LegendRowProps {
   label: string;
   summary: string;
   visible: boolean;
+  selected?: boolean;
+  onSelectRow?: () => void;
   onToggleVisible: () => void;
   onOpenSettings?: () => void;
   settingsTestId?: string;
@@ -38,6 +53,8 @@ function StudyLegendRow({
   label,
   summary,
   visible,
+  selected = false,
+  onSelectRow,
   onToggleVisible,
   onOpenSettings,
   settingsTestId,
@@ -48,9 +65,11 @@ function StudyLegendRow({
   return (
     <div
       data-testid={rowTestId}
-      className={`group flex items-center justify-between gap-2 px-2 py-1 text-[10.5px] transition-colors hover:bg-[var(--bg-hover)]/75 ${
-        visible ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
-      }`}
+      data-selected={selected ? 'true' : 'false'}
+      onClick={onSelectRow}
+      className={`group flex items-center justify-between gap-2 px-2.5 py-1.5 text-[12px] transition-colors hover:bg-[var(--bg-hover)]/75 ${
+        selected ? 'bg-[var(--bg-hover)]/65' : ''
+      } ${visible ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'}`}
     >
       <div className="flex min-w-0 items-center gap-1.5">
         <span className="flex shrink-0 items-center gap-0.5">
@@ -66,30 +85,40 @@ function StudyLegendRow({
           )}
         </span>
         <span className="truncate font-medium">{label}</span>
-        <span className="truncate font-mono text-[9.5px] text-[var(--text-secondary)]">
+        <span className="truncate font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
           {summary}
         </span>
       </div>
 
-      <div className="flex shrink-0 items-center gap-0.5">
+      <div
+        data-testid={`${rowTestId}-actions`}
+        onClick={(e) => e.stopPropagation()}
+        className={`flex shrink-0 items-center gap-0.5 transition-opacity duration-150 ${
+          selected
+            ? 'opacity-100 pointer-events-auto'
+            : 'opacity-0 pointer-events-none sm:pointer-events-auto group-hover:opacity-100 group-focus-within:opacity-100 group-hover:pointer-events-auto group-focus-within:pointer-events-auto'
+        }`}
+      >
         {extraButton}
         {onFit && visible && (
           <button
             type="button"
             onClick={onFit}
             title={`Fit ${label} to visible chart`}
+            aria-label={`Fit ${label} to visible chart`}
             className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] hover:opacity-100 cursor-pointer"
           >
-            <Maximize2 className="h-2.5 w-2.5" />
+            <Maximize2 className="h-3 w-3" />
           </button>
         )}
         <button
           type="button"
           onClick={onToggleVisible}
           title={visible ? `Hide ${label}` : `Show ${label}`}
+          aria-label={visible ? `Hide ${label}` : `Show ${label}`}
           className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
         >
-          {visible ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+          {visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
         </button>
         {onOpenSettings && (
           <button
@@ -97,9 +126,10 @@ function StudyLegendRow({
             data-testid={settingsTestId}
             onClick={onOpenSettings}
             title={`${label} settings`}
+            aria-label={`${label} settings`}
             className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--accent)] cursor-pointer"
           >
-            <Settings2 className="h-3 w-3" />
+            <Settings2 className="h-3.5 w-3.5" />
           </button>
         )}
       </div>
@@ -117,9 +147,12 @@ export function ChartStudyLegend({
   deltaSummary,
   tpoSummary,
   sessionsSummary,
+  priorLevelsSummary,
   amtSummary,
+  optionsWallsSummary = 'Unavailable',
   ivWallsSummary,
   aoiSummary,
+  extraAvwapItems = [],
   onRequestVpFit,
   onRequestDeltaFit,
   onRequestTpoFit,
@@ -146,20 +179,26 @@ export function ChartStudyLegend({
   } = useUx21Store();
   const chartLayers = useTerminalStore((s) => s.chartLayers);
   const toggleChartLayer = useTerminalStore((s) => s.toggleChartLayer);
+  const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
 
   if (ivWallsOnlyMode) return null;
 
   const vpVisible = chartLayers.volumeProfile && vpSettings.showVolumeProfile;
-  const activeCount = [
-    vpVisible,
-    showDeltaProfile,
-    showTpoProfile,
-    luxSessionsSettings.enabled,
-    amtDeltaSettings.enabled,
-    showHistoricalIvWalls,
-    showAoiSignals,
-    chartLayers.avwap,
-  ].filter(Boolean).length;
+  const activeCount =
+    [
+      vpVisible,
+      showDeltaProfile,
+      showTpoProfile,
+      luxSessionsSettings.enabled,
+      amtDeltaSettings.enabled,
+      Boolean(chartLayers.walls),
+      showHistoricalIvWalls,
+      showAoiSignals,
+      chartLayers.avwap,
+    ].filter(Boolean).length + extraAvwapItems.filter((item) => item.visible).length;
+  const totalCount = 9 + extraAvwapItems.length;
+  const toggleRowSelection = (rowId: string) =>
+    setSelectedRowId((prev) => (prev === rowId ? null : rowId));
 
   const cycleAmtScope = () => {
     const order = ['LIVE', 'DAILY', 'WEEKLY'] as const;
@@ -171,32 +210,38 @@ export function ChartStudyLegend({
   return (
     <div
       data-testid="chart-study-legend"
-      className="pointer-events-auto absolute left-3 top-[34px] z-20 flex flex-col gap-1 select-none"
+      className="pointer-events-auto absolute left-3 top-2 z-20 flex flex-col gap-1 select-none"
     >
       <div className="flex items-center gap-1">
         <button
           type="button"
           data-testid="study-legend-toggle"
+          aria-expanded={!studyLegendCollapsed}
+          aria-controls="chart-study-legend-panel"
           onClick={toggleStudyLegendCollapsed}
-          className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/85 px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-primary)] shadow-sm backdrop-blur-md transition hover:border-[var(--border-strong)] cursor-pointer"
+          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 px-2.5 text-[12px] font-medium text-[var(--text-primary)] shadow-sm backdrop-blur-md transition hover:border-[var(--border-strong)] cursor-pointer"
         >
-          {studyLegendCollapsed ? (
-            <ChevronRight className="h-3 w-3 text-[var(--text-muted)]" />
-          ) : (
-            <ChevronDown className="h-3 w-3 text-[var(--text-muted)]" />
-          )}
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--bull)]" />
+          <Layers className="h-3.5 w-3.5 text-[var(--accent)]" />
           <span>Studies</span>
-          <span className="rounded bg-[var(--bg-elevated)] px-1 font-mono text-[9.5px] text-[var(--text-secondary)]">
-            {activeCount}/8
+          <span
+            data-testid="study-legend-active-count"
+            className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-[var(--text-secondary)]"
+          >
+            {activeCount}/{totalCount}
           </span>
+          {studyLegendCollapsed ? (
+            <ChevronRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+          )}
         </button>
       </div>
 
       {!studyLegendCollapsed && (
         <div
+          id="chart-study-legend-panel"
           data-testid="chart-study-legend-panel"
-          className="w-[264px] overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/88 shadow-lg backdrop-blur-md divide-y divide-[var(--border-subtle)]/60"
+          className="max-h-[min(65vh,420px)] w-[292px] overflow-y-auto rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 shadow-lg backdrop-blur-md divide-y divide-[var(--border-subtle)]/60"
         >
           <StudyLegendRow
             rowTestId="legend-row-vp"
@@ -205,6 +250,8 @@ export function ChartStudyLegend({
             label="FRVP"
             summary={vpSummary}
             visible={vpVisible}
+            selected={selectedRowId === 'legend-row-vp'}
+            onSelectRow={() => toggleRowSelection('legend-row-vp')}
             onToggleVisible={() => {
               if (!chartLayers.volumeProfile) {
                 toggleChartLayer('volumeProfile');
@@ -230,6 +277,8 @@ export function ChartStudyLegend({
             label="Delta"
             summary={deltaSummary}
             visible={showDeltaProfile}
+            selected={selectedRowId === 'legend-row-delta'}
+            onSelectRow={() => toggleRowSelection('legend-row-delta')}
             onToggleVisible={() => setShowDeltaProfile(!showDeltaProfile)}
             onFit={onRequestDeltaFit}
             onOpenSettings={() => setActiveSettingsModal('DELTA')}
@@ -243,6 +292,8 @@ export function ChartStudyLegend({
             label="TPO"
             summary={tpoSummary}
             visible={showTpoProfile}
+            selected={selectedRowId === 'legend-row-tpo'}
+            onSelectRow={() => toggleRowSelection('legend-row-tpo')}
             onToggleVisible={() => setShowTpoProfile(!showTpoProfile)}
             onFit={onRequestTpoFit}
             onOpenSettings={() => setActiveSettingsModal('TPO')}
@@ -254,8 +305,10 @@ export function ChartStudyLegend({
             dotColor={luxSessionsSettings.newYork.color}
             secondaryDotColor={luxSessionsSettings.london.color}
             label="Sessions"
-            summary={sessionsSummary}
+            summary={priorLevelsSummary ? `${sessionsSummary} · ${priorLevelsSummary}` : sessionsSummary}
             visible={luxSessionsSettings.enabled}
+            selected={selectedRowId === 'legend-row-sessions'}
+            onSelectRow={() => toggleRowSelection('legend-row-sessions')}
             onToggleVisible={() =>
               setLuxSessionsSettings({
                 ...luxSessionsSettings,
@@ -273,6 +326,8 @@ export function ChartStudyLegend({
             label="AMT Tape"
             summary={amtSummary}
             visible={amtDeltaSettings.enabled}
+            selected={selectedRowId === 'legend-row-amt'}
+            onSelectRow={() => toggleRowSelection('legend-row-amt')}
             onToggleVisible={() =>
               setAmtDeltaSettings({
                 ...amtDeltaSettings,
@@ -285,7 +340,7 @@ export function ChartStudyLegend({
                 data-testid="amt-legend-scope-cycle"
                 onClick={cycleAmtScope}
                 title="Cycle LIVE / DAILY / WEEKLY scope"
-                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1 py-0.5 font-mono text-[9px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 {amtDeltaSettings.scope === 'DAILY'
                   ? 'DAY'
@@ -297,12 +352,26 @@ export function ChartStudyLegend({
           />
 
           <StudyLegendRow
+            rowTestId="legend-row-options-walls"
+            dotColor="#2FD8AF"
+            secondaryDotColor="#F05C73"
+            label="Options Walls"
+            summary={optionsWallsSummary}
+            visible={Boolean(chartLayers.walls)}
+            selected={selectedRowId === 'legend-row-options-walls'}
+            onSelectRow={() => toggleRowSelection('legend-row-options-walls')}
+            onToggleVisible={() => toggleChartLayer('walls')}
+          />
+
+          <StudyLegendRow
             rowTestId="legend-row-iv-walls"
             dotColor="#F43F5E"
             secondaryDotColor="#10B981"
-            label="IV Walls"
+            label="IV Expected Move"
             summary={ivWallsSummary}
             visible={showHistoricalIvWalls}
+            selected={selectedRowId === 'legend-row-iv-walls'}
+            onSelectRow={() => toggleRowSelection('legend-row-iv-walls')}
             onToggleVisible={() => setShowHistoricalIvWalls(!showHistoricalIvWalls)}
           />
 
@@ -313,6 +382,8 @@ export function ChartStudyLegend({
             label="AOI Flow"
             summary={aoiSummary}
             visible={showAoiSignals}
+            selected={selectedRowId === 'legend-row-aoi-flow'}
+            onSelectRow={() => toggleRowSelection('legend-row-aoi-flow')}
             onToggleVisible={() => setShowAoiSignals(!showAoiSignals)}
           />
 
@@ -322,10 +393,31 @@ export function ChartStudyLegend({
             label="AVWAP"
             summary={chartLayers.avwap ? '±1σ / ±2σ' : 'Off'}
             visible={chartLayers.avwap}
+            selected={selectedRowId === 'legend-row-avwap'}
+            onSelectRow={() => toggleRowSelection('legend-row-avwap')}
             onToggleVisible={() => toggleChartLayer('avwap')}
             onOpenSettings={() => setActiveSettingsModal('AVWAP')}
             settingsTestId="avwap-quick-settings-trigger"
           />
+
+          {extraAvwapItems.map((item) => {
+            const rowId = `legend-row-extra-avwap-${item.id}`;
+            return (
+              <StudyLegendRow
+                key={item.id}
+                rowTestId={rowId}
+                dotColor={item.color}
+                label={item.name}
+                summary={item.summary}
+                visible={item.visible}
+                selected={selectedRowId === rowId}
+                onSelectRow={() => toggleRowSelection(rowId)}
+                onToggleVisible={item.onToggleVisible}
+                onOpenSettings={item.onOpenSettings}
+                settingsTestId={`${rowId}-settings-trigger`}
+              />
+            );
+          })}
         </div>
       )}
     </div>

@@ -2,6 +2,9 @@
 import {orderPin,savePin} from '../../lib/options/wall-plans';
 import OptionsLab from './OptionsLab';
 import LayoutFile from './LayoutFile';
+import HeaderOhlcReadout from './HeaderOhlcReadout';
+import HeaderGammaRegimeBadge from './HeaderGammaRegimeBadge';
+import MetricTooltip from './MetricTooltip';
 
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -26,6 +29,8 @@ import {
     Eye,
     EyeOff,
     LayoutDashboard,
+    Maximize2,
+    Minimize2,
     Moon,
     Mountain,
     MoveRight,
@@ -100,6 +105,12 @@ import type { TrueFlowSnapshotV1 } from '../../lib/orderflow/true-flow-contracts
 import type { WorkspaceTab } from '../../lib/dashboard/types';
 import { useShallow } from 'zustand/react/shallow';
 import { useTerminalStore, useUx21Store } from '../../lib/dashboard/store';
+import {
+    resolveWorkspacePresetPatch,
+    WORKSPACE_PRESET_LABELS,
+    type WorkspacePresetId,
+    type WorkspacePresetSnapshot,
+} from '../../lib/dashboard/workspace-presets';
 import { cn } from '../../lib/ui/cn';
 import { DERIBIT_DTE_FILTERS, type DeribitDteFilter } from '../../lib/deribit/dte-filter';
 import { prefetchBinanceMarketInterval, useBinanceMarketFeed } from '../../lib/binance/use-market-feed';
@@ -206,8 +217,8 @@ function levelStrike(value: unknown): number | undefined {
     return undefined;
 }
 
-function LayerToggle({ label, checked, onCheckedChange, compact: isCompact = false }: { label: string; checked: boolean; onCheckedChange: () => void; compact?: boolean }) {
-    return <div className={cn('flex items-center justify-between gap-3', isCompact ? 'py-1' : 'py-1.5')}><span className={cn('truncate text-[#D8DEE8]', isCompact ? 'text-[10px]' : 'text-[11px]')}>{label}</span><Switch.Root aria-label={`Toggle ${label}`} checked={checked} onCheckedChange={onCheckedChange} className="relative h-5 w-9 shrink-0 rounded-full border border-[#18212C] bg-[#141B24] data-[state=checked]:border-[#39A9F5]/60 data-[state=checked]:bg-[#39A9F5]/30"><Switch.Thumb className="block size-3.5 translate-x-0.5 rounded-full bg-[#8390A0] transition-transform duration-150 data-[state=checked]:translate-x-[18px] data-[state=checked]:bg-[#39A9F5] motion-reduce:transition-none" /></Switch.Root></div>;
+function LayerToggle({ label, checked, onCheckedChange, compact: isCompact = false, testId, extra }: { label: string; checked: boolean; onCheckedChange: () => void; compact?: boolean; testId?: string; extra?: React.ReactNode }) {
+    return <div className={cn('flex items-center justify-between gap-2', isCompact ? 'py-1' : 'py-1.5')}><span className={cn('flex min-w-0 items-center gap-1 truncate text-[var(--text-primary)]', isCompact ? 'text-[10px]' : 'text-[12px]')}>{label}{extra}</span><Switch.Root data-testid={testId} aria-label={`Toggle ${label}`} checked={checked} onCheckedChange={onCheckedChange} className="relative h-5 w-9 shrink-0 rounded-full border border-[var(--border-strong)] bg-[var(--bg-canvas)] data-[state=checked]:border-[var(--accent)]/60 data-[state=checked]:bg-[var(--accent)]/30"><Switch.Thumb className="block size-3.5 translate-x-0.5 rounded-full bg-[var(--text-muted)] transition-transform duration-150 data-[state=checked]:translate-x-[18px] data-[state=checked]:bg-[var(--accent)] motion-reduce:transition-none" /></Switch.Root></div>;
 }
 
 function InspectorMetric({ label, value, tone = 'neutral' }: { label: string; value: string; tone?: 'neutral' | 'positive' | 'negative' }) {
@@ -266,6 +277,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
     const [activeTool, setActiveTool] = useState<ChartTool>('cursor');
     const [keepDrawing, setKeepDrawing] = useState(false);
     const [selectedDrawing, setSelectedDrawing] = useState<DrawingObject | null>(null);
+    const jevTriggerRef = useRef<HTMLButtonElement | null>(null);
     const positionUpdateRef = useRef<((prices: PositionPrices, drawingId?: string) => void) | null>(null);
 
     const handleRegisterPositionUpdater = useCallback((updater: ((prices: PositionPrices, drawingId?: string) => void) | null) => {
@@ -338,6 +350,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         setSelectedExpiryFilter,
         chartLayers,
         toggleChartLayer,
+        setChartLayers,
         resetWorkspaceUi,
         vpApproachMode,
         setVpApproachMode,
@@ -361,6 +374,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             setSelectedExpiryFilter: s.setSelectedExpiryFilter,
             chartLayers: s.chartLayers,
             toggleChartLayer: s.toggleChartLayer,
+            setChartLayers: s.setChartLayers,
             resetWorkspaceUi: s.resetWorkspaceUi,
             vpApproachMode: s.vpApproachMode,
             setVpApproachMode: s.setVpApproachMode,
@@ -369,6 +383,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
     const {
         theme,
         toggleTheme,
+        densityMode,
+        setDensityMode,
         topWorkspace,
         setTopWorkspace,
         ivWallsOnlyMode,
@@ -408,10 +424,23 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         chartToolsHidden,
         hiddenToolsSnapshot,
         setChartToolsHidden,
+        objectsManagerOpen,
+        toggleObjectsManagerOpen,
+        workspacePreset,
+        setWorkspacePreset,
+        customWorkspaceSnapshot,
+        setCustomWorkspaceSnapshot,
+        rightSidebarPanel,
+        setRightSidebarPanel,
+        focusMode,
+        focusModePriorState,
+        setFocusMode,
     } = useUx21Store(
         useShallow((s) => ({
             theme: s.theme,
             toggleTheme: s.toggleTheme,
+            densityMode: s.densityMode,
+            setDensityMode: s.setDensityMode,
             topWorkspace: s.topWorkspace,
             setTopWorkspace: s.setTopWorkspace,
             ivWallsOnlyMode: s.ivWallsOnlyMode,
@@ -451,13 +480,134 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             chartToolsHidden: s.chartToolsHidden,
             hiddenToolsSnapshot: s.hiddenToolsSnapshot,
             setChartToolsHidden: s.setChartToolsHidden,
+            objectsManagerOpen: s.objectsManagerOpen,
+            toggleObjectsManagerOpen: s.toggleObjectsManagerOpen,
+            workspacePreset: s.workspacePreset,
+            setWorkspacePreset: s.setWorkspacePreset,
+            customWorkspaceSnapshot: s.customWorkspaceSnapshot,
+            setCustomWorkspaceSnapshot: s.setCustomWorkspaceSnapshot,
+            rightSidebarPanel: s.rightSidebarPanel,
+            setRightSidebarPanel: s.setRightSidebarPanel,
+            focusMode: s.focusMode,
+            focusModePriorState: s.focusModePriorState,
+            setFocusMode: s.setFocusMode,
         })),
     );
+    const applyWorkspacePreset = useCallback(
+        (nextPreset: WorkspacePresetId) => {
+            if (topWorkspace !== 'CHART') setTopWorkspace('CHART');
+            const currentSnap: WorkspacePresetSnapshot = {
+                chartLayers: { ...chartLayers },
+                studyPaneOpen,
+                activeOrderFlowStudy,
+                rightSidebarPanel,
+                jevDrawerOpen,
+                showDeltaProfile,
+                showTpoProfile,
+                showHistoricalIvWalls,
+            };
+            if (workspacePreset === 'CUSTOM' && nextPreset !== 'CUSTOM') {
+                setCustomWorkspaceSnapshot(currentSnap);
+            }
+            const nextSnap = resolveWorkspacePresetPatch(nextPreset, customWorkspaceSnapshot, currentSnap);
+            setChartLayers(nextSnap.chartLayers);
+            setStudyPaneOpen(nextSnap.studyPaneOpen);
+            setActiveOrderFlowStudy(nextSnap.activeOrderFlowStudy);
+            setRightSidebarPanel(nextSnap.rightSidebarPanel);
+            setJevDrawerOpen(nextSnap.jevDrawerOpen);
+            setShowDeltaProfile(nextSnap.showDeltaProfile);
+            setShowTpoProfile(nextSnap.showTpoProfile);
+            setShowHistoricalIvWalls(nextSnap.showHistoricalIvWalls);
+            setWorkspacePreset(nextPreset);
+        },
+        [
+            activeOrderFlowStudy,
+            chartLayers,
+            customWorkspaceSnapshot,
+            jevDrawerOpen,
+            rightSidebarPanel,
+            setActiveOrderFlowStudy,
+            setChartLayers,
+            setCustomWorkspaceSnapshot,
+            setJevDrawerOpen,
+            setRightSidebarPanel,
+            setShowDeltaProfile,
+            setShowHistoricalIvWalls,
+            setShowTpoProfile,
+            setStudyPaneOpen,
+            setTopWorkspace,
+            setWorkspacePreset,
+            showDeltaProfile,
+            showHistoricalIvWalls,
+            showTpoProfile,
+            studyPaneOpen,
+            topWorkspace,
+            workspacePreset,
+        ],
+    );
+    const toggleFocusMode = useCallback(() => {
+        if (!focusMode) {
+            setFocusMode(true, {
+                rightSidebarPanel,
+                jevDrawerOpen,
+                riskDrawerOpen,
+                strategyDrawerOpen,
+                studyPaneOpen,
+                orderTicketOpen,
+                tradingBottomOpen,
+                diagnosticsOpen,
+                tipsOpen,
+            });
+            setRightSidebarPanel('NONE');
+            setJevDrawerOpen(false);
+            setRiskDrawerOpen(false);
+            setStrategyDrawerOpen(false);
+            setStudyPaneOpen(false);
+            setOrderTicketOpen(false);
+            setTradingBottomOpen(false);
+            setDiagnosticsOpen(false);
+            setTipsOpen(false);
+            return;
+        }
+        const prior = focusModePriorState;
+        setFocusMode(false, null);
+        if (prior) {
+            setRightSidebarPanel(prior.rightSidebarPanel);
+            setJevDrawerOpen(prior.jevDrawerOpen);
+            setRiskDrawerOpen(prior.riskDrawerOpen);
+            setStrategyDrawerOpen(prior.strategyDrawerOpen);
+            setStudyPaneOpen(prior.studyPaneOpen);
+            setOrderTicketOpen(prior.orderTicketOpen);
+            setTradingBottomOpen(prior.tradingBottomOpen);
+            setDiagnosticsOpen(prior.diagnosticsOpen);
+            setTipsOpen(prior.tipsOpen);
+        }
+    }, [
+        diagnosticsOpen,
+        focusMode,
+        focusModePriorState,
+        jevDrawerOpen,
+        orderTicketOpen,
+        rightSidebarPanel,
+        riskDrawerOpen,
+        setFocusMode,
+        setJevDrawerOpen,
+        setRightSidebarPanel,
+        setRiskDrawerOpen,
+        setStrategyDrawerOpen,
+        setStudyPaneOpen,
+        setTradingBottomOpen,
+        strategyDrawerOpen,
+        studyPaneOpen,
+        tipsOpen,
+        tradingBottomOpen,
+    ]);
     useEffect(() => {
         if (typeof document !== 'undefined') {
             document.documentElement.dataset.theme = theme;
+            document.documentElement.dataset.density = densityMode;
         }
-    }, [theme]);
+    }, [theme, densityMode]);
     const marketFeed = useBinanceMarketFeed(BINANCE_INTERVALS[timeframe], dataMode === 'LIVE' && !replayActive, marketVenue);
     const venueQuote = useVenueLastPrice(marketVenue, dataMode === 'LIVE' && !replayActive);
     const liquidityFeed = useBinanceLiquidityHeatmap(dataMode === 'LIVE', {
@@ -753,11 +903,16 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'r') {
                 event.preventDefault();
                 toggleRiskDrawer();
+                return;
+            }
+            if (!event.ctrlKey && !event.metaKey && !event.altKey && event.shiftKey && event.key.toLowerCase() === 'f') {
+                event.preventDefault();
+                toggleFocusMode();
             }
         };
         window.addEventListener('keydown', handler);
         return () => window.removeEventListener('keydown', handler);
-    }, [toggleRiskDrawer]);
+    }, [toggleFocusMode, toggleRiskDrawer]);
 
     const isLiveOptionsUnavailable = (dataMode === 'LIVE' && (isError || data.dataMode !== 'LIVE')) || replayActive;
 
@@ -1060,9 +1215,12 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                     className="flex h-full w-full flex-col overflow-hidden font-sans"
                 >
                 {/* Clean Header Bar */}
-                <header className="flex h-12 shrink-0 items-center justify-between gap-1.5 sm:gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 sm:px-3">
-                    {/* Left: Brand + Venue + Live/Replay Price */}
-                    <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+                <header
+                    data-testid="terminal-header"
+                    className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 sm:px-3 py-1"
+                >
+                    {/* Left: Brand + Venue + Live/Replay Price + Top-Toolbar OHLC */}
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
                         <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--gold)]/15 text-[var(--gold)] border border-[var(--gold)]/35">
                             <BrandBtcMark className="size-4" />
                         </div>
@@ -1089,18 +1247,68 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                 </button>
                             ))}
                         </div>
-                        <span className="truncate whitespace-nowrap font-mono text-[13px] font-semibold tabular-nums sm:text-base">
+                        <span data-testid="header-spot-price" className="truncate whitespace-nowrap font-mono text-[13px] font-semibold tabular-nums sm:text-base">
                             {displayedSpot.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
                         </span>
                         <span className={cn('hidden whitespace-nowrap font-mono text-[12px] font-semibold tabular-nums sm:inline', changePct === undefined ? 'text-[var(--text-secondary)]' : changePct >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]')}>
                             {changePct === undefined ? '—' : `${changePct >= 0 ? '+' : ''}${changePct.toFixed(2)}%`}
                         </span>
+                        <HeaderOhlcReadout />
+                        <HeaderGammaRegimeBadge />
                     </div>
 
-                    <NewYorkClock />
-                    <LayoutFile />
-                    {/* Right: Grouped Workspace Switcher, Sim Trade, Theme & Command Search */}
-                    <div className="flex shrink-0 items-center gap-2">
+                    {/* Right: Presets, New York Clock, Focus Mode, Workspaces, Sim Trade & Settings */}
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 ml-auto">
+                        {!focusMode && (
+                            <div
+                                data-testid="workspace-preset-switcher"
+                                role="group"
+                                aria-label="Workspace presets"
+                                className="hidden xl:inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[12px]"
+                            >
+                                {(['ANALYSIS', 'EXECUTION', 'RESEARCH', 'CUSTOM'] as const).map((presetId) => {
+                                    const active = workspacePreset === presetId;
+                                    const meta = WORKSPACE_PRESET_LABELS[presetId];
+                                    return (
+                                        <button
+                                            key={presetId}
+                                            type="button"
+                                            data-testid={`preset-btn-${presetId.toLowerCase()}`}
+                                            aria-pressed={active}
+                                            title={meta.description}
+                                            onClick={() => applyWorkspacePreset(presetId)}
+                                            className={cn(
+                                                'rounded px-2 py-0.5 font-medium transition-colors cursor-pointer',
+                                                active
+                                                    ? 'bg-[var(--bg-elevated)] text-[var(--accent)]'
+                                                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                                            )}
+                                        >
+                                            {meta.label}
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
+                        <NewYorkClock />
+                        <button
+                            type="button"
+                            data-testid="header-focus-mode-btn"
+                            aria-pressed={focusMode}
+                            title={focusMode ? 'Exit Focus Mode (Shift+F)' : 'Enter Focus Mode (Shift+F)'}
+                            onClick={toggleFocusMode}
+                            className={cn(
+                                'flex shrink-0 whitespace-nowrap h-8 items-center gap-1 rounded-md border px-2 text-[12px] font-medium transition-colors cursor-pointer',
+                                focusMode
+                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                    : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                            )}
+                        >
+                            {focusMode ? <Minimize2 className="size-3.5" aria-hidden="true" /> : <Maximize2 className="size-3.5" aria-hidden="true" />}
+                            <span className={cn(focusMode ? 'inline' : 'hidden sm:inline')}>{focusMode ? 'Exit Focus' : 'Focus'}</span>
+                        </button>
+                        {!focusMode && <LayoutFile />}
+                        {!focusMode && (
                         <Popover.Root open={workspaceMenuOpen} onOpenChange={setWorkspaceMenuOpen}>
                             <Popover.Trigger asChild>
                                 <button
@@ -1149,6 +1357,36 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                                 >
                                                     <Icon className="size-3.5 shrink-0" />
                                                     <span>{label}</span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+
+                                    <div className="px-2 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                                        Workspace Presets
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-1 pb-2 border-b border-[var(--border-subtle)]">
+                                        {(['ANALYSIS', 'EXECUTION', 'RESEARCH', 'CUSTOM'] as const).map((presetId) => {
+                                            const active = workspacePreset === presetId;
+                                            const meta = WORKSPACE_PRESET_LABELS[presetId];
+                                            return (
+                                                <button
+                                                    key={presetId}
+                                                    type="button"
+                                                    data-testid={`menu-preset-btn-${presetId.toLowerCase()}`}
+                                                    aria-pressed={active}
+                                                    onClick={() => {
+                                                        applyWorkspacePreset(presetId);
+                                                        setWorkspaceMenuOpen(false);
+                                                    }}
+                                                    className={cn(
+                                                        'rounded px-2 py-1 text-left text-[12px] font-medium border transition-colors cursor-pointer',
+                                                        active
+                                                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]',
+                                                    )}
+                                                >
+                                                    {meta.label}
                                                 </button>
                                             );
                                         })}
@@ -1246,9 +1484,40 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                 </Popover.Content>
                             </Popover.Portal>
                         </Popover.Root>
+                        )}
 
-                        <OptionsLab data={effectiveOptionsData} replay={replayActive} scope={exactFlow?dteFilter+" · "+exactFlow:dteFilter} drift={netDrift.data} bars={marketFeed.candles} tf={timeframe} venue={marketVenue}/>
-                        <WorkspaceAccount />
+                        {!focusMode && <OptionsLab data={effectiveOptionsData} replay={replayActive} scope={exactFlow?dteFilter+" · "+exactFlow:dteFilter} drift={netDrift.data} bars={marketFeed.candles} tf={timeframe} venue={marketVenue}/>}
+                        {!focusMode && <WorkspaceAccount />}
+                        <button
+                            type="button"
+                            ref={jevTriggerRef}
+                            data-testid="header-jev-toggle-btn"
+                            aria-expanded={jevDrawerOpen}
+                            onClick={() => {
+                                if (topWorkspace !== 'CHART') setTopWorkspace('CHART');
+                                const next = !jevDrawerOpen;
+                                if (next && typeof window !== 'undefined' && window.innerWidth < 768) {
+                                    setRiskDrawerOpen(false);
+                                    setOrderTicketOpen(false);
+                                    setTradingBottomOpen(false);
+                                    setDiagnosticsOpen(false);
+                                    setTipsOpen(false);
+                                    setStrategyDrawerOpen(false);
+                                }
+                                setJevDrawerOpen(next);
+                            }}
+                            title="Toggle JEV Setup Card assistant"
+                            className={cn(
+                                'flex shrink-0 whitespace-nowrap h-8 items-center gap-1 px-2.5 rounded-md border text-[13px] font-medium transition-colors cursor-pointer',
+                                jevDrawerOpen
+                                    ? 'border-[var(--gold)] bg-[var(--gold-soft)] text-[var(--gold)]'
+                                    : 'border-[var(--border-strong)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:border-[var(--gold)]/60',
+                            )}
+                        >
+                            <JevReticleIcon className="size-3.5" aria-hidden="true" />
+                            <span>JEV</span>
+                        </button>
+
                         <button
                             type="button"
                             onClick={() => {
@@ -1275,6 +1544,72 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                         >
                             <span>Sim Trade</span>
                         </button>
+
+                        <Popover.Root>
+                            <Popover.Trigger asChild>
+                                <button
+                                    type="button"
+                                    data-testid="header-chart-settings-btn"
+                                    aria-label="Chart settings and display density"
+                                    title="Chart appearance, density & scale settings"
+                                    className="flex size-8 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                                >
+                                    <Settings className="size-3.5" aria-hidden="true" />
+                                </button>
+                            </Popover.Trigger>
+                            <Popover.Portal>
+                                <Popover.Content
+                                    align="end"
+                                    sideOffset={6}
+                                    data-testid="header-chart-settings-popover"
+                                    className="z-[80] w-64 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 font-sans text-[13px] shadow-2xl space-y-2.5"
+                                >
+                                    <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-1.5">
+                                        <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                                            Chart &amp; Display Settings
+                                        </span>
+                                    </div>
+                                    <div>
+                                        <div className="mb-1 text-[11px] font-medium text-[var(--text-secondary)]">
+                                            Interface Density
+                                        </div>
+                                        <div className="grid grid-cols-3 gap-1" role="group" aria-label="Interface density">
+                                            {(['compact', 'standard', 'detailed'] as const).map((mode) => (
+                                                <button
+                                                    key={mode}
+                                                    type="button"
+                                                    data-testid={`density-option-${mode}`}
+                                                    aria-pressed={densityMode === mode}
+                                                    onClick={() => setDensityMode(mode)}
+                                                    className={cn(
+                                                        'rounded px-2 py-1 text-[11px] font-medium capitalize border transition-colors cursor-pointer',
+                                                        densityMode === mode
+                                                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                                                    )}
+                                                >
+                                                    {mode}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div className="space-y-1 border-t border-[var(--border-subtle)] pt-2">
+                                        <LayerToggle
+                                            label="Countdown to bar close"
+                                            checked={showBarCloseCountdown}
+                                            onCheckedChange={() => setShowBarCloseCountdown(!showBarCloseCountdown)}
+                                        />
+                                        <LayerToggle
+                                            label="Fit Scale to Candles Only"
+                                            checked={priceScaleFit === 'CANDLE_FIT'}
+                                            onCheckedChange={() =>
+                                                setPriceScaleFit((prev) => (prev === 'CANDLE_FIT' ? 'INCLUDE_WALLS' : 'CANDLE_FIT'))
+                                            }
+                                        />
+                                    </div>
+                                </Popover.Content>
+                            </Popover.Portal>
+                        </Popover.Root>
 
                         <button
                             type="button"
@@ -1407,6 +1742,13 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                 <LayerToggle label="Max Pain" checked={chartLayers.maxPain} onCheckedChange={() => toggleChartLayer('maxPain')} />
 
                                 <LayerToggle label="Anchored VWAP" checked={chartLayers.avwap} onCheckedChange={() => toggleChartLayer('avwap')} />
+                                <LayerToggle
+                                    label="Depth Heatmap (resting L2)"
+                                    testId="layer-toggle-liquidity-heatmap"
+                                    extra={<MetricTooltip metricId="LIQUIDITY_HEATMAP" label="Depth Heatmap info" />}
+                                    checked={Boolean(chartLayers.liquidityHeatmap)}
+                                    onCheckedChange={() => toggleChartLayer('liquidityHeatmap')}
+                                />
                                 <LayerToggle
                                     label="Countdown to bar close"
                                     checked={showBarCloseCountdown}
@@ -1605,6 +1947,21 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                         >
                                             {chartToolsHidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
                                         </button>
+                                        <button
+                                            type="button"
+                                            data-testid="left-rail-objects-btn"
+                                            aria-label="Objects"
+                                            aria-expanded={objectsManagerOpen}
+                                            aria-controls="objects-manager-panel"
+                                            title="Objects & layout manager (studies, drawings, templates)"
+                                            onClick={toggleObjectsManagerOpen}
+                                            className={cn(
+                                                'flex size-8 shrink-0 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer',
+                                                objectsManagerOpen && 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]/40',
+                                            )}
+                                        >
+                                            <LayersStackIcon className="size-3.5" aria-hidden="true" />
+                                        </button>
                                         <div className="my-1 h-px w-6 shrink-0 bg-[var(--border-subtle)]" />
                                         <button
                                             type="button"
@@ -1800,7 +2157,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                 )}
 
                                 {/* Right Collapsible Jev Trading Analysis Assistant & Paper Risk Dock */}
-                                {jevDrawerOpen && isDesktop && (
+                                {jevDrawerOpen && (
                                     <>
                                         <SidePaneResizeDivider
                                             width={sidePaneWidths.jev}
@@ -1810,7 +2167,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                         <div
                                             data-testid="jev-assistant-aside"
                                             style={{ '--jev-w': `${sidePaneWidths.jev}px` } as React.CSSProperties}
-                                            className="w-full lg:w-[var(--jev-w)] shrink-0 h-full [&>aside]:w-full [&>aside]:lg:w-full"
+                                            className="w-full shrink-0 h-full lg:w-[var(--jev-w)] max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:bg-[var(--bg-surface)] [&>aside]:w-full [&>aside]:lg:w-full"
                                         >
                                             <JevAssistantInspector
                                                 data={effectiveOptionsData}
@@ -1825,7 +2182,10 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                                 replayCursorMs={replayCursorMs}
                                                 replaySessionId={replaySessionId}
                                                 onOpenSimulatorTicket={() => setOrderTicketOpen(true)}
-                                                onClose={() => setJevDrawerOpen(false)}
+                                                onClose={() => {
+                                                    setJevDrawerOpen(false);
+                                                    requestAnimationFrame(() => jevTriggerRef.current?.focus());
+                                                }}
                                             />
                                         </div>
                                     </>
@@ -1886,47 +2246,127 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                 )}
 
                 {/* Footer Status Bar */}
-                <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-sans text-[var(--text-secondary)]">
-                    <div className="flex min-w-0 items-center gap-4">
-                        <span className="font-bold text-[#E06379]">NO LIVE EXECUTION</span>
-                        <span className="hidden items-center gap-1 sm:flex">
-                            <span className={cn('size-1.5 rounded-full', binanceState === 'LIVE' ? 'bg-[#2CC7A0]' : binanceState === 'DEMO' ? 'bg-[#E6B450]' : 'bg-[#5C697A]')} />
-                            Candles {binanceState.toLowerCase()}
+                <footer
+                    data-testid="terminal-footer"
+                    className="flex h-7 shrink-0 items-center justify-between gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-sans text-[var(--text-secondary)]"
+                >
+                    <div
+                        data-testid="footer-feed-status"
+                        className="flex min-w-0 flex-1 items-center gap-3 overflow-x-auto whitespace-nowrap tabular-nums"
+                    >
+                        <span className="shrink-0 font-bold text-[var(--bear)]">NO LIVE EXECUTION</span>
+                        <span data-testid="footer-venue-label" className="shrink-0 font-medium text-[var(--text-primary)]">
+                            {getVenueShortLabel(marketVenue)}
                         </span>
-                        <span className="hidden items-center gap-1 md:flex">
-                            <span className={cn('size-1.5 rounded-full', deribitState === 'LIVE' ? 'bg-[#2CC7A0]' : deribitState === 'DEMO' ? 'bg-[#E6B450]' : 'bg-[#5C697A]')} />
-                            Options {deribitState.toLowerCase()}
+                        <span data-testid="footer-candles-status" className="inline-flex shrink-0 items-center gap-1">
+                            <span
+                                className={cn(
+                                    'size-1.5 rounded-full',
+                                    binanceState === 'LIVE'
+                                        ? 'bg-[var(--bull)]'
+                                        : binanceState === 'DEMO'
+                                          ? 'bg-[var(--gold)]'
+                                          : binanceState === 'STALE'
+                                            ? 'bg-[var(--warning)]'
+                                            : 'bg-[var(--text-disabled)]',
+                                )}
+                            />
+                            Candles {binanceState === 'OFFLINE' ? 'unavailable' : binanceState.toLowerCase()}
                         </span>
-                        <span className="hidden items-center gap-1 lg:flex" data-testid="footer-tape-status">
-                            <span className={cn(
-                                'size-1.5 rounded-full',
-                                dataMode === 'LIVE' && aggregateTradeFeed.capability === 'ENABLED' && aggregateTradeFeed.coverage.sequenceState === 'LIVE' && aggregateTradeFeed.stats.acceptedCount > 0
-                                    ? 'bg-[#2CC7A0]'
-                                    : dataMode === 'LIVE' && aggregateTradeFeed.capability === 'ENABLED'
-                                        ? 'bg-[#39A9F5]'
-                                        : 'bg-[#5C697A]',
-                            )} />
-                            {dataMode === 'LIVE' && aggregateTradeFeed.capability === 'ENABLED' && aggregateTradeFeed.stats.acceptedCount > 0
-                                ? `Tape ${aggregateTradeFeed.coverage.sequenceState.toLowerCase()} (${aggregateTradeFeed.stats.acceptedCount.toLocaleString()})`
-                                : dataMode === 'LIVE' && aggregateTradeFeed.capability === 'ENABLED' && aggregateTradeFeed.coverage.sequenceState === 'BUFFERING'
-                                    ? 'Tape buffering'
-                                    : 'Tape unavailable'}
+                        <span data-testid="footer-options-status" className="inline-flex shrink-0 items-center gap-1">
+                            <span
+                                className={cn(
+                                    'size-1.5 rounded-full',
+                                    deribitState === 'LIVE'
+                                        ? 'bg-[var(--bull)]'
+                                        : deribitState === 'DEMO'
+                                          ? 'bg-[var(--gold)]'
+                                          : 'bg-[var(--text-disabled)]',
+                                )}
+                            />
+                            Options {deribitState === 'OFFLINE' ? 'unavailable' : deribitState.toLowerCase()}
                         </span>
+                        <span data-testid="footer-tape-status" className="inline-flex shrink-0 items-center gap-1">
+                            <span
+                                className={cn(
+                                    'size-1.5 rounded-full',
+                                    dataMode === 'LIVE' &&
+                                        aggregateTradeFeed.capability === 'ENABLED' &&
+                                        aggregateTradeFeed.coverage.sequenceState === 'LIVE' &&
+                                        aggregateTradeFeed.stats.acceptedCount > 0
+                                        ? 'bg-[var(--bull)]'
+                                        : dataMode === 'LIVE' && aggregateTradeFeed.capability === 'ENABLED'
+                                          ? 'bg-[var(--flow-blue)]'
+                                          : 'bg-[var(--text-disabled)]',
+                                )}
+                            />
+                            {dataMode === 'LIVE' &&
+                            aggregateTradeFeed.capability === 'ENABLED' &&
+                            aggregateTradeFeed.stats.acceptedCount > 0
+                                ? aggregateTradeFeed.coverage.gapCount > 0 && aggregateTradeFeed.coverage.sequenceState === 'LIVE'
+                                    ? `Tape recovered (${aggregateTradeFeed.stats.acceptedCount.toLocaleString()})`
+                                    : `Tape ${aggregateTradeFeed.coverage.sequenceState.toLowerCase()} (${aggregateTradeFeed.stats.acceptedCount.toLocaleString()})`
+                                : dataMode === 'LIVE' &&
+                                    aggregateTradeFeed.capability === 'ENABLED' &&
+                                    aggregateTradeFeed.coverage.sequenceState === 'BUFFERING'
+                                  ? 'Tape buffering'
+                                  : 'Tape unavailable'}
+                        </span>
+                        {(() => {
+                            const depthLabel = replayActive
+                                ? 'replay'
+                                : dataMode !== 'LIVE'
+                                  ? 'unavailable'
+                                  : liquidityFeed.resyncRequired ||
+                                      liquidityFeed.sequence.state === 'GAP' ||
+                                      liquidityFeed.sequence.state === 'OFFLINE'
+                                    ? liquidityFeed.resyncRequired
+                                        ? 'resync'
+                                        : 'unavailable'
+                                    : liquidityFeed.sequence.state === 'STALE'
+                                      ? 'stale'
+                                      : liquidityFeed.paused
+                                        ? 'paused'
+                                        : liquidityFeed.sequence.state === 'LIVE'
+                                          ? liquidityFeed.sequence.gapCount > 0
+                                              ? 'recovered'
+                                              : 'live'
+                                          : liquidityFeed.sequence.state.toLowerCase();
+                            const depthDot =
+                                depthLabel === 'live' || depthLabel === 'recovered'
+                                    ? 'bg-[var(--bull)]'
+                                    : depthLabel === 'resync' || depthLabel === 'stale' || depthLabel === 'buffering'
+                                      ? 'bg-[var(--warning)]'
+                                      : 'bg-[var(--text-disabled)]';
+                            return (
+                                <span
+                                    data-testid="footer-depth-status"
+                                    title={
+                                        liquidityFeed.error?.message ??
+                                        `Depth: ${depthLabel} · ${liquidityFeed.coverage.frameCount.toLocaleString()} frames · ${liquidityFeed.sequence.gapCount} gap(s)`
+                                    }
+                                    className="inline-flex shrink-0 items-center gap-1"
+                                >
+                                    <span className={cn('size-1.5 rounded-full', depthDot)} />
+                                    Depth {depthLabel}
+                                </span>
+                            );
+                        })()}
                     </div>
-                    <div className="flex items-center gap-3">
-                        <a href="/project-control" className="text-[#8390A0] hover:text-[#D8DEE8]">PROJECT CONTROL</a>
+                    <div className="flex shrink-0 items-center gap-3">
+                        <a href="/project-control" className="hidden sm:inline text-[var(--text-secondary)] hover:text-[var(--text-primary)]">PROJECT CONTROL</a>
                         <UtcClock />
                         <span className="hidden lg:inline">Latency {marketFeed.latencyMs === null ? '—' : `${marketFeed.latencyMs} ms`}</span>
-                        <button type="button" onClick={saveLayout} className="hover:text-[#D8DEE8] transition-colors">SAVE LAYOUT</button>
-                        {savedAt && <span className="hidden text-[#2CC7A0] xl:inline">Saved {savedAt}</span>}
+                        <button type="button" onClick={saveLayout} className="hidden sm:inline hover:text-[var(--text-primary)] transition-colors">SAVE LAYOUT</button>
+                        {savedAt && <span className="hidden text-[var(--bull)] xl:inline">Saved {savedAt}</span>}
                         <button
                             type="button"
                             onClick={() => setDataMode(dataMode === 'DEMO' ? 'LIVE' : 'DEMO')}
-                            className={cn('font-bold transition-colors', dataMode === 'DEMO' ? 'text-[#E6B450]' : 'text-[#2CC7A0]')}
+                            className={cn('font-bold transition-colors', dataMode === 'DEMO' ? 'text-[var(--gold)]' : 'text-[var(--bull)]')}
                         >
                             ● {dataMode}
                         </button>
-                        <CircleHelp className="size-3 text-[#5C697A]" />
+                        <CircleHelp className="hidden sm:inline size-3 text-[var(--text-muted)]" />
                     </div>
                 </footer>
 

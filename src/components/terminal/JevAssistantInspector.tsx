@@ -1,8 +1,9 @@
 'use client';
 
-import {JevFlowHint} from './FlowResearch';
-import React, { useState } from 'react';
-import { X } from 'lucide-react';
+import { JevFlowHint } from './FlowResearch';
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, X } from 'lucide-react';
+import MetricTooltip from './MetricTooltip';
 import type { BinanceMarketBar } from '../../lib/binance/types';
 import type { BinanceMarketFeed } from '../../lib/binance/use-market-feed';
 import type { DeribitDteFilter } from '../../lib/deribit/dte-filter';
@@ -43,7 +44,13 @@ export default function JevAssistantInspector({ dataMode,
     const selectLevel = useTerminalStore((s) => s.setSelectedAmtLevelId);
     const venue = useTerminalStore((s) => s.marketVenue);
     const nowMs = useJevClock();
+    const asideRef = useRef<HTMLElement>(null);
+    const [evidenceExpanded, setEvidenceExpanded] = useState(false);
     const [showTips, setShowTips] = useState(false);
+
+    useEffect(() => {
+        asideRef.current?.focus();
+    }, []);
     const contextKey = `${venue}:${replayActive ? `REPLAY:${replaySessionId ?? 'default'}` : dataMode}`;
     const matchingFrame = frame?.contextKey === contextKey ? frame : null;
     const card = evaluateJevLevelCard(matchingFrame, selectedId, replayActive ? replayCursorMs ?? 0 : nowMs, contextKey);
@@ -66,20 +73,64 @@ export default function JevAssistantInspector({ dataMode,
         ['Reward / risk', card.rewardRisk === null ? 'Unavailable' : `${card.rewardRisk.toFixed(2)}R at current price. Assumes 0.06% per side for fees and slippage.`],
     ];
     return (
-        <aside aria-label="JEV level assistant" className="w-full lg:w-[348px] shrink-0 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] flex flex-col overflow-hidden">
+        <aside
+            ref={asideRef}
+            tabIndex={-1}
+            aria-label="JEV level assistant"
+            onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    onClose();
+                }
+            }}
+            className="w-full lg:w-[348px] shrink-0 h-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] flex flex-col overflow-hidden outline-none tabular-nums"
+        >
             {!replayActive&&dataMode==='LIVE'&&<JevFlowHint venue={venue} now={nowMs}/>}
-            <div className="flex items-center justify-between p-3 border-b border-[var(--border-subtle)]">
-                <div><h2 className="font-semibold">JEV Setup Card</h2><p className="text-xs text-[var(--text-muted)]">Study basis 1H · Confirmation 15m · Manual paper review</p><p className="text-xs">Deribit OI delayed 8h · Modeled GEX</p></div>
-                <button type="button" onClick={onClose} aria-label="Close Jev Assistant"><X className="w-4 h-4" /></button>
+            <div className="flex items-center justify-between gap-2 p-3 border-b border-[var(--border-subtle)]">
+                <div>
+                    <div className="flex items-center gap-1.5">
+                        <h2 className="font-semibold">JEV Setup Card</h2>
+                        <MetricTooltip metricId="ABSORPTION" />
+                    </div>
+                    <p className="text-xs text-[var(--text-muted)]">Study basis 1H · Confirmation 15m · Manual paper review</p>
+                    <p className="text-xs">Deribit OI delayed 8h · Modeled GEX</p>
+                </div>
+                <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label="Close Jev Assistant"
+                    className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                    <X className="w-4 h-4" />
+                </button>
             </div>
-            <div className="overflow-y-auto p-3 space-y-3 text-xs">
+            <div className="overflow-y-auto p-3 space-y-2.5 text-xs">
                 <label className="block" htmlFor="jev-watch-level">Watch a chart level</label>
                 <select id="jev-watch-level" className="w-full p-2 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)]"
                     value={selected ? selectedId ?? '' : ''} onChange={(e) => selectLevel(e.target.value || null)}>
                     <option value="">Select a level</option>
                     {(matchingFrame?.levels ?? []).map((l) => <option key={l.id} value={l.id}>{l.label} · {price(l.price)}</option>)}
                 </select>
-                <div data-testid="jev-verdict-badge" role="status" className="font-mono font-bold text-[var(--gold)]">{card.state.replaceAll('_', ' ')}</div>
+                <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                        <div data-testid="jev-verdict-badge" role="status" className="font-mono font-bold text-[var(--gold)]">{card.state.replaceAll('_', ' ')}</div>
+                        <span className="text-[11px] text-[var(--text-secondary)]">Spot {price(matchingFrame?.spot)}</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                        <div>
+                            <div className="text-[var(--text-muted)]">Reference</div>
+                            <div className="font-semibold truncate">{selected ? price(card.event?.anchorPrice ?? selected.price) : 'None'}</div>
+                        </div>
+                        <div>
+                            <div className="text-[var(--text-muted)]">Invalidation</div>
+                            <div className="font-semibold truncate">{price(card.invalidation)}</div>
+                        </div>
+                        <div>
+                            <div className="text-[var(--text-muted)]">Target</div>
+                            <div className="font-semibold truncate">{price(card.target)}</div>
+                        </div>
+                    </div>
+                </div>
                 <div data-testid="jev-prior-extremes" className="space-y-1">
                     <div className="flex flex-wrap gap-1" aria-label="Current prior-range context">{historicalLabels.map((l) =>
                         <span key={l.labels} className="rounded border border-[var(--border-subtle)] px-2 py-1 text-[var(--text-secondary)]"
@@ -92,10 +143,27 @@ export default function JevAssistantInspector({ dataMode,
                         <p>Background context only. No chart lines or additional watch decisions.</p>
                     </details>
                 </div>
-                <dl className="space-y-3">{rows.map(([label, value]) => <div key={label}><dt className="font-semibold">{label}</dt><dd className="mt-1 text-[var(--text-secondary)]">{value}</dd></div>)}</dl>
-                <p className="text-[var(--text-muted)]">VWAP anchor: {time(matchingFrame?.anchorTimeSec)}<br />Profile: {time(matchingFrame?.profileStartSec)} to {time(matchingFrame?.profileEndSec)}<br />Profile volume at price is bar approximated. Live order flow uses executed trades.</p>
 
-                {card.event ? <p>Observed {new Date(card.event.triggeredAtMs).toISOString()}. Frozen zone {price(card.event.frozenZoneLow)} to {price(card.event.frozenZoneHigh)}.</p> : null}
+                <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+                    <button
+                        type="button"
+                        data-testid="jev-evidence-toggle"
+                        aria-expanded={evidenceExpanded}
+                        onClick={() => setEvidenceExpanded((v) => !v)}
+                        className="flex w-full items-center justify-between px-2.5 py-2 text-left font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                        <span>Evidence &amp; context</span>
+                        {evidenceExpanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                    </button>
+                    {evidenceExpanded && (
+                        <div data-testid="jev-evidence-panel" className="border-t border-[var(--border-subtle)] p-2.5 space-y-2.5">
+                            <dl className="space-y-2.5">{rows.map(([label, value]) => <div key={label}><dt className="font-semibold">{label}</dt><dd className="mt-0.5 text-[var(--text-secondary)]">{value}</dd></div>)}</dl>
+                            <p className="text-[var(--text-muted)]">VWAP anchor: {time(matchingFrame?.anchorTimeSec)}<br />Profile: {time(matchingFrame?.profileStartSec)} to {time(matchingFrame?.profileEndSec)}<br />Profile volume at price is bar approximated. Live order flow uses executed trades.</p>
+                            {card.event ? <p>Observed {new Date(card.event.triggeredAtMs).toISOString()}. Frozen zone {price(card.event.frozenZoneLow)} to {price(card.event.frozenZoneHigh)}.</p> : null}
+                        </div>
+                    )}
+                </div>
+
                 <button type="button" aria-expanded={showTips} onClick={() => setShowTips((v) => !v)} className="underline">Tips: how to use this card</button>
                 {showTips ? <div className="space-y-2 text-[var(--text-secondary)]">
                     <p>Anchor VWAP and choose your profile range on the one-hour chart. Select the level to review. A display timeframe change does not change the one-hour VWAP calculation basis.</p>
