@@ -5247,6 +5247,11 @@ export default function MarketStructureChart({
 
                 {!hideChartTools&&!replayActive&&dataMode==='LIVE'&&chartLayers.liquidityHeatmap&&<LiquidityHeatmapOverlay
                     cells={liquidityFeed.sequence.state==='LIVE'&&!liquidityFeed.resyncRequired?overlayLayout.heatmapCells:[]}
+                    frames={liquidityFeed.frames}
+                    venue={marketVenue}
+                    gapCount={liquidityFeed.sequence.gapCount}
+                    startedAtMs={liquidityFeed.coverage.startedAt}
+                    endedAtMs={liquidityFeed.coverage.endedAt}
                     width={overlayLayout.width} height={overlayLayout.height} state={liquidityFeed.sequence.state} connected={liquidityFeed.connected}
                     paused={liquidityFeed.paused} frameCount={liquidityFeed.frames.length} warmupPercent={liquidityFeed.coverage.warmupPercent}
                     densityMode={liquidityHeatmapSettings.densityMode}

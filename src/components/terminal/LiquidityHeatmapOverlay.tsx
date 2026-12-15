@@ -2,7 +2,12 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { Settings2, X } from 'lucide-react';
-import type { LiquidityHeatmapFrame, LiquiditySequenceState } from '../../lib/binance/types';
+import type { LiquidityHeatmapFrame, LiquiditySequenceState, MarketVenue } from '../../lib/binance/types';
+import {
+    inspectLiquidityCell,
+    summarizeLiquidityCoverage,
+    type LiquidityCellInspection,
+} from '../../lib/binance/liquidity-inspector';
 import type {
     LiquidityColorTheme,
     LiquidityDensityMode,
@@ -26,6 +31,7 @@ export interface LiquidityHeatmapCell {
     latest: boolean;
     price?: number;
     notionalUsd?: number;
+    bucketStart?: number;
     persistent?: boolean;
     persistenceCount?: number;
     presentationMode?: 'DETAIL' | 'PERSISTENT_ZONES';
@@ -224,6 +230,7 @@ export function projectLiquidityHeatmapFrames(
             latest: Math.abs(cell.bucketStart - latestTime) < 5_000,
             price: cell.price,
             notionalUsd: cell.notionalUsd,
+            bucketStart: cell.bucketStart,
             persistent: cell.persistent,
             persistenceCount: cell.persistenceCount,
             presentationMode: cell.presentationMode,
@@ -276,6 +283,11 @@ export function projectLiquidityHeatmapFrames(
 
 export interface LiquidityHeatmapOverlayProps {
     cells: readonly LiquidityHeatmapCell[];
+    frames?: readonly LiquidityHeatmapFrame[];
+    venue?: MarketVenue;
+    gapCount?: number;
+    startedAtMs?: number | null;
+    endedAtMs?: number | null;
     width: number;
     height: number;
     state: LiquiditySequenceState;
@@ -295,6 +307,11 @@ export interface LiquidityHeatmapOverlayProps {
 
 export default function LiquidityHeatmapOverlay({
     cells,
+    frames = [],
+    venue = 'BINANCE_PERP',
+    gapCount = 0,
+    startedAtMs = null,
+    endedAtMs = null,
     width,
     height,
     state,
@@ -307,8 +324,84 @@ export default function LiquidityHeatmapOverlay({
     minPersistenceFrames = 1,
     onUpdateSettings,
 }: LiquidityHeatmapOverlayProps) {
+    const rootRef = useRef<HTMLDivElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [settingsOpen, setSettingsOpen] = useState(false);
+    const [inspectedCell, setInspectedCell] = useState<{
+        inspection: LiquidityCellInspection;
+        x: number;
+        y: number;
+        pinned: boolean;
+    } | null>(null);
+    const cellsRef = useRef(cells);
+    cellsRef.current = cells;
+    const framesRef = useRef(frames);
+    framesRef.current = frames;
+
+    // Non-blocking hit test on parent chart surface pointer move / click
+    useEffect(() => {
+        const host = rootRef.current?.parentElement;
+        if (!host) return;
+        const findHit = (clientX: number, clientY: number) => {
+            if (!cellsRef.current.length || !framesRef.current.length) return null;
+            const rect = host.getBoundingClientRect();
+            const px = clientX - rect.left;
+            const py = clientY - rect.top;
+            let hit: LiquidityHeatmapCell | null = null;
+            let bestDist = Infinity;
+            for (const c of cellsRef.current) {
+                if (px >= c.x - 2 && px <= c.x + c.width + 2 && Math.abs(py - c.y) <= 6) {
+                    const d = Math.abs(py - c.y);
+                    if (d < bestDist) {
+                        bestDist = d;
+                        hit = c;
+                    }
+                }
+            }
+            if (!hit || hit.price === undefined || hit.bucketStart === undefined) return null;
+            const inspection = inspectLiquidityCell({
+                frames: framesRef.current,
+                targetTimeMs: hit.bucketStart,
+                targetPrice: hit.price,
+                targetSide: hit.side,
+                venue,
+                sequenceState: state,
+            });
+            if (!inspection) return null;
+            return { inspection, x: Math.min(Math.max(12, px + 12), Math.max(12, width - 260)), y: Math.min(Math.max(40, py - 10), Math.max(40, height - 120)) };
+        };
+        const onMove = (e: PointerEvent) => {
+            if (inspectedCell?.pinned) return;
+            const next = findHit(e.clientX, e.clientY);
+            setInspectedCell((prev) => {
+                if (!next) return prev ? null : prev;
+                return { ...next, pinned: false };
+            });
+        };
+        const onClick = (e: MouseEvent) => {
+            const next = findHit(e.clientX, e.clientY);
+            if (!next) {
+                setInspectedCell((prev) => (prev?.pinned ? null : prev));
+                return;
+            }
+            setInspectedCell({ ...next, pinned: true });
+        };
+        host.addEventListener('pointermove', onMove, { passive: true });
+        host.addEventListener('click', onClick);
+        return () => {
+            host.removeEventListener('pointermove', onMove);
+            host.removeEventListener('click', onClick);
+        };
+    }, [height, inspectedCell?.pinned, state, venue, width]);
+
+    const coverageSummary = summarizeLiquidityCoverage({
+        frames,
+        state,
+        venue,
+        gapCount,
+        startedAtMs,
+        endedAtMs,
+    });
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -373,6 +466,7 @@ export default function LiquidityHeatmapOverlay({
     const maxObservedUsd = cells.reduce((max, c) => Math.max(max, c.notionalUsd ?? 0), 0);
     return (
         <div
+            ref={rootRef}
             className="pointer-events-none absolute inset-0 z-[12] overflow-hidden"
             data-testid="liquidity-heatmap"
             data-state={status}
@@ -513,9 +607,46 @@ export default function LiquidityHeatmapOverlay({
                                 <option value="FULL">Full book</option>
                             </select>
                         </label>
+
+                        <div
+                            data-testid="liquidity-coverage-summary"
+                            className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5 font-mono text-[10px] leading-snug text-[var(--text-secondary)]"
+                        >
+                            {coverageSummary.coverageLabel}
+                        </div>
                     </div>
                 )}
             </div>
+
+            {inspectedCell && (
+                <div
+                    data-testid="liquidity-cell-inspector"
+                    style={{ left: inspectedCell.x, top: inspectedCell.y }}
+                    className="pointer-events-none absolute z-30 w-64 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 p-2 text-[11px] text-[var(--text-primary)] shadow-xl backdrop-blur-md space-y-1"
+                >
+                    <div className="flex items-center justify-between font-mono text-[10px] font-semibold">
+                        <span>{inspectedCell.inspection.venue} · {inspectedCell.inspection.side} ${inspectedCell.inspection.price.toLocaleString()}</span>
+                        <span className="text-[var(--text-secondary)]">{new Date(inspectedCell.inspection.sampledTimeMs).toISOString().slice(11, 19)} UTC</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 font-mono text-[10.5px] tabular-nums">
+                        <div>Displayed: {formatCompactUsd(inspectedCell.inspection.displayedUsd)}</div>
+                        <div>
+                            Net chg:{' '}
+                            {inspectedCell.inspection.netChangeUsd === null
+                                ? inspectedCell.inspection.netChangeStatus
+                                : `${inspectedCell.inspection.netChangeUsd >= 0 ? '+' : ''}${formatCompactUsd(inspectedCell.inspection.netChangeUsd)}`}
+                        </div>
+                        <div>
+                            Executions:{' '}
+                            {inspectedCell.inspection.executedUsd === null
+                                ? 'Unavailable'
+                                : formatCompactUsd(inspectedCell.inspection.executedUsd)}
+                        </div>
+                        <div>Replenish: {inspectedCell.inspection.replenishmentStatus}</div>
+                    </div>
+                    <p className="text-[10px] leading-snug text-[var(--text-secondary)]">{inspectedCell.inspection.disclosure}</p>
+                </div>
+            )}
         </div>
     );
 }

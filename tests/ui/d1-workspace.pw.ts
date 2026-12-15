@@ -821,3 +821,27 @@ test('D1.13: Heatmap displays dollar legend and Bid/Ask colors with persisted Mi
 
     expect(errors).toEqual([]);
 });
+
+test('D1.14: Heatmap settings surface honest venue, retained-frame, and gap coverage summary cleanly', async ({ page }) => {
+    test.setTimeout(90_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await setupIsolatedLiveTerminal(page, 'dark', 'LIVE', true);
+    await page.goto('/');
+    await page.waitForSelector('[data-testid="terminal-mainframe"][data-booted="true"]');
+
+    await page.getByRole('button', { name: 'Layers' }).click();
+    await page.getByTestId('layer-toggle-liquidity-heatmap').click();
+    await page.keyboard.press('Escape');
+
+    await page.getByTestId('liquidity-settings-btn').click();
+    const coverage = page.getByTestId('liquidity-coverage-summary');
+    await expect(coverage).toBeVisible();
+    await expect(coverage).toContainText(/BINANCE_PERP/);
+    await expect(coverage).toContainText(/gaps/i);
+    await expect(coverage).toContainText(/No retained depth history|\d+ frames/i);
+
+    expect(errors).toEqual([]);
+});
