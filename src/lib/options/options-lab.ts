@@ -1,5 +1,30 @@
 import type { NormalizedDeribitOption as Option, OptionType } from '../deribit/types';
 import { calculateBlack76Greeks } from '../quant/engine';
+import type { OptionContractInput } from './d2-positioning';
+
+export {
+    computeIndependentRankings,
+    selectWallLevels,
+    aggregateByStrikeAndSide,
+    recomputeDollarGammaPer1Pct,
+    separateExposureAndDealerAssumptions,
+    type RankingMetric,
+    type DealerSignAssumption,
+    type SideMetricRanking,
+    type RankedStrikeItem,
+    type IndependentRankingsResult,
+} from './d2-positioning';
+export {
+    evaluateWallCompetition,
+    attributeGexChange,
+    recordWallSnapshot,
+    createWallTrackerState,
+    serializeWallTracker,
+    deserializeWallTracker,
+    type WallCompetitionBand,
+    type WallCompetitionResult,
+    type GexAttributionResult,
+} from './d2-migration';
 
 import {markCheck} from './mark-check';
 type Exposure = { option: Option; rawDelta: number; gexExposure: number };
@@ -195,4 +220,37 @@ export function appendObservation(rows: Observation[], next: Observation) {
     const anchor = rows.find((r) => r.expiry === next.expiry && r.move && r.forward);
     const keep = anchor && anchor !== rows[0] ? [rows[0], anchor] : [rows[0]];
     return [...keep, ...rows.filter((r) => !keep.includes(r)).slice(-(179 - keep.length)), next];
+}
+
+/**
+ * Convert serialized `lab.factors` tuples `[strike, putFlag, expiryMs, oiBtc, ivDecimal, F/S, tte]`
+ * into D.2 `OptionContractInput` rows without altering `/api/deribit` payloads or `Lab` contracts.
+ */
+export function contractsFromLabFactors(lab: Pick<Lab, 'spot' | 'factors' | 'terms'> | null | undefined): OptionContractInput[] {
+    if (!lab || !Array.isArray(lab.factors) || !Number.isFinite(lab.spot) || lab.spot <= 0) return [];
+    return lab.factors
+        .filter((r) => Array.isArray(r) && r.length >= 7)
+        .map((r) => {
+            const strike = Number(r[0]);
+            const isPut = Number(r[1]) === 1;
+            const expiryMs = Number(r[2]);
+            const oi = Number(r[3]);
+            const ivDecimal = Number(r[4]);
+            const forwardRatio = Number(r[5]);
+            const tte = Number(r[6]);
+            const expiryStr = Number.isFinite(expiryMs) && expiryMs > 0
+                ? new Date(expiryMs).toISOString().slice(0, 10)
+                : 'UNKNOWN';
+            return {
+                strike,
+                type: isPut ? ('put' as const) : ('call' as const),
+                expiryStr,
+                openInterest: oi,
+                ivDecimal,
+                tte,
+                underlyingPrice: Number.isFinite(forwardRatio) && forwardRatio > 0 ? lab.spot * forwardRatio : lab.spot,
+                currency: 'BTC' as const,
+                contractMultiplier: 1,
+            };
+        });
 }

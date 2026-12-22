@@ -1,10 +1,25 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Archive, Breakdown, DvolHistory, Scenarios, WallTrail } from './OptionsHistory';
 import { WallPlans, useWallWatch } from './WallPlans';
 import { validFlow } from '../../lib/options/flow-freshness';
 import { capture } from '../../lib/options/observations';
-import { inspectWall, observe, realized, type Observation } from '../../lib/options/options-lab';
+import {
+    computeIndependentRankings,
+    contractsFromLabFactors,
+    evaluateWallCompetition,
+    inspectWall,
+    observe,
+    realized,
+    selectWallLevels,
+    type Observation,
+} from '../../lib/options/options-lab';
+import {
+    useUx21Store,
+    type OptionsWallCount,
+    type OptionsWallMetricMode,
+} from '../../lib/dashboard/ux21-store';
 import type { NetDriftSummaryV1 } from '../../lib/options/net-drift';
 import type { TerrainDataContractV2 } from '../../lib/terrain/types';
 import { TIMEFRAME_SECONDS, type ChartTimeframe } from './types';
@@ -83,6 +98,39 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
     const [tab, setTab] = useState('Walls');
     const [pick, setPick] = useState<number | null>(null);
     useEffect(() => setPick(null), [key]);
+    const {
+        optionsWallMetric,
+        optionsCallWallCount,
+        optionsPutWallCount,
+        optionsShowOriginalWall,
+        optionsShowMigrationHistory,
+        setOptionsWallMetric,
+        setOptionsCallWallCount,
+        setOptionsPutWallCount,
+        setOptionsShowOriginalWall,
+        setOptionsShowMigrationHistory,
+    } = useUx21Store(
+        useShallow((s) => ({
+            optionsWallMetric: s.optionsWallMetric,
+            optionsCallWallCount: s.optionsCallWallCount,
+            optionsPutWallCount: s.optionsPutWallCount,
+            optionsShowOriginalWall: s.optionsShowOriginalWall,
+            optionsShowMigrationHistory: s.optionsShowMigrationHistory,
+            setOptionsWallMetric: s.setOptionsWallMetric,
+            setOptionsCallWallCount: s.setOptionsCallWallCount,
+            setOptionsPutWallCount: s.setOptionsPutWallCount,
+            setOptionsShowOriginalWall: s.setOptionsShowOriginalWall,
+            setOptionsShowMigrationHistory: s.setOptionsShowMigrationHistory,
+        })),
+    );
+    const d2Rankings = useMemo(() => {
+        if (!lab) return null;
+        const contracts = contractsFromLabFactors(lab);
+        return computeIndependentRankings(contracts, lab.spot, {
+            expiryScope: { label: scope, predicate: () => true },
+            assumption: 'CALL_POS_PUT_NEG_ASSUMPTION',
+        });
+    }, [lab, scope]);
     const snapshot: Observation | null = rows.find((r) => r.at === pick) ?? now;
     const prior = snapshot ? rows.filter((x) => x.at < snapshot.at).at(-1) : undefined;
     const summary = data.summary;
@@ -153,6 +201,204 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
                         <div className="space-y-3 py-3 text-xs leading-5">
                             {tab === 'Walls' && (
                                 <>
+                                    <div
+                                        data-testid="d2-wall-controls"
+                                        className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2 text-xs"
+                                    >
+                                        <label className="flex items-center gap-1">
+                                            <span className="text-[var(--text-secondary)]">Ranking</span>
+                                            <select
+                                                data-testid="d2-ranking-metric-select"
+                                                className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--text-primary)]"
+                                                value={optionsWallMetric}
+                                                onChange={(e) =>
+                                                    setOptionsWallMetric(e.target.value as OptionsWallMetricMode)
+                                                }
+                                            >
+                                                <option value="GROSS_SIDE_GEX">Gross Side GEX</option>
+                                                <option value="NET_GEX">Net GEX (Assumed)</option>
+                                                <option value="OI">Open Interest</option>
+                                            </select>
+                                        </label>
+                                        <label className="flex items-center gap-1">
+                                            <span className="text-[var(--text-secondary)]">Calls</span>
+                                            <select
+                                                data-testid="d2-call-count-select"
+                                                className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-1 py-0.5 text-[var(--text-primary)]"
+                                                value={optionsCallWallCount}
+                                                onChange={(e) =>
+                                                    setOptionsCallWallCount(Number(e.target.value) as OptionsWallCount)
+                                                }
+                                            >
+                                                {[0, 1, 2, 3].map((n) => (
+                                                    <option key={n} value={n}>
+                                                        {n}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </label>
+                                        <label className="flex items-center gap-1">
+                                            <span className="text-[var(--text-secondary)]">Puts</span>
+                                            <select
+                                                data-testid="d2-put-count-select"
+                                                className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-1 py-0.5 text-[var(--text-primary)]"
+                                                value={optionsPutWallCount}
+                                                onChange={(e) =>
+                                                    setOptionsPutWallCount(Number(e.target.value) as OptionsWallCount)
+                                                }
+                                            >
+                                                {[0, 1, 2, 3].map((n) => (
+                                                    <option key={n} value={n}>
+                                                        {n}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </label>
+                                        <label className="flex cursor-pointer items-center gap-1">
+                                            <input
+                                                data-testid="d2-show-original-wall"
+                                                type="checkbox"
+                                                checked={optionsShowOriginalWall}
+                                                onChange={(e) => setOptionsShowOriginalWall(e.target.checked)}
+                                            />
+                                            <span>Original wall</span>
+                                        </label>
+                                        <label className="flex cursor-pointer items-center gap-1">
+                                            <input
+                                                data-testid="d2-show-migration-history"
+                                                type="checkbox"
+                                                checked={optionsShowMigrationHistory}
+                                                onChange={(e) => setOptionsShowMigrationHistory(e.target.checked)}
+                                            />
+                                            <span>Migration history</span>
+                                        </label>
+                                    </div>
+                                    {d2Rankings && (optionsCallWallCount > 0 || optionsPutWallCount > 0) && (
+                                        <div
+                                            data-testid="d2-ranked-walls-grid"
+                                            className="grid gap-2 sm:grid-cols-2"
+                                        >
+                                            {(['put', 'call'] as const).map((side) => {
+                                                const count = side === 'call' ? optionsCallWallCount : optionsPutWallCount;
+                                                if (count === 0) return null;
+                                                const ranking =
+                                                    optionsWallMetric === 'OI'
+                                                        ? d2Rankings[side].oi
+                                                        : optionsWallMetric === 'NET_GEX'
+                                                          ? d2Rankings[side].netGex
+                                                          : d2Rankings[side].grossSideGex;
+                                                const items = selectWallLevels(ranking, count);
+                                                const competition = evaluateWallCompetition(
+                                                    ranking.leader ? Math.abs(ranking.leader.value) : null,
+                                                    ranking.runner ? Math.abs(ranking.runner.value) : null,
+                                                );
+                                                const prefix = side === 'call' ? 'C' : 'P';
+                                                const obsState = inspectWall(rows, side, snapshot.at);
+                                                return (
+                                                    <section
+                                                        key={side}
+                                                        data-testid={`d2-side-card-${side}`}
+                                                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5"
+                                                    >
+                                                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                                                            <b className="text-[var(--text-primary)]">
+                                                                {side === 'call' ? 'Calls' : 'Puts'} ·{' '}
+                                                                {optionsWallMetric === 'OI'
+                                                                    ? 'OI (BTC)'
+                                                                    : optionsWallMetric === 'NET_GEX'
+                                                                      ? 'Net GEX (assumed)'
+                                                                      : 'Gross Side GEX'}
+                                                            </b>
+                                                            <span
+                                                                className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]"
+                                                                title="Unvalidated monitoring band based on runner/leader magnitude ratio"
+                                                            >
+                                                                {competition.ratio != null
+                                                                    ? `${competition.ratio.toFixed(2)} · `
+                                                                    : ''}
+                                                                {competition.band}
+                                                            </span>
+                                                        </div>
+                                                        {items.length === 0 ? (
+                                                            <p className="text-[var(--text-secondary)]">
+                                                                No eligible {side} strikes in {scope}.
+                                                            </p>
+                                                        ) : (
+                                                            <div className="space-y-1">
+                                                                {items.map((item) => (
+                                                                    <details
+                                                                        key={`${side}-${item.strike}`}
+                                                                        className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1"
+                                                                    >
+                                                                        <summary className="flex cursor-pointer items-center justify-between gap-2 tabular-nums">
+                                                                            <span className="font-semibold">
+                                                                                {prefix}
+                                                                                {item.rank} {num(item.strike, 0)}
+                                                                            </span>
+                                                                            <span>
+                                                                                {optionsWallMetric === 'OI'
+                                                                                    ? `${num(item.value, 1)} BTC`
+                                                                                    : money(item.value)}
+                                                                            </span>
+                                                                            <span className="text-[var(--text-secondary)]">
+                                                                                {item.concentrationPct != null
+                                                                                    ? `${Math.round(item.concentrationPct)}%`
+                                                                                    : '—'}
+                                                                            </span>
+                                                                        </summary>
+                                                                        <div className="mt-1 space-y-0.5 border-t border-[var(--border-subtle)] pt-1 text-[11px] text-[var(--text-secondary)]">
+                                                                            <div>
+                                                                                OI {num(item.oi, 2)} BTC · Scope {scope} ·
+                                                                                OI delayed ~8h
+                                                                            </div>
+                                                                            {optionsShowOriginalWall &&
+                                                                                item.rank === 1 &&
+                                                                                obsState?.original != null && (
+                                                                                    <div>
+                                                                                        Original leader{' '}
+                                                                                        {num(obsState.original, 0)} · Run{' '}
+                                                                                        {num(
+                                                                                            (snapshot.at - obsState.since) /
+                                                                                                60000,
+                                                                                            0,
+                                                                                        )}{' '}
+                                                                                        min
+                                                                                    </div>
+                                                                                )}
+                                                                            {optionsWallMetric === 'NET_GEX' && (
+                                                                                <div>
+                                                                                    Assumed sign: calls +, puts − · Dealer
+                                                                                    inventory unverified
+                                                                                </div>
+                                                                            )}
+                                                                            {item.expiryContributions.length > 0 && (
+                                                                                <div>
+                                                                                    Expiries:{' '}
+                                                                                    {item.expiryContributions
+                                                                                        .slice(0, 4)
+                                                                                        .map(
+                                                                                            (ec) =>
+                                                                                                `${ec.expiryStr} (${money(ec.grossDollarGammaPer1Pct)})`,
+                                                                                        )
+                                                                                        .join(', ')}
+                                                                                </div>
+                                                                            )}
+                                                                        </div>
+                                                                    </details>
+                                                                ))}
+                                                                {items.length < count && (
+                                                                    <p className="text-[11px] text-[var(--text-secondary)]">
+                                                                        Only {items.length} eligible {side} strike
+                                                                        {items.length === 1 ? '' : 's'} available.
+                                                                    </p>
+                                                                )}
+                                                            </div>
+                                                        )}
+                                                    </section>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
                                     {live && !stale && !pick && (
                                         <WallPlans key={scope} lab={lab} scope={scope} rows={rows} watch={watch} />
                                     )}
@@ -246,7 +492,7 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
                                             );
                                         })}
                                     </div>
-                                    {live && (
+                                    {live && optionsShowMigrationHistory && (
                                         <WallTrail
                                             key={key}
                                             rows={rows.filter((r) => r.at <= snapshot.at)}
