@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { CalendarClock, Crosshair, Pause, Play, RotateCcw, SkipForward, StepForward, X } from 'lucide-react';
+import { Bookmark, CalendarClock, Crosshair, Pause, Play, RotateCcw, SkipForward, StepForward, X } from 'lucide-react';
 import type { MarketVenue } from '../../lib/binance/types';
 import { getVenueDisplayLabel } from '../../lib/binance/types';
 import type { ReplaySpeedMultiplier } from '../../lib/replay/replay-clock';
@@ -45,6 +45,7 @@ export default function ReplayControlBar({
     const loading = useReplayStore((s) => s.loading);
     const error = useReplayStore((s) => s.error);
     const coverage = useReplayStore((s) => s.coverage);
+    const bookmarks = useReplayStore((s) => s.bookmarks);
 
     const togglePlay = useReplayStore((s) => s.togglePlay);
     const setSpeed = useReplayStore((s) => s.setSpeed);
@@ -52,9 +53,12 @@ export default function ReplayControlBar({
     const seekTo = useReplayStore((s) => s.seekTo);
     const stepOneBar = useReplayStore((s) => s.stepOneBar);
     const stepOneMinute = useReplayStore((s) => s.stepOneMinute);
+    const addBookmark = useReplayStore((s) => s.addBookmark);
+    const removeBookmark = useReplayStore((s) => s.removeBookmark);
 
     const [dateDraft, setDateDraft] = useState<string>(() => toUtcDateTimeLocalValue(cursorTimeMs));
     const [showCoverage, setShowCoverage] = useState(false);
+    const [showBookmarks, setShowBookmarks] = useState(false);
 
     const formattedCursorUtc = useMemo(
         () => `${new Date(cursorTimeMs).toISOString().replace('T', ' ').slice(0, 19)} UTC`,
@@ -232,6 +236,34 @@ export default function ReplayControlBar({
             <div className="relative ml-auto flex items-center gap-1.5">
                 <button
                     type="button"
+                    data-testid="replay-add-bookmark-button"
+                    onClick={() => addBookmark()}
+                    title="Bookmark current UTC replay cursor"
+                    className={`h-7 flex items-center gap-1 rounded border px-2 text-[11px] font-medium ${
+                        isLight
+                            ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                            : 'border-[#2B3139] bg-[#181A20] text-[#EAECEF] hover:border-amber-500/40'
+                    }`}
+                >
+                    <Bookmark className="h-3 w-3" />
+                    Bookmark
+                </button>
+                {bookmarks.length > 0 && (
+                    <button
+                        type="button"
+                        data-testid="replay-bookmarks-toggle"
+                        onClick={() => setShowBookmarks((prev) => !prev)}
+                        className={`h-7 rounded border px-2 text-[11px] font-medium tabular-nums ${
+                            isLight
+                                ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                                : 'border-[#2B3139] bg-[#181A20] text-amber-300 hover:border-amber-500/40'
+                        }`}
+                    >
+                        Bookmarks ({bookmarks.length})
+                    </button>
+                )}
+                <button
+                    type="button"
                     data-testid="replay-coverage-button"
                     onClick={() => setShowCoverage((prev) => !prev)}
                     className={`h-7 rounded border px-2 text-[11px] font-medium ${
@@ -271,6 +303,58 @@ export default function ReplayControlBar({
                     <X className="h-3.5 w-3.5" />
                     Exit Replay
                 </button>
+
+                {showBookmarks && bookmarks.length > 0 && (
+                    <div
+                        data-testid="replay-bookmarks-popover"
+                        className={`absolute right-20 top-8 z-50 w-72 rounded border p-2 text-[12px] shadow-xl ${
+                            isLight
+                                ? 'border-slate-300 bg-white text-slate-800'
+                                : 'border-[#2B3139] bg-[#11161D] text-[#EAECEF]'
+                        }`}
+                    >
+                        <div className="mb-1 flex items-center justify-between text-[11px] font-semibold">
+                            <span>Saved Replay Bookmarks</span>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const next = bookmarks.find((b) => b.timestampMs > cursorTimeMs) ?? bookmarks[0];
+                                    if (next) void handleGoToDate(next.timestampMs);
+                                }}
+                                className="text-amber-400 hover:underline"
+                            >
+                                Jump next
+                            </button>
+                        </div>
+                        <ul className="max-h-40 space-y-1 overflow-y-auto">
+                            {bookmarks.map((bm) => (
+                                <li
+                                    key={bm.id}
+                                    className="flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] px-2 py-1 text-[11px]"
+                                >
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            void handleGoToDate(bm.timestampMs);
+                                            setShowBookmarks(false);
+                                        }}
+                                        className="truncate text-left tabular-nums hover:text-amber-300"
+                                    >
+                                        {bm.label}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        aria-label={`Remove bookmark ${bm.label}`}
+                                        onClick={() => removeBookmark(bm.id)}
+                                        className="text-[#848E9C] hover:text-rose-400"
+                                    >
+                                        ×
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
 
                 {showCoverage && (
                     <div

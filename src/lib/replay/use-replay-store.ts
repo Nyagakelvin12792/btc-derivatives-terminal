@@ -9,6 +9,7 @@ import type { ClassifiedTradeV1 } from '../orderflow/contracts';
 import type { ChartTimeframe } from '../../components/terminal/types';
 import { TIMEFRAME_SECONDS } from '../../components/terminal/types';
 import type { ReplaySpeedMultiplier } from './replay-clock';
+import type { ReplayBookmark } from './unified-replay-clock';
 import {
     buildCausalCandlesAtCursor,
     buildReplayFeedCoverage,
@@ -164,6 +165,7 @@ export interface ReplayStoreState {
     tradeWindowStartMs: number | null;
     tradeWindowEndMs: number | null;
     coverage: ReplayFeedCoverage;
+    bookmarks: ReplayBookmark[];
 
     enterReplay: (options?: { targetTimeMs?: number; venue?: MarketVenue; timeframe?: ChartTimeframe }) => Promise<void>;
     exitReplay: () => void;
@@ -173,6 +175,8 @@ export interface ReplayStoreState {
     setSpeed: (speed: ReplaySpeedMultiplier) => void;
     setPreferredPrecision: (mode: ReplayPrecisionMode) => void;
     setPickStartBarMode: (active: boolean) => void;
+    addBookmark: (label?: string, timestampMs?: number) => void;
+    removeBookmark: (id: string) => void;
     seekTo: (targetTimeMs: number, options?: { hasTradesInCurrentSession?: boolean; venue?: MarketVenue; timeframe?: ChartTimeframe }) => Promise<void>;
     tickAdvance: (timeframe: ChartTimeframe) => void;
     stepOneBar: (timeframe: ChartTimeframe) => void;
@@ -211,6 +215,31 @@ export const useReplayStore = create<ReplayStoreState>()(
                 tradeWindowEndMs: null,
                 precisionMode: 'BAR_ONLY',
             }),
+            bookmarks: [],
+
+            addBookmark: (label, timestampMs) =>
+                set((s) => {
+                    const ts = timestampMs ?? s.cursorTimeMs;
+                    const id = `bm-${ts}-${s.bookmarks.length + 1}`;
+                    const cleanLabel =
+                        label?.trim() || new Date(ts).toISOString().replace('T', ' ').slice(5, 16) + ' UTC';
+                    const next: ReplayBookmark = {
+                        id,
+                        label: cleanLabel,
+                        timestampMs: ts,
+                        createdAtMs: s.cursorTimeMs,
+                    };
+                    return {
+                        bookmarks: [...s.bookmarks.filter((b) => b.timestampMs !== ts), next].sort(
+                            (a, b) => a.timestampMs - b.timestampMs,
+                        ),
+                    };
+                }),
+
+            removeBookmark: (id) =>
+                set((s) => ({
+                    bookmarks: s.bookmarks.filter((b) => b.id !== id),
+                })),
 
             enterReplay: async (options) => {
                 const state = get();
@@ -593,12 +622,14 @@ export const useReplayStore = create<ReplayStoreState>()(
                 venue: state.venue,
                 attemptNumber: state.attemptNumber,
                 sessionId: state.sessionId,
+                bookmarks: state.bookmarks,
             }),
             onRehydrateStorage: () => (state) => {
                 if (state) {
                     // Always restore PAUSED on page reload so user inspects exact moment before resuming
                     state.isPlaying = false;
                     state.pickStartBarMode = false;
+                    if (!Array.isArray(state.bookmarks)) state.bookmarks = [];
                 }
             },
         },
