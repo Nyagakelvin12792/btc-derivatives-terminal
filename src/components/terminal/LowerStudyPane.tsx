@@ -194,7 +194,7 @@ export interface LowerStudyPaneProps {
     venueLabel?: string;
     priceAtTimeSec?: (timeSec: number) => number | null;
     flowPrices?: ReadonlyArray<{ time:number;close:number }>;
-    priceBars?: ReadonlyArray<{ time: number; close: number }>;
+    priceBars?: ReadonlyArray<{ time: number; close: number; open: number; high: number; low: number }>;
     onZoomToTimeWindow?: (fromSec: number, toSec: number) => void;
     replayCursorMs?: number | null;
 }

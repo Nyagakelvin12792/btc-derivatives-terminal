@@ -460,6 +460,7 @@ export default function LiquidityHeatmapOverlay({
         context.globalCompositeOperation = 'source-over';
         const opacityScale = Math.max(0.15, Math.min(1, opacity)) / 0.65;
 
+        const ramp = ['31,52,122','35,87,173','31,150,198','32,186,190','244,201,71','250,126,44','255,64,43'];
         for (const cell of cells) {
             const alpha = Math.min(0.92, (0.1 + Math.pow(cell.intensity, 1.2) * 0.68) * opacityScale);
 
@@ -475,6 +476,9 @@ export default function LiquidityHeatmapOverlay({
                         ? `rgba(249, 115, 22, ${alpha})`
                         : `rgba(217, 119, 6, ${alpha * 0.85})`;
                 }
+            } else if (colorTheme === 'THERMAL') {
+                const index = Math.min(ramp.length-1, Math.floor(cell.intensity*ramp.length));
+                context.fillStyle = 'rgba('+ramp[index]+','+alpha+')';
             } else if (colorTheme === 'GRAYSCALE') {
                 const lum = Math.round(110 + cell.intensity * 130);
                 context.fillStyle = `rgba(${lum}, ${lum + 4}, ${lum + 10}, ${alpha})`;
@@ -508,7 +512,7 @@ export default function LiquidityHeatmapOverlay({
     return (
         <div
             ref={rootRef}
-            className="pointer-events-none absolute inset-0 z-[12] overflow-hidden"
+            className="pointer-events-none absolute inset-0 overflow-hidden"
             data-testid="liquidity-heatmap"
             data-state={status}
             data-frame-count={frameCount}
@@ -517,11 +521,11 @@ export default function LiquidityHeatmapOverlay({
             data-color-theme={colorTheme}
             aria-label={`Liquidity surface ${status.toLowerCase()}, ${frameCount} retained frames, ${densityMode.toLowerCase()} density`}
         >
-            <canvas ref={canvasRef} className="absolute inset-0 size-full" aria-hidden="true" />
+            <canvas ref={canvasRef} className="absolute inset-0 z-[12] size-full" aria-hidden="true" />
 
             <div
                 data-testid="liquidity-dollar-legend"
-                className="pointer-events-auto absolute right-[88px] top-2 z-20 flex flex-col items-end gap-1 select-none"
+                className="pointer-events-auto absolute right-[88px] top-2 z-[38] flex flex-col items-end gap-1 select-none"
             >
                 <div className="flex items-center gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/92 px-2 py-1 text-[11px] text-[var(--text-primary)] shadow-md backdrop-blur-md">
                     <span className="font-medium text-[var(--text-secondary)]">Resting L2</span>
@@ -533,6 +537,10 @@ export default function LiquidityHeatmapOverlay({
                             <span className="inline-flex items-center gap-1">
                                 <span className="h-2 w-2 rounded-xs bg-[#F97316]" />Ask
                             </span>
+                        </span>
+                    ) : colorTheme === 'THERMAL' ? (
+                        <span className="text-[10px] flex items-center gap-1">Low
+                            <span className="h-2 w-14 rounded-xs" style={{background:'linear-gradient(90deg,#1f347a,#1f96c6,#20babe,#f4c947,#ff402b)'}}/>High
                         </span>
                     ) : (
                         <span className="inline-flex items-center gap-1 font-mono text-[10px]">
@@ -560,7 +568,7 @@ export default function LiquidityHeatmapOverlay({
                 {settingsOpen && onUpdateSettings && (
                     <div
                         data-testid="liquidity-settings-popover"
-                        className="w-64 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)]/96 p-2.5 text-[12px] text-[var(--text-primary)] shadow-2xl space-y-2"
+                        className="w-64 max-h-[min(310px,34dvh)] overflow-y-auto rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)]/96 p-2.5 text-[12px] text-[var(--text-primary)] shadow-2xl space-y-2"
                     >
                         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-1">
                             <span className="font-semibold text-[11px] uppercase tracking-wide text-[var(--text-secondary)]">
@@ -630,6 +638,7 @@ export default function LiquidityHeatmapOverlay({
                                 onChange={(e) => onUpdateSettings({ colorTheme: e.target.value as LiquidityColorTheme })}
                                 className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[11px]"
                             >
+                                <option value="THERMAL">Thermal depth</option>
                                 <option value="BID_ASK_SEMANTIC">Bid / Ask</option>
                                 <option value="GRAPHITE_AMBER">Graphite / Amber</option>
                                 <option value="GRAYSCALE">Grayscale</option>

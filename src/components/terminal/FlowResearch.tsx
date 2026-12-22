@@ -52,6 +52,7 @@ const phases: Phase[] = [
 ];
 const blank: Trade[] = [];
 type Props = {
+    flow?: import('./FlowLayers').FlowControls;
     inspectPrint: { time: number } | null;
     candlesLive: boolean;
     live: boolean;
@@ -637,8 +638,11 @@ export default function FlowResearch(p: Props) {
         [useTdi, enableTdi] = useState<boolean>(() => read(key + 'tdi', false));
     const [toast, announce] = useState<EventRow | null>(null),
         [error, fail] = useState(false);
-    const [bubbles, overlay] = useState(false),
-        [side, filter] = useState('Both'),
+    const [localBubbles, setLocalBubbles] = useState(false);
+    const bubbles = p.flow?.bubbles ?? localBubbles, overlay = p.flow?.setBubbles ?? setLocalBubbles;
+    const minUsd = p.flow?.minUsd ?? 0;
+    const liquidations = p.flow?.liquidations ?? [];
+    const [side, filter] = useState('Both'),
         [percent, cut] = useState(95),
         [span, period] = useState(60),
         [ms, bucket] = useState(1000),
@@ -678,8 +682,8 @@ export default function FlowResearch(p: Props) {
         );
         const sorted = list.map((x) => x.usd).sort((a, b) => a - b);
         const min = sorted[Math.floor((sorted.length * percent) / 100)] ?? 0;
-        return list.filter((x) => x.usd >= min && (side === 'Both' || side === x.side)).reverse();
-    }, [stats.rows, span, ms, percent, side, p.now, bubbles, open, tab, p.live]);
+        return list.filter((x) => x.usd >= Math.max(min,minUsd) && (side === 'Both' || side === x.side)).reverse();
+    }, [stats.rows, span, ms, percent, minUsd, side, p.now, bubbles, open, tab, p.live]);
     useEffect(() => {
         if (p.inspectPrint) {
             select('Footprint');
@@ -879,7 +883,7 @@ export default function FlowResearch(p: Props) {
     }, [p.live]);
     const layer = useRef<HTMLDivElement>(null);
     useEffect(() => {
-        if (!p.live || (!bubbles && !events.length)) return;
+        if (!p.live || (!bubbles && !events.length && !liquidations.length)) return;
         let id = 0;
         const draw = () => {
             if (layer.current)
@@ -895,7 +899,7 @@ export default function FlowResearch(p: Props) {
         };
         draw();
         return () => cancelAnimationFrame(id);
-    }, [p.live, bubbles, events.length]);
+    }, [p.live, bubbles, events.length, liquidations.length]);
     const barTime = (at: number) => Math.floor(at / (1000 * p.step)) * p.step;
     const markers = events
         .slice(0, 100)
@@ -913,6 +917,15 @@ export default function FlowResearch(p: Props) {
                 className="col-start-1 row-span-full relative z-20 pointer-events-none overflow-hidden"
                 data-flow-research=""
             >
+                {p.live && liquidations.slice(0,100).map(row => {
+                    const size = Math.min(32, 7 + Math.sqrt(row.usd/4000));
+                    return <button type="button" key={row.id} data-point={row.at/1000} data-price={row.price}
+                        title={time(row.at)+' · '+row.side+' liquidation · '+money(row.usd)}
+                        data-testid="liquidation-marker" className="pointer-events-auto absolute left-0 top-0 z-10"
+                        onClick={()=>{select('Tape');toggle(true);}}
+                        style={{width:size,height:size,clipPath:'polygon(50% 0,100% 50%,50% 100%,0 50%)',
+                            background:row.side==='Long'?'#ffb64b':'#ae85ff'}}/>;
+                })}
                 {ready &&
                     bubbles &&
                     groups.slice(0, 60).map((g) => {
@@ -920,7 +933,8 @@ export default function FlowResearch(p: Props) {
                         return (
                             <button
                                 key={g.time + g.side}
-                                data-point={barTime(g.time)}
+                                data-point={g.time / 1000}
+                                data-testid="big-trade"
                                 data-price={g.price}
                                 title={time(g.time) + ' ' + g.side + ' ' + money(g.usd)}
                                 className="pointer-events-auto absolute left-0 top-0 rounded-full border"
@@ -1065,6 +1079,16 @@ export default function FlowResearch(p: Props) {
                             {tab === 'Depth' && <Depth p={p} history={history} />}
                             {tab === 'Tape' && (
                                 <div className="space-y-2">
+                                    {p.flow && <label className="flex items-center justify-between">Big trade minimum USD
+                                        <input type="number" min="0" step="10000" className={input+' w-28'} value={minUsd}
+                                            onChange={e=>p.flow?.setMinUsd(Math.max(0,Number(e.target.value)))}/>
+                                    </label>}
+                                    {liquidations.length>0 && <div className="max-h-32 overflow-auto">
+                                        <strong>Sampled liquidations · UTC</strong>
+                                        {liquidations.map(r=><div key={r.id} className="flex justify-between font-mono">
+                                            <span>{time(r.at).slice(-8)}</span><span style={{color:r.side==='Long'?'#ffb64b':'#ae85ff'}}>{r.side}</span>
+                                            <span>{r.price.toFixed(1)}</span><span>{money(r.usd)}</span></div>)}
+                                    </div>}
                                     <div className="flex flex-wrap gap-2">
                                         <button
                                             aria-pressed={bubbles}

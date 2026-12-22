@@ -67,6 +67,7 @@ const TradingSessionsOverlay = forwardRef<
     visible = true,
   } = props;
 
+  const [expanded, setExpanded] = React.useState<boolean | undefined>();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const latestPropsRef = useRef(props);
 
@@ -390,13 +391,14 @@ const TradingSessionsOverlay = forwardRef<
 
       {showDashboard && luxResult && luxSettings && (
         <div
-          data-testid="lux-sessions-dashboard"
+          data-testid="lux-sessions-dashboard" data-expanded={expanded}
           className={`pointer-events-auto absolute ${posClass} z-[21] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/86 px-2.5 py-1.5 text-[10px] shadow-md backdrop-blur-md select-none`}
         >
           <div className="mb-1 flex items-center justify-between gap-4 border-b border-[var(--border-subtle)]/70 pb-1">
-            <span className="font-mono text-[9.5px] font-semibold tracking-wider text-[var(--text-secondary)] uppercase">
-              Lux Sessions · {luxSettings.timezone}
-            </span>
+            <button type="button" aria-label="Expand or collapse sessions" className="font-mono text-[9.5px] font-semibold tracking-wider text-[var(--text-secondary)] uppercase"
+              onClick={()=>setExpanded(prev=>!(prev ?? window.matchMedia('(min-width: 768px)').matches))}>
+              Lux Sessions · {luxSettings.timezone} ⌄
+            </button>
             {onOpenSettings && (
               <button
                 type="button"

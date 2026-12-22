@@ -63,7 +63,44 @@ export interface ProjectedTradeVpLayout {
     totalNotionalUsd: number;
 }
 
+export function footprintDensity(width: number): FootprintZoomLevel {
+    return width >= 72 ? 'DETAILED' : width >= 28 ? 'COMPACT' : 'OVERVIEW';
+}
+
+// Group by actual price increments when the vertical scale is compressed.
+// Recalculate the displayed POC and keep every executed BTC on its original side.
+function displayRows(cells: ProjectedCandleFootprintCell[], stepPx: number) {
+    if (stepPx >= 13 || !(stepPx > 0) || !cells.length) return cells;
+    const count = Math.ceil(13 / stepPx);
+    const increment = (cells[0].priceHigh - cells[0].priceLow) * count;
+    if (!(increment > 0)) return cells;
+    const groups = new Map<number, ProjectedCandleFootprintCell>();
+    let max = 0;
+    for (const c of cells) {
+        const low = Math.floor(c.priceMid / increment) * increment;
+        let r = groups.get(low);
+        if (!r) {
+            const priceMid = low + increment/2;
+            const yMid = c.yMid - (priceMid-c.priceMid)*stepPx*count/increment;
+            r = {...c, priceLow:low, priceHigh:low+increment, priceMid, yMid,
+                yTop:yMid-stepPx*count/2, yBottom:yMid+stepPx*count/2,
+                buyImbalance:false, sellImbalance:false};
+            groups.set(low,r);
+        } else {
+            r.buyVolumeBtc+=c.buyVolumeBtc;
+            r.sellVolumeBtc+=c.sellVolumeBtc;
+            r.buyNotionalUsd+=c.buyNotionalUsd;
+            r.sellNotionalUsd+=c.sellNotionalUsd;
+            r.totalNotionalUsd+=c.totalNotionalUsd;
+            r.deltaNotionalUsd+=c.deltaNotionalUsd;
+        }
+        max = Math.max(max,r.totalNotionalUsd);
+    }
+    return [...groups.values()].map(c=>({...c,isPoc:c.totalNotionalUsd===max}));
+}
+
 export interface CandleFootprintProjectionOptions {
+    barSpacing?: number;
     width: number;
     height: number;
     timeframeSeconds: number;
@@ -96,14 +133,10 @@ export function projectFootprintBarsToChart(
             ? nextX - xCenter
             : prevX !== null && xCenter > prevX
                 ? xCenter - prevX
-                : 48;
+                : options.barSpacing ?? 48;
 
         const columnWidth = Math.max(18, Math.min(140, spacing * 0.88));
-        const maxCellVolumeBtc = Math.max(
-            ...fp.cells.map((c) => Math.max(c.buyVolumeBtc, c.sellVolumeBtc)),
-            0.0001,
-        );
-
+        let stepPx = 0;
         const projectedCells: ProjectedCandleFootprintCell[] = fp.cells.flatMap((cell) => {
             const yHigh = priceToY(cell.priceHigh);
             const yLow = priceToY(cell.priceLow);
@@ -112,6 +145,7 @@ export function projectFootprintBarsToChart(
 
             const rawTop = yHigh !== null ? Math.min(yHigh, yLow ?? yHigh) : yMid - 7;
             const rawBottom = yLow !== null ? Math.max(yLow, yHigh ?? yLow) : yMid + 7;
+            if (yHigh !== null && yLow !== null) stepPx = Math.abs(yHigh-yLow);
             const cellHeight = Math.max(8, Math.min(32, rawBottom - rawTop));
             const yTop = yMid - cellHeight / 2;
             const yBottom = yMid + cellHeight / 2;
@@ -143,6 +177,8 @@ export function projectFootprintBarsToChart(
         });
 
         if (!projectedCells.length) return [];
+        const cells = displayRows(projectedCells, stepPx);
+        const maxCellVolumeBtc = Math.max(0.0001,...cells.map(c=>Math.max(c.buyVolumeBtc,c.sellVolumeBtc)));
 
         return [{
             openTime: fp.openTime,
@@ -153,7 +189,7 @@ export function projectFootprintBarsToChart(
             totalNotionalUsd: fp.totalNotionalUsd,
             pocPrice: fp.pocPrice,
             maxCellVolumeBtc,
-            cells: projectedCells,
+            cells,
         }];
     });
 }
@@ -240,6 +276,8 @@ function formatUsdCompact(val: number): string {
 }
 
 export interface CandleFootprintCanvasOverlayProps {
+    segmented?: boolean;
+    replay?: boolean;
     projectedBars: ProjectedCandleFootprintBar[];
     projectedTradeVp: ProjectedTradeVpLayout | null;
     showFootprint: boolean;
@@ -255,7 +293,7 @@ export interface CandleFootprintCanvasOverlayProps {
 }
 
 export default function CandleFootprintCanvasOverlay({
-    projectedBars,
+    projectedBars, segmented, replay,
     projectedTradeVp,
     showFootprint,
     showTradeVp,
@@ -378,13 +416,8 @@ export default function CandleFootprintCanvasOverlay({
                 const xRight = bar.xCenter + halfW;
 
                 // Determine semantic zoom for this bar width
-                const effectiveZoom: FootprintZoomLevel = zoomMode !== 'AUTO'
-                    ? zoomMode
-                    : bar.columnWidth >= 52
-                        ? 'DETAILED'
-                        : bar.columnWidth >= 26
-                            ? 'COMPACT'
-                            : 'OVERVIEW';
+                const effectiveZoom = zoomMode === 'AUTO' ? footprintDensity(bar.columnWidth) : zoomMode;
+                if (zoomMode === 'AUTO' && effectiveZoom === 'OVERVIEW') continue;
 
                 // Find top and bottom of the bar cluster
                 const minY = Math.min(...bar.cells.map((c) => c.yTop));
@@ -429,20 +462,20 @@ export default function CandleFootprintCanvasOverlay({
                     }
 
                     // Numbers inside each price cell (Sell x Buy)
-                    if (effectiveZoom === 'DETAILED' && cellH >= 8) {
-                        ctx.font = `${cell.isPoc || cell.buyImbalance || cell.sellImbalance ? 'bold ' : ''}8px ui-monospace, monospace`;
+                    if (effectiveZoom === 'DETAILED' && cellH >= 8 && bar.columnWidth >= 65) {
+                        ctx.font = `${cell.isPoc || cell.buyImbalance || cell.sellImbalance ? 'bold ' : ''}11px ui-monospace, monospace`;
                         ctx.textBaseline = 'middle';
 
                         // Sell volume on left of center spine
                         ctx.fillStyle = cell.sellImbalance ? '#FF8A80' : '#F4B4BE';
                         ctx.textAlign = 'right';
-                        ctx.fillText(formatVol(cell.sellVolumeBtc), bar.xCenter - 3, cell.yMid);
+                        ctx.fillText(formatVol(cell.sellVolumeBtc), bar.xCenter - 4, cell.yMid, halfW - 5);
 
                         // Buy volume on right of center spine
                         ctx.fillStyle = cell.buyImbalance ? '#69F0AE' : '#A7F3D0';
                         ctx.textAlign = 'left';
-                        ctx.fillText(formatVol(cell.buyVolumeBtc), bar.xCenter + 3, cell.yMid);
-                    } else if (effectiveZoom === 'COMPACT' && cellH >= 7) {
+                        ctx.fillText(formatVol(cell.buyVolumeBtc), bar.xCenter + 4, cell.yMid, halfW - 5);
+                    } else if (effectiveZoom === 'COMPACT' && cellH >= 7 && bar.columnWidth >= 41) {
                         // Compact mode: show net cell delta or POC marker
                         ctx.font = 'bold 7px ui-monospace, monospace';
                         ctx.textBaseline = 'middle';
@@ -463,6 +496,7 @@ export default function CandleFootprintCanvasOverlay({
                 ctx.textBaseline = 'middle';
                 const deltaText = `Δ ${formatUsdCompact(bar.deltaNotionalUsd)}`;
                 const textW = Math.max(36, ctx.measureText(deltaText).width + 8);
+                if (textW > bar.columnWidth + 2) continue;
                 ctx.fillStyle = 'rgba(12, 17, 24, 0.92)';
                 ctx.fillRect(bar.xCenter - textW / 2, deltaY - 6, textW, 12);
                 ctx.strokeStyle = bar.deltaNotionalUsd >= 0 ? 'rgba(44, 199, 160, 0.45)' : 'rgba(224, 99, 121, 0.45)';
@@ -485,6 +519,7 @@ export default function CandleFootprintCanvasOverlay({
             data-testid="candle-footprint-canvas-overlay"
             data-footprint-bars={projectedBars.length}
             data-trade-vp-rows={projectedTradeVp?.rows.length ?? 0}
+            data-density={projectedBars.length ? footprintDensity(projectedBars[0].columnWidth) : 'EMPTY'}
             data-zoom-mode={zoomMode}
             data-trade-vp-placement={tradeVpPlacement}
             data-overlay-opacity={overlayOpacity}
@@ -499,12 +534,17 @@ export default function CandleFootprintCanvasOverlay({
             >
                 {showFootprint && (
                     <>
-                        <span className="text-[#39A9F5]">FOOTPRINT ON-CHART</span>
+                        <span className="text-[#39A9F5]">
+                            {projectedBars.length && zoomMode==='AUTO' && footprintDensity(projectedBars[0].columnWidth)==='OVERVIEW'
+                                ? 'Zoom for footprint' : 'Bid × Ask · BTC'}
+                        </span>
+                        {segmented && <span className="text-amber-300" title="Only the last continuous segment in each candle is drawn">Gaps · partial</span>}
+                        {replay && <span>Replay · up to 10k trades</span>}
                         <span className="opacity-60">·</span>
                         <span>
                             {projectedBars.length > 0
                                 ? `${projectedBars.length} BAR${projectedBars.length === 1 ? '' : 'S'}`
-                                : 'CAPTURE WARMING UP'}
+                                : 'NO TRADES IN VIEW'}
                         </span>
                         {onCycleZoomMode && (
                             <>

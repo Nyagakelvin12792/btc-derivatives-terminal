@@ -49,7 +49,6 @@ import {
     X,
 } from 'lucide-react';
 import {
-    BrandBtcMark,
     CandlesTabIcon,
     IndicatorsFxIcon,
     JevReticleIcon,
@@ -118,6 +117,10 @@ import { useBinanceLiquidityHeatmap } from '../../lib/binance/use-liquidity-heat
 import { useBinanceAggregateTradeCapture } from '../../lib/orderflow/use-aggregate-trade-capture';
 import { useNetDrift } from '../../lib/options/use-net-drift';
 import { getVenueShortLabel, type BinanceInterval, type MarketVenue } from '../../lib/binance/types';
+import { replayFootprint } from '../../lib/orderflow/replay-footprint';
+import { DeskNav, MarketInsights } from './InstitutionalDesk';
+import './institutional.css';
+import { FlowLayers, useFlowLayers } from './FlowLayers';
 import MarketStructureChart from './MarketStructureChart';
 import type { ChartTimeframe, ChartTool } from './types';
 import RiskTerminal, {
@@ -186,6 +189,12 @@ export const DRAWING_TOOLS: Array<{ id: ChartTool; label: string; icon: React.El
     { id: 'short-position', label: 'Short position', icon: TvShortPosIcon, tone: 'short' },
     { id: 'text', label: 'Text note', icon: TvTextIcon },
 ];
+
+function subscribeWideDesk(callback: () => void) {
+    const media = window.matchMedia('(min-width: 1280px)');
+    media.addEventListener('change',callback);
+    return () => media.removeEventListener('change',callback);
+}
 
 function subscribeDesktop(callback: () => void) {
     const media = window.matchMedia('(min-width: 768px)');
@@ -270,6 +279,10 @@ const UtcClock = React.memo(function UtcClock() {
 });
 
 export default function MarketTerminal({ data, isError, trueFlowSnapshot }: MarketTerminalProps) {
+    const [deskOpen,setDeskOpen] = useState<boolean | null>(null);
+    const [shelfHost, setShelfHost] = useState<HTMLDivElement|null>(null);
+    const [zoomHost, setZoomHost] = useState<HTMLDivElement|null>(null);
+    const [indicatorsOpen, setIndicatorsOpen] = useState(false);
     const queryClient = useQueryClient();
     const [paletteOpen, setPaletteOpen] = useState(false);
     const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
@@ -608,6 +621,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
             document.documentElement.dataset.density = densityMode;
         }
     }, [theme, densityMode]);
+    const flow = useFlowLayers(dataMode === 'LIVE' && !replayActive, marketVenue === 'BINANCE_PERP');
     const marketFeed = useBinanceMarketFeed(BINANCE_INTERVALS[timeframe], dataMode === 'LIVE' && !replayActive, marketVenue);
     const venueQuote = useVenueLastPrice(marketVenue, dataMode === 'LIVE' && !replayActive);
     const liquidityFeed = useBinanceLiquidityHeatmap(dataMode === 'LIVE', {
@@ -868,7 +882,10 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
 
     const exactFlow=selectedExpiryFilter&&!DERIBIT_DTE_FILTERS.includes(selectedExpiryFilter as DeribitDteFilter)?selectedExpiryFilter:null;
     const netDrift = useNetDrift(dteFilter, dataMode === 'LIVE'&&!replayActive,exactFlow);
-    const activeTrueFlow = trueFlowSnapshot
+    const replayFlow = useMemo(() => replayActive && replayPrecisionMode === 'TRADE' && chartLayers.footprint
+        ? replayFootprint(replayTrades, replayCursorMs, marketVenue, BINANCE_INTERVALS[timeframe])
+        : null, [chartLayers.footprint, replayActive, replayPrecisionMode, replayTrades, replayCursorMs, marketVenue, timeframe]);
+    const activeTrueFlow = replayActive ? null : trueFlowSnapshot
         ?? (dataMode === 'LIVE' && aggregateTradeFeed.capability === 'ENABLED'
             ? aggregateTradeFeed.trueFlow
             : null);
@@ -1197,6 +1214,15 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         ];
     }, [activeTrueFlow, aggregateTradeFeed.capability, aggregateTradeFeed.coverage, aggregateTradeFeed.error, aggregateTradeFeed.stats.acceptedCount, data.dataMode, data.timestamp, dataMode, isError, liquidityFeed.coverage.endedAt, liquidityFeed.coverage.startedAt, liquidityFeed.sequence.gapCount, liquidityFeed.sequence.lastEventTime, liquidityFeed.sequence.state, marketFeed.gapCount, marketFeed.lastEventAt, marketFeed.latencyMs, marketFeed.state, marketVenue, timeframe]);
 
+    const wideDesk = useSyncExternalStore(subscribeWideDesk, () => window.matchMedia('(min-width: 1280px)').matches, () => false);
+    const showInsights = (deskOpen ?? wideDesk) && topWorkspace === 'CHART' && !focusMode
+        && !riskDrawerOpen && !jevDrawerOpen && !orderTicketOpen && !diagnosticsOpen && !tipsOpen
+        && rightSidebarPanel === 'NONE';
+    const openFlow = () => {
+        setTopWorkspace('CHART');
+        setDeskOpen(false);
+        setRightSidebarPanel(rightSidebarPanel === 'ORDER_FLOW' ? 'NONE' : 'ORDER_FLOW');
+    };
     const activeWorkspaceLabel =
         topWorkspace === 'OPTIONS_3D'
             ? 'Options & 3D'
@@ -1208,12 +1234,24 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
 
     return (
         <Tooltip.Provider delayDuration={300}>
-            <div className="ux21-theme-shell relative h-dvh min-h-[620px] overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans">
+            <div className="v2-terminal ux21-theme-shell relative h-dvh min-h-[620px] overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans">
                 <div
                     data-testid="terminal-mainframe"
                     data-booted="true"
                     className="flex h-full w-full flex-col overflow-hidden font-sans"
                 >
+                {!focusMode && <DeskNav active={topWorkspace} go={setTopWorkspace}
+                    insights={showInsights} flow={rightSidebarPanel==='ORDER_FLOW' && topWorkspace==='CHART'}
+                    jev={jevDrawerOpen} onJev={()=>jevTriggerRef.current?.click()}
+                    commands={()=>setPaletteOpen(true)} onFlow={openFlow}
+                    onInsights={()=>{
+                        setTopWorkspace('CHART');
+                        if(!showInsights){
+                            setRightSidebarPanel('NONE');setJevDrawerOpen(false);setRiskDrawerOpen(false);
+                            setDiagnosticsOpen(false);setTipsOpen(false);setOrderTicketOpen(false);
+                        }
+                        setDeskOpen(!showInsights);
+                    }}/>}
                 {/* Clean Header Bar */}
                 <header
                     data-testid="terminal-header"
@@ -1221,9 +1259,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                 >
                     {/* Left: Brand + Venue + Live/Replay Price + Top-Toolbar OHLC */}
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
-                        <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--gold)]/15 text-[var(--gold)] border border-[var(--gold)]/35">
-                            <BrandBtcMark className="size-4" />
-                        </div>
+                        <div className="v2-brand"><i/><i/><i/><b>BEATCOIN</b></div>
                         <span className="hidden whitespace-nowrap text-[13px] font-bold tracking-tight sm:inline">BTCUSDT</span>
                         <div
                             className="inline-flex shrink-0 items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px] sm:text-[12px]"
@@ -1253,6 +1289,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                         <span className={cn('hidden whitespace-nowrap font-mono text-[12px] font-semibold tabular-nums sm:inline', changePct === undefined ? 'text-[var(--text-secondary)]' : changePct >= 0 ? 'text-[var(--bull)]' : 'text-[var(--bear)]')}>
                             {changePct === undefined ? '—' : `${changePct >= 0 ? '+' : ''}${changePct.toFixed(2)}%`}
                         </span>
+                        <span className="v2-mode">{replayActive?'Replay':dataMode==='LIVE'?marketFeed.state:'Demo'}</span>
                         <HeaderOhlcReadout />
                         <HeaderGammaRegimeBadge />
                     </div>
@@ -1640,6 +1677,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                     aria-label="Chart navigation and workspace actions"
                     data-testid="chart-upper-toolbar"
                 >
+                    <div className="v2-primary-row">
                     <div className="flex items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
                         {TIMEFRAMES.map((item) => (
                             <button
@@ -1662,15 +1700,15 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                     </div>
 
                     {/* Unified TradingView Indicators & 3-Tab Settings Launcher */}
-                    <Popover.Root>
+                    <Popover.Root open={indicatorsOpen} onOpenChange={setIndicatorsOpen}>
                         <Popover.Trigger asChild>
-                            <button type="button" className="flex h-7 shrink-0 items-center gap-1.5 rounded px-2 text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]">
+                            <button data-testid="indicator-launcher" type="button" className="flex h-7 shrink-0 items-center gap-1.5 rounded px-2 text-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]">
                                 <IndicatorsFxIcon className="size-3.5 text-[var(--accent)]" />Indicators
                             </button>
                         </Popover.Trigger>
                         <Popover.Portal>
-                            <Popover.Content sideOffset={6} className="z-50 w-72 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5 shadow-2xl space-y-1.5 text-xs">
-                                <div className="px-1.5 py-1 text-[10px] font-mono font-bold text-[var(--text-muted)] uppercase">TradingView Studies &amp; Settings</div>
+                            <Popover.Content sideOffset={6} className="z-50 w-[360px] max-w-[96vw] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2.5 shadow-2xl space-y-1.5 text-xs">
+                                <div ref={setShelfHost}/>
                                 {[
                                     { id: 'vp', label: 'Fixed Range Volume Profile', active: chartLayers.volumeProfile, onToggle: () => toggleChartLayer('volumeProfile'), settingsKey: 'VP' as const },
                                     { id: 'delta', label: 'Delta Profile (Side-by-Side / Free)', active: showDeltaProfile, onToggle: () => setShowDeltaProfile(!showDeltaProfile), settingsKey: 'DELTA' as const },
@@ -1789,6 +1827,13 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                         dtes={data.dtes ?? []}
                         keyContracts={data.keyContracts ?? []}
                     />
+                    </div>
+                    <div className="v2-flow-row"><FlowLayers flow={flow} footprint={!!chartLayers.footprint} depth={!!chartLayers.liquidityHeatmap}
+                        toggle={toggleChartLayer} zoomHost={setZoomHost}
+                        hasTrades={!!(replayFlow ?? activeTrueFlow)?.footprintBars.length}
+                        hasTape={flow.live && jevObservationFeed.connected && jevObservationFeed.coverage.sequenceState==='LIVE'}
+                        hasDepth={flow.live && liquidityFeed.connected && liquidityFeed.sequence.state==='LIVE'} /></div>
+
                 </div>
                 )}
 
@@ -1834,7 +1879,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                             />
                             <div className="flex-1 min-h-0 flex overflow-hidden">
                                 {/* Left Drawing Tools Rail + Main Chart Canvas */}
-                                <div className="flex-1 min-w-0 flex overflow-hidden">
+                                <div className="v2-chart flex-1 min-w-0 flex overflow-hidden">
                                     {/* Left Drawing Tools Rail */}
                                     <nav
                                         className="flex w-10 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] py-2 md:w-11"
@@ -1998,6 +2043,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                     {/* Chart Surface */}
                                     <div className="relative min-w-0 flex-1">
                                         <MarketStructureChart
+                                            replayFootprintSnapshot={replayFlow} flowControls={flow} shelfHost={shelfHost} closeShelf={() => setIndicatorsOpen(false)} zoomHost={zoomHost}
                                             data={effectiveOptionsData}
                                             marketFeed={marketFeed}
                                             liquidityFeed={liquidityFeed}
@@ -2066,6 +2112,12 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                     </div>
                                 </div>
 
+                                {showInsights && <MarketInsights data={effectiveOptionsData} metrics={metrics}
+                                    available={!isLiveOptionsUnavailable} mode={replayActive?'Replay':deribitState}
+                                    tape={flow.live && jevObservationFeed.connected && jevObservationFeed.coverage.sequenceState==='LIVE'
+                                        && jevObservationFeed.trades.at(-1)?.venue===marketVenue ? jevObservationFeed.trades : []}
+                                    liqs={flow.liquidations} close={()=>setDeskOpen(false)}
+                                    options={()=>setTopWorkspace('OPTIONS_3D')} openFlow={openFlow}/>}
                                 {/* Right Collapsible Risk & Position Sizing Drawer */}
                                 {riskDrawerOpen && (
                                     <>

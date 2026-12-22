@@ -12,6 +12,7 @@ export interface ExtraAvwapLegendItem {
   summary: string;
   onToggleVisible: () => void;
   onOpenSettings?: () => void;
+  onRemove?: () => void;
 }
 
 export interface ChartStudyLegendProps {
@@ -413,6 +414,8 @@ export function ChartStudyLegend({
                 selected={selectedRowId === rowId}
                 onSelectRow={() => toggleRowSelection(rowId)}
                 onToggleVisible={item.onToggleVisible}
+                extraButton={item.onRemove && <button type="button" title={'Remove '+item.name}
+                  onClick={item.onRemove} className="px-1 text-sm hover:text-red-400">×</button>}
                 onOpenSettings={item.onOpenSettings}
                 settingsTestId={`${rowId}-settings-trigger`}
               />

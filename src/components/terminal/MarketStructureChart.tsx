@@ -1,6 +1,9 @@
 'use client';
 import { syncCrosshair } from '../../lib/chart-coordination/sync-crosshair';
 import {matchesCandle} from '../../lib/orderflow/desk-metrics';
+import { createPortal } from 'react-dom';
+import { IndicatorShelf, studyNames, type StudyKey } from './IndicatorShelf';
+import type { FlowControls } from './FlowLayers';
 import FlowResearch from './FlowResearch';
 import {FlowDesk,useDesk} from './FlowDesk';
 import {PriorLabels} from './Momentum';
@@ -265,6 +268,11 @@ interface ProfileRange {
 }
 
 interface MarketStructureChartProps {
+    replayFootprintSnapshot?: TrueFlowSnapshotV1 | null;
+    flowControls?: FlowControls;
+    shelfHost?: HTMLElement | null;
+    closeShelf?: () => void;
+    zoomHost?: HTMLElement | null;
     data: TerrainDataContractV2;
     marketFeed: BinanceMarketFeed;
     liquidityFeed: BinanceLiquidityHeatmapFeed;
@@ -428,6 +436,7 @@ function levelStrike(value: unknown): number | undefined {
 }
 
 export default function MarketStructureChart({
+    shelfHost, closeShelf, zoomHost, flowControls, replayFootprintSnapshot,
     data,
     marketFeed,
     liquidityFeed,
@@ -997,16 +1006,27 @@ export default function MarketStructureChart({
         () => (replayActive ? ((replayBars ?? []) as unknown as DemoMarketBar[]) : allBars),
         [allBars, replayActive, replayBars],
     );
+    const footprintSnapshot = replayActive ? replayFootprintSnapshot : trueFlowSnapshot;
+    // Reproject after the chart commits its visible range, including when the
+    // lower pane owns the time axis or a saved layout changes the plot width.
+    useEffect(() => {
+        if (!chartLayers.footprint && !chartLayers.liquidityHeatmap) return;
+        const id = requestAnimationFrame(() => updateOverlayRef.current());
+        return () => cancelAnimationFrame(id);
+    }, [chartViewportVersion, chartLayers.footprint, chartLayers.liquidityHeatmap]);
     const chartFootprints=useMemo(()=>{
-        if(!chartLayers.footprint||!trueFlowSnapshot||trueFlowSnapshot.interval!==timeframe.toLowerCase())return [];
+        if(!chartLayers.footprint||!footprintSnapshot||footprintSnapshot.interval!==timeframe.toLowerCase())return [];
         const byTime=new Map(bars.map(b=>[Number(b.time),b]));
-        return trueFlowSnapshot.footprintBars.map(segment=>{
+        // Avoid painting two overlapping sets of numbers across a capture gap.
+        if (footprintSnapshot.coverage.venue !== marketVenue) return [];
+        const latest = new Map(footprintSnapshot.footprintBars.map(seg=>[seg.footprint.openTime,seg]));
+        return [...latest.values()].map(segment=>{
             const fp=segment.footprint;
             const candle=byTime.get(fp.openTime/1000);
             if(candle&&candle!==bars.at(-1)&&matchesCandle(fp.cells,candle))return segment;
             return {...segment,footprint:{...fp,cells:fp.cells.map(c=>({...c,buyImbalance:false,sellImbalance:false}))}};
         });
-    },[chartLayers.footprint,trueFlowSnapshot,bars,timeframe]);
+    },[chartLayers.footprint,footprintSnapshot,bars,timeframe,marketVenue]);
     const barTimes = useMemo(() => {
         const len = bars.length;
         const first = len > 0 ? Number(bars[0].time) : 0;
@@ -2493,6 +2513,50 @@ export default function MarketStructureChart({
         const {av,vp,dp,tp}=configFor(x);
         return {...x,...(x.kind==='cvd'?{}:x.kind==='delta'?{dp}:x.kind==='tpo'?{tp}:x.profile?{vp}:{av})};
     }
+    const onChart = extras.filter(x => x.venue === marketVenue && !x.deleted && x.kind !== 'cvd' && (x.tile ?? 1) === 1);
+    function addStudy(key: StudyKey) {
+        const source = key === 'tpo' ? bars : studyBars;
+        if (!source.length) return;
+        const visible = visibleTimeBounds ? source.filter(row =>
+            Number(row.time) >= visibleTimeBounds.fromSec && Number(row.time) <= visibleTimeBounds.toSec) : [];
+        const range = visible.length > 1 ? visible : source.slice(-100);
+        const n = extras.filter(x => x.venue === marketVenue && x.name?.startsWith(studyNames[key]+' #')).length;
+        const palette = ['#26d5c1','#ffb35b','#ab94ff','#59baff','#fa819c','#b4e068'];
+        const profile = key !== 'vw' && key !== 'av';
+        // A new fixed-range profile starts in its own part of the viewport.
+        const span = Math.max(1, Math.ceil(range.length / 3));
+        const stop = profile ? Math.max(0, range.length - 1 - (n % 3) * span) : range.length - 1;
+        const start = profile ? Math.max(0, stop - span + 1) : Math.floor(stop * (n % 6) / 7);
+        const item = freezeStudy({
+            id: crypto.randomUUID(), name: studyNames[key]+' #'+(n+1), venue: marketVenue,
+            time: Number(range[start].time), end: profile ? Number(range[stop].time) : undefined,
+            profile, kind: key === 'delta' || key === 'tpo' ? key : undefined,
+            bands: key === 'av', hidden: false, color: palette[onChart.length % palette.length],
+        });
+        if (item.vp) item.vp = {...item.vp, showPriceLabels:false};
+        editExtras([...extras, item]);
+    }
+    const studyShelf = shelfHost && createPortal(<IndicatorShelf
+        ready={anchorsReady && studyBars.length > 0}
+        rows={onChart.map(x => ({ ...x, name:x.name || (x.profile ? 'Profile' : 'VWAP'),
+            color: x.profile ? x.vp?.pocColor ?? x.color ?? '#9d8df8' : configFor(x).av.lineColor }))}
+        add={addStudy}
+        act={(id,action)=>{
+            const item = onChart.find(x=>x.id === id);
+            if (!item) return;
+            if (action === 'toggle') return updateExtra(id,{hidden:!item.hidden});
+            if (action === 'copy') {
+                const copy = cloneStudyForDuplicate(freezeStudy(item),crypto.randomUUID(),
+                    {group:undefined,name:(item.name || 'Study')+' copy '+(extras.length+1)});
+                return editExtras([...extras,copy]);
+            }
+            if (item.locked) return;
+            if (action === 'remove') return updateExtra(id,{deleted:true,watch:false});
+            closeShelf?.();
+            if (action === 'settings') editStudy(id);
+            else setPickAnchor(action === 'end' ? 'end:'+id : id);
+        }}
+    />,shelfHost);
     function pasteStudies(tile:number){
                             const groups=new Map<string,string>();
                             const pasted=clipboard.map(x=>{
@@ -2643,6 +2707,7 @@ export default function MarketStructureChart({
                     }
                     ctx.stroke();
                 }
+                if (x.vp && !x.vp.showPriceLabels) continue;
                 const labels:[string,number][]=[['VAH',levels.vah],['POC',levels.poc],['VAL',levels.val]];
                 if(x.kind==='delta'&&dominant)labels.push(['Δ POC',dominant.price]);
                 for(const [label,value] of labels){
@@ -3117,8 +3182,10 @@ export default function MarketStructureChart({
                         minPersistenceFrames: liquidityHeatmapSettings.minPersistenceFrames,
                     })
                     : [],
-                footprintBars: chartLayers.footprint && trueFlowSnapshot
+                footprintBars: chartLayers.footprint && chartFootprints.length
                     ? projectFootprintBarsToChart(chartFootprints, {
+                        barSpacing: Math.abs(Number(chart.timeScale().logicalToCoordinate(1 as never)) -
+                            Number(chart.timeScale().logicalToCoordinate(0 as never))) || chart.timeScale().options().barSpacing,
                         width: hostWidth,
                         height: hostHeight,
                         timeframeSeconds: TIMEFRAME_SECONDS[timeframe],
@@ -4773,7 +4840,7 @@ export default function MarketStructureChart({
         return [...studyBars.map(b=>({time:Number(b.time)+3600,close:b.close,step:3600})).filter(b=>b.time<cutoff),...flowPrices];
     },[flowPrices,driftHistory.days,studyBars,dataMode,replayActive,observationAsOfMs]);
     const priceOverlayBars = useMemo(
-        () => bars.map((b) => ({ time: Number(b.time), close: b.close })),
+        () => bars.map((b) => ({ time: Number(b.time), open: b.open, high: b.high, low: b.low, close: b.close })),
         [bars],
     );
 
@@ -4836,6 +4903,20 @@ export default function MarketStructureChart({
     },[timeframe]);
     return (
         <FlowDesk.Provider value={{...driftHistory,levels:amtInputLevels,draw:flowPaint,move:moveFlow}}>
+        {studyShelf}
+        {zoomHost && chartLayers.footprint && createPortal(<>
+            <button type="button" data-testid="zoom-footprint" title="Zoom to bid × ask volume at the latest captured candle" onClick={()=>{
+                const chart=priceChartRef.current;
+                if (!chart || !bars.length) return;
+                const time=chartFootprints.at(-1)?.footprint.openTime;
+                const last=bars.findLastIndex(b=>Number(b.time)*1000===time);
+                const to=(last < 0 ? bars.length-1 : last)+1;
+                userInteractedScaleRef.current=true;
+                chart.timeScale().setVisibleLogicalRange({from:to-Math.max(1.5,(readChartPlotWidth(chart) ?? 660)/112-1),to});
+                setOnChartFootprintZoom('AUTO');
+            }}>Bid × Ask</button>
+            <button type="button" onClick={()=>{priceChartRef.current?.timeScale().fitContent();setOnChartFootprintZoom('AUTO');}}>Fit</button>
+        </>,zoomHost)}
         <div ref={workspaceContainerRef} className="flex h-full min-h-0 flex-col bg-[#080d14]">
             <div
                 className="relative flex min-h-[180px] flex-1 overflow-hidden"
@@ -5234,15 +5315,16 @@ export default function MarketStructureChart({
                                 : `Watching ${aoiFlow.monitoredLevels.length} AOIs`
                     }
                     extraAvwapItems={extras
-                        .filter((x) => !x.deleted && !x.profile && !x.kind && x.venue === marketVenue)
+                        .filter((x) => !x.deleted && x.kind !== "cvd" && x.venue === marketVenue && (x.tile??1)===1)
                         .map((x) => ({
                             id: x.id,
-                            name: x.name || 'Extra AVWAP',
+                            name: x.name || (x.profile ? 'Profile' : 'Extra AVWAP'),
                             visible: !x.hidden,
-                            color: configFor(x).av.lineColor || '#38BDF8',
+                            color: (x.profile ? x.vp?.pocColor ?? x.color : configFor(x).av.lineColor) || '#38BDF8',
                             summary: new Date(x.time * 1000).toISOString().slice(5, 16).replace('T', ' '),
                             onToggleVisible: () => updateExtra(x.id, { hidden: !x.hidden }),
                             onOpenSettings: () => editStudy(x.id),
+                            onRemove: x.locked ? undefined : () => updateExtra(x.id,{deleted:true,watch:false}),
                         }))}
                     onRequestVpFit={handleFitVpToVisibleViewport}
                     onRequestDeltaFit={handleFitDeltaToVisibleViewport}
@@ -5361,6 +5443,8 @@ export default function MarketStructureChart({
                 {!hideChartTools && !ivWallsOnlyMode && chartLayers.footprint && (
                     <CandleFootprintCanvasOverlay
                         projectedBars={overlayLayout.footprintBars}
+                        segmented={!!footprintSnapshot?.coverage.gapCount}
+                        replay={replayActive}
                         projectedTradeVp={null}
                         showFootprint={Boolean(chartLayers.footprint)}
                         showTradeVp={false}
@@ -6511,6 +6595,7 @@ export default function MarketStructureChart({
                     className="pointer-events-none col-start-3 row-span-full border-l border-[var(--border-subtle)] bg-[var(--bg-surface)]/95"
                 />
                 <FlowResearch
+                    flow={flowControls}
                     externalOpen={rightSidebarPanel === 'ORDER_FLOW'}
                     onOpenChange={(next) => setRightSidebarPanel(next ? 'ORDER_FLOW' : 'NONE')}
                     sidebarWidth={sidePaneWidths.analyticalSidebar}
@@ -6537,7 +6622,7 @@ export default function MarketStructureChart({
                     toggle={toggleChartLayer}
                     host={() => chartHostRef.current}
                     price={(y) => priceSeriesRef.current?.coordinateToPrice(y) ?? null}
-                    xy={(t, p) => [t ? priceChartRef.current?.timeScale().timeToCoordinate(t as DemoMarketBar['time']) ?? null : null, priceSeriesRef.current?.priceToCoordinate(p) ?? null]}
+                    xy={(t, p) => [t ? sharedTimeToX(t) : null, priceSeriesRef.current?.priceToCoordinate(p) ?? null]}
                     go={(t) => { const i = bars.findIndex((b) => Number(b.time) === t); if (i >= 0) priceChartRef.current?.timeScale().setVisibleLogicalRange({ from: i - 30, to: i + 15 }); else setDrawingStatus('Candle outside loaded range'); }}
                 />
                 <button

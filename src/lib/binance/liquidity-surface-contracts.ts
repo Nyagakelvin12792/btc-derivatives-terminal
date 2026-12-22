@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const LiquidityDensityModeSchema = z.enum(['FOCUSED', 'FULL']);
 export type LiquidityDensityMode = z.infer<typeof LiquidityDensityModeSchema>;
 
-export const LiquidityColorThemeSchema = z.enum(['BID_ASK_SEMANTIC', 'GRAPHITE_AMBER', 'GRAYSCALE']);
+export const LiquidityColorThemeSchema = z.enum(['BID_ASK_SEMANTIC', 'GRAPHITE_AMBER', 'GRAYSCALE', 'THERMAL']);
 export type LiquidityColorTheme = z.infer<typeof LiquidityColorThemeSchema>;
 
 export const LiquiditySurfaceLevelSchema = z.object({
