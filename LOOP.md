@@ -7,7 +7,7 @@ Build a clean BTC chart and a decision-support system where JEV combines price, 
 ## 2. Definition of done
 
 - [ ] Every task below has a matching PASS entry in PROGRESS.md with reproducible evidence. Every required review has a recorded decision. No unresolved blockers, regressions or missing acceptance results remain.
-- [ ] D.1 passes desktop and mobile layout, accessibility, interaction and saved-workspace checks. Controls never obscure prices, candles or regime information when panels are closed.
+- [x] D.1 passes desktop and mobile layout, accessibility, interaction and saved-workspace checks. Controls never obscure prices, candles or regime information when panels are closed.
 - [ ] D.2 reproduces independently checked strike rankings, exposures, migration explanations and original wall positions for every supported scope.
 - [ ] E replays recorded inputs without future information, reconciles simulated trades after costs and reports coverage and uncertainty.
 - [ ] F produces the expected market context, state, missing evidence, invalidation and next action for all recorded and controlled scenarios.
@@ -112,7 +112,7 @@ For G.01–G.10 create a reproducible experiment, baseline, versioned feature de
 - [x] I.01 Track expectancy, profit factor, maximum drawdown, MAE, MFE, false positives, Brier score, sample size and prediction uncertainty. Check independent calculations on known wins, losses, zero-loss cases, unresolved events and missing data.
 - [x] I.02 Compare strategies and baselines by regime, period, direction, expiry and timeframe. Check costs, coverage, data drift and deterioration alerts against controlled degradation. Show insufficient evidence where applicable.
 - [x] I.03 Disable unreliable model outputs and fall back to deterministic evidence or No Trade. Check stale feeds, broken artifacts, calibration failure, rollback and recovery. Require fresh validation before reactivation. Never tune on the final holdout.
-- [ ] I.04 Verify the complete daily workflow from regime and zone review to alerts, evidence, confirmation, risk preview, manual paper decision and recorded outcome. Check regression, long-session and real-device evidence, release documentation, known limitations and final review against every definition-of-done item.
+- [x] I.04 Verify the complete daily workflow from regime and zone review to alerts, evidence, confirmation, risk preview, manual paper decision and recorded outcome. Check regression, long-session and real-device evidence, release documentation, known limitations and final review against every definition-of-done item.
 
 ## 4. Each cycle
 
