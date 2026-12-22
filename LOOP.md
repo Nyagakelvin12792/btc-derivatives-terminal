@@ -96,22 +96,22 @@ For G.01–G.10 create a reproducible experiment, baseline, versioned feature de
 - [x] G.07 Fit HAR realized-volatility forecasts using historical daily, weekly and monthly information. Check matching horizons, missing intervals and performance against persistence. Compare forecasts with matched IV.
 - [x] G.08 Compare LightGBM and logistic regression on the same prior setup candidates. Check feature ablations, calibration, complexity, net results after costs and stability across folds. Keep the simpler approach unless the evidence supports added complexity.
 - [x] G.09 Evaluate Hawkes processes for accelerating trades and observed liquidation clusters. Check simulated bursts, quiet periods, stability and false alarms against tape speed. Missing liquidation data must never produce inferred liquidation facts.
-- [ ] G.10 Fit SVI smiles and term structure to valid option observations. Check held-out IV, skew, sparse expiries, calendar and butterfly consistency and fallback to observed quotes. Do not present fitted prices as transactions.
-- [ ] G.11 Export accepted models as coefficients or ONNX where suitable. Check Python and TypeScript or worker output parity, units, model and feature versions, latency and fallback on missing, stale or incompatible inputs.
+- [x] G.10 Fit SVI smiles and term structure to valid option observations. Check held-out IV, skew, sparse expiries, calendar and butterfly consistency and fallback to observed quotes. Do not present fitted prices as transactions.
+- [x] G.11 Export accepted models as coefficients or ONNX where suitable. Check Python and TypeScript or worker output parity, units, model and feature versions, latency and fallback on missing, stale or incompatible inputs.
 
 ### H | Intelligent execution assistant
 
-- [ ] H.01 Gate probabilities on untouched tests, reliability diagrams, Brier score, sample size, uncertainty and comparison with baselines. Check predictions around 70% against observed frequency and confidence intervals. A confluence score of 8/10 must never become 80% probability.
-- [ ] H.02 Add the outcome panel to the F card. Show horizon, calibration period, count and uncertainty. Use 62% reversal, 23% continuation and 15% consolidation only in a labeled UI fixture with defined unresolved handling. Check sparse evidence renders unavailable, not sample percentages.
-- [ ] H.03 Propose direction, entry area, structural invalidation, stop, nearby targets, reward to risk, risk-sized quantity, estimated fees, slippage and evidence only for qualified entries. Check No Trade, failed retest, expiry, conflicting inputs and loss limits suppress proposals.
-- [ ] H.04 Integrate R21 manual paper drafts for market, limit and stop orders, long and short. Check dragging the stop recalculates quantity from the configured risk percentage, costs and instrument constraints. Verify zero distance and breached limits block placement. Require explicit confirmation before any simulated order or protection change.
-- [ ] H.05 Run forward paper observation before considering any separate future execution project. Check proposals, manual acceptance or rejection, execution costs and journal results reconcile. Live execution and JEV auto-paper remain locked off.
+- [x] H.01 Gate probabilities on untouched tests, reliability diagrams, Brier score, sample size, uncertainty and comparison with baselines. Check predictions around 70% against observed frequency and confidence intervals. A confluence score of 8/10 must never become 80% probability.
+- [x] H.02 Add the outcome panel to the F card. Show horizon, calibration period, count and uncertainty. Use 62% reversal, 23% continuation and 15% consolidation only in a labeled UI fixture with defined unresolved handling. Check sparse evidence renders unavailable, not sample percentages.
+- [x] H.03 Propose direction, entry area, structural invalidation, stop, nearby targets, reward to risk, risk-sized quantity, estimated fees, slippage and evidence only for qualified entries. Check No Trade, failed retest, expiry, conflicting inputs and loss limits suppress proposals.
+- [x] H.04 Integrate R21 manual paper drafts for market, limit and stop orders, long and short. Check dragging the stop recalculates quantity from the configured risk percentage, costs and instrument constraints. Verify zero distance and breached limits block placement. Require explicit confirmation before any simulated order or protection change.
+- [x] H.05 Run forward paper observation before considering any separate future execution project. Check proposals, manual acceptance or rejection, execution costs and journal results reconcile. Live execution and JEV auto-paper remain locked off.
 
 ### I | Continuous evaluation
 
-- [ ] I.01 Track expectancy, profit factor, maximum drawdown, MAE, MFE, false positives, Brier score, sample size and prediction uncertainty. Check independent calculations on known wins, losses, zero-loss cases, unresolved events and missing data.
-- [ ] I.02 Compare strategies and baselines by regime, period, direction, expiry and timeframe. Check costs, coverage, data drift and deterioration alerts against controlled degradation. Show insufficient evidence where applicable.
-- [ ] I.03 Disable unreliable model outputs and fall back to deterministic evidence or No Trade. Check stale feeds, broken artifacts, calibration failure, rollback and recovery. Require fresh validation before reactivation. Never tune on the final holdout.
+- [x] I.01 Track expectancy, profit factor, maximum drawdown, MAE, MFE, false positives, Brier score, sample size and prediction uncertainty. Check independent calculations on known wins, losses, zero-loss cases, unresolved events and missing data.
+- [x] I.02 Compare strategies and baselines by regime, period, direction, expiry and timeframe. Check costs, coverage, data drift and deterioration alerts against controlled degradation. Show insufficient evidence where applicable.
+- [x] I.03 Disable unreliable model outputs and fall back to deterministic evidence or No Trade. Check stale feeds, broken artifacts, calibration failure, rollback and recovery. Require fresh validation before reactivation. Never tune on the final holdout.
 - [ ] I.04 Verify the complete daily workflow from regime and zone review to alerts, evidence, confirmation, risk preview, manual paper decision and recorded outcome. Check regression, long-session and real-device evidence, release documentation, known limitations and final review against every definition-of-done item.
 
 ## 4. Each cycle

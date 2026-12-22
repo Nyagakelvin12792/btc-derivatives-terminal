@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Bell, ChevronDown, ChevronRight } from 'lucide-react';
 import { buildLiveJevStrategyDecision } from '../../lib/jev/build-live-jev-decision';
+import { buildOutcomePanelModel } from '../../lib/execution/calibration-gate';
 import {
     OPEN_CHART_DELIVERY_NOTICE,
     clearStrategyAlerts,
@@ -70,6 +71,16 @@ export default function JevStrategyFPanel({
 
     const { explanation, details } = decision;
     const feedAvailable = dataMode === 'LIVE' && !replayActive && details.staleNotices.length === 0;
+    const outcomePanel = useMemo(
+        () =>
+            buildOutcomePanelModel({
+                horizonLabel: `${timeframeLabel} setup horizon`,
+                calibrationPeriodLabel: 'Uncalibrated',
+                sampleCount: 0,
+                uncertaintyLabel: 'Unavailable (uncalibrated / sparse evidence)',
+            }),
+        [timeframeLabel],
+    );
 
     useEffect(() => {
         if (typeof window === 'undefined') return;
@@ -263,6 +274,43 @@ export default function JevStrategyFPanel({
                     </div>
                 </dl>
             )}
+
+            <div
+                data-testid="jev-outcome-panel"
+                className="space-y-1.5 border-t border-[var(--border-subtle)] p-2.5 text-[11px]"
+            >
+                <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[var(--text-primary)]">Outcome Panel</span>
+                    <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)]">
+                        {outcomePanel.status}
+                    </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 tabular-nums">
+                    <div>
+                        <div className="text-[var(--text-muted)]">Horizon</div>
+                        <div className="truncate text-[var(--text-primary)]" title={outcomePanel.horizonLabel}>
+                            {outcomePanel.horizonLabel}
+                        </div>
+                    </div>
+                    <div>
+                        <div className="text-[var(--text-muted)]">Calibration period</div>
+                        <div className="truncate text-[var(--text-primary)]" title={outcomePanel.calibrationPeriodLabel}>
+                            {outcomePanel.calibrationPeriodLabel}
+                        </div>
+                    </div>
+                    <div>
+                        <div className="text-[var(--text-muted)]">Sample count</div>
+                        <div className="text-[var(--text-primary)]">{outcomePanel.sampleCount}</div>
+                    </div>
+                    <div>
+                        <div className="text-[var(--text-muted)]">Uncertainty</div>
+                        <div className="truncate text-[var(--text-primary)]" title={outcomePanel.uncertaintyLabel}>
+                            {outcomePanel.uncertaintyLabel}
+                        </div>
+                    </div>
+                </div>
+                <p className="text-[var(--text-muted)]">{outcomePanel.reason}</p>
+            </div>
 
             <div
                 data-testid="jev-strategy-alerts-section"
