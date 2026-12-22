@@ -1,8 +1,19 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Bell, ChevronDown, ChevronRight } from 'lucide-react';
 import { buildLiveJevStrategyDecision } from '../../lib/jev/build-live-jev-decision';
+import {
+    OPEN_CHART_DELIVERY_NOTICE,
+    clearStrategyAlerts,
+    createStrategyAlertState,
+    deserializeStrategyAlerts,
+    dismissStrategyAlert,
+    evaluateStrategyAlertCandidate,
+    pruneExpiredStrategyAlerts,
+    serializeStrategyAlerts,
+    type StrategyAlertState,
+} from '../../lib/jev/strategy-alerts';
 import type { JevLevelFrame } from '../../lib/amt/jev-level-watch';
 import type { NetDriftSummaryV1 } from '../../lib/options/net-drift';
 import type { TrueFlowSnapshotV1 } from '../../lib/orderflow/true-flow-contracts';
@@ -19,6 +30,8 @@ export interface JevStrategyFPanelProps {
     timeframeLabel: string;
 }
 
+const STRATEGY_ALERTS_STORAGE_KEY = 'btc-jev-strategy-alerts-v1';
+
 export default function JevStrategyFPanel({
     data,
     frame,
@@ -30,6 +43,15 @@ export default function JevStrategyFPanel({
     timeframeLabel,
 }: JevStrategyFPanelProps) {
     const [expanded, setExpanded] = useState(false);
+    const [alertState, setAlertState] = useState<StrategyAlertState>(() => {
+        if (typeof window === 'undefined') return createStrategyAlertState();
+        try {
+            const raw = window.localStorage.getItem(STRATEGY_ALERTS_STORAGE_KEY);
+            return raw ? deserializeStrategyAlerts(raw) : createStrategyAlertState();
+        } catch {
+            return createStrategyAlertState();
+        }
+    });
 
     const decision = useMemo(
         () =>
@@ -47,6 +69,47 @@ export default function JevStrategyFPanel({
     );
 
     const { explanation, details } = decision;
+    const feedAvailable = dataMode === 'LIVE' && !replayActive && details.staleNotices.length === 0;
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        try {
+            window.localStorage.setItem(STRATEGY_ALERTS_STORAGE_KEY, serializeStrategyAlerts(alertState));
+        } catch {
+            // Ignore storage quota failures cleanly
+        }
+    }, [alertState]);
+
+    useEffect(() => {
+        setAlertState((prev) => {
+            const pruned = pruneExpiredStrategyAlerts(prev, nowMs);
+            if (!feedAvailable || explanation.state === 'NO_TRADE' || explanation.state === 'MONITORING') {
+                return pruned;
+            }
+            const candidate = evaluateStrategyAlertCandidate(
+                pruned,
+                {
+                    kind: 'STATE_CHANGE',
+                    zoneId: decision.selectedZoneLabel,
+                    triggerSignature: `${explanation.state}:${explanation.location}`,
+                    state: explanation.state as
+                        | 'DEVELOPING'
+                        | 'CONFIRMED_REACTION'
+                        | 'AWAITING_RETEST'
+                        | 'ENTRY_CANDIDATE'
+                        | 'INVALIDATED'
+                        | 'EXPIRED',
+                    message: `${explanation.state.replaceAll('_', ' ')} at ${decision.selectedZoneLabel}`,
+                    targetPrice: details.spotPrice,
+                    feedAvailable,
+                },
+                nowMs,
+            );
+            return candidate.state;
+        });
+    }, [decision.selectedZoneLabel, details.spotPrice, explanation.location, explanation.state, feedAvailable, nowMs]);
+
+    const visibleAlerts = alertState.alerts.filter((a) => !a.dismissed);
 
     return (
         <section
@@ -200,6 +263,56 @@ export default function JevStrategyFPanel({
                     </div>
                 </dl>
             )}
+
+            <div
+                data-testid="jev-strategy-alerts-section"
+                className="space-y-1.5 border-t border-[var(--border-subtle)] p-2.5 text-[11px]"
+            >
+                <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1 font-semibold text-[var(--text-primary)]">
+                        <Bell className="size-3" />
+                        Strategy Alerts ({visibleAlerts.length})
+                    </span>
+                    {visibleAlerts.length > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => setAlertState((prev) => clearStrategyAlerts(prev))}
+                            className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                        >
+                            Clear
+                        </button>
+                    )}
+                </div>
+                {!feedAvailable ? (
+                    <p data-testid="jev-alerts-suppressed" className="text-amber-400">
+                        Alerts suppressed: live feed unavailable, stale, or in demo/replay mode.
+                    </p>
+                ) : visibleAlerts.length === 0 ? (
+                    <p className="text-[var(--text-muted)]">No active zone or state-change alerts.</p>
+                ) : (
+                    <ul className="space-y-1">
+                        {visibleAlerts.slice(-3).reverse().map((alert) => (
+                            <li
+                                key={alert.id}
+                                className="flex items-start justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1"
+                            >
+                                <span className="text-[var(--text-secondary)]">{alert.message}</span>
+                                <button
+                                    type="button"
+                                    aria-label={`Dismiss alert ${alert.id}`}
+                                    onClick={() => setAlertState((prev) => dismissStrategyAlert(prev, alert.id))}
+                                    className="text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                                >
+                                    ×
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+                <p data-testid="jev-alerts-delivery-notice" className="text-[10px] text-[var(--text-muted)]">
+                    {OPEN_CHART_DELIVERY_NOTICE}
+                </p>
+            </div>
         </section>
     );
 }
