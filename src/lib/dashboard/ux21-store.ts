@@ -68,6 +68,8 @@ export const DEFAULT_LIQUIDITY_HEATMAP_SETTINGS: PersistedLiquidityHeatmapSettin
 
 export type TerminalThemeMode = 'dark' | 'light';
 export type TerminalDensityMode = 'compact' | 'standard' | 'detailed';
+export type OptionsWallMetricMode = 'GROSS_SIDE_GEX' | 'NET_GEX' | 'OI';
+export type OptionsWallCount = 0 | 1 | 2 | 3;
 export type TopWorkspaceTab = 'CHART' | 'OPTIONS_3D' | 'MACRO' | 'SIMULATOR';
 export type IndicatorSettingsModalKind = 'VP' | 'DELTA' | 'TPO' | 'AVWAP' | 'POSITION' | 'SESSIONS' | null;
 export type PersistedTradingTab = 'POSITIONS' | 'ORDERS' | 'FILLS' | 'HISTORY' | 'JOURNAL';
@@ -169,6 +171,11 @@ export interface Ux21StoreState {
     focusMode: boolean;
     focusModePriorState: FocusModeSnapshot | null;
     liquidityHeatmapSettings: PersistedLiquidityHeatmapSettings;
+    optionsWallMetric: OptionsWallMetricMode;
+    optionsCallWallCount: OptionsWallCount;
+    optionsPutWallCount: OptionsWallCount;
+    optionsShowOriginalWall: boolean;
+    optionsShowMigrationHistory: boolean;
 
     setTheme: (theme: TerminalThemeMode) => void;
     toggleTheme: () => void;
@@ -181,6 +188,11 @@ export interface Ux21StoreState {
     ) => void;
     setFocusMode: (enabled: boolean, prior?: FocusModeSnapshot | null) => void;
     setLiquidityHeatmapSettings: (patch: Partial<PersistedLiquidityHeatmapSettings>) => void;
+    setOptionsWallMetric: (metric: OptionsWallMetricMode) => void;
+    setOptionsCallWallCount: (count: OptionsWallCount) => void;
+    setOptionsPutWallCount: (count: OptionsWallCount) => void;
+    setOptionsShowOriginalWall: (show: boolean) => void;
+    setOptionsShowMigrationHistory: (show: boolean) => void;
     setIvWallsOnlyMode: (enabled: boolean) => void;
     toggleIvWallsOnlyMode: () => void;
     setShowHistoricalIvWalls: (enabled: boolean) => void;
@@ -246,6 +258,11 @@ export const useUx21Store = create<Ux21StoreState>()(
             focusMode: false,
             focusModePriorState: null,
             liquidityHeatmapSettings: DEFAULT_LIQUIDITY_HEATMAP_SETTINGS,
+            optionsWallMetric: 'GROSS_SIDE_GEX',
+            optionsCallWallCount: 2,
+            optionsPutWallCount: 2,
+            optionsShowOriginalWall: true,
+            optionsShowMigrationHistory: false,
             activeSettingsModal: null,
             vpSettings: loadPersistedVolumeProfileSettings(),
             vpRange: null,
@@ -305,6 +322,11 @@ export const useUx21Store = create<Ux21StoreState>()(
                                 : s.liquidityHeatmapSettings.opacity,
                     },
                 })),
+            setOptionsWallMetric: (optionsWallMetric) => set({ optionsWallMetric }),
+            setOptionsCallWallCount: (optionsCallWallCount) => set({ optionsCallWallCount }),
+            setOptionsPutWallCount: (optionsPutWallCount) => set({ optionsPutWallCount }),
+            setOptionsShowOriginalWall: (optionsShowOriginalWall) => set({ optionsShowOriginalWall }),
+            setOptionsShowMigrationHistory: (optionsShowMigrationHistory) => set({ optionsShowMigrationHistory }),
             setIvWallsOnlyMode: (ivWallsOnlyMode) => set({ ivWallsOnlyMode }),
             toggleIvWallsOnlyMode: () => set((s) => ({ ivWallsOnlyMode: !s.ivWallsOnlyMode })),
             setShowHistoricalIvWalls: (showHistoricalIvWalls) => set({ showHistoricalIvWalls }),
@@ -443,7 +465,7 @@ export const useUx21Store = create<Ux21StoreState>()(
         }),
         {
             name: 'btc-terminal-ux21-v1',
-            version: 7,
+            version: 8,
             partialize: (state) => ({
                 vpRange: state.vpRange, deltaRange: state.deltaRange, tpoRange: state.tpoRange,
                 theme: state.theme,
@@ -473,6 +495,11 @@ export const useUx21Store = create<Ux21StoreState>()(
                 sidePaneWidths: state.sidePaneWidths,
                 showBarCloseCountdown: state.showBarCloseCountdown,
                 liquidityHeatmapSettings: state.liquidityHeatmapSettings,
+                optionsWallMetric: state.optionsWallMetric,
+                optionsCallWallCount: state.optionsCallWallCount,
+                optionsPutWallCount: state.optionsPutWallCount,
+                optionsShowOriginalWall: state.optionsShowOriginalWall,
+                optionsShowMigrationHistory: state.optionsShowMigrationHistory,
             }),
             migrate: (persisted, version) => {
                 const p = (persisted as Partial<Ux21StoreState & { topWorkspace?: string }> | undefined) ?? {};
@@ -519,6 +546,20 @@ export const useUx21Store = create<Ux21StoreState>()(
                         ...DEFAULT_LIQUIDITY_HEATMAP_SETTINGS,
                         ...(p.liquidityHeatmapSettings ?? {}),
                     },
+                    optionsWallMetric:
+                        p.optionsWallMetric === 'NET_GEX' || p.optionsWallMetric === 'OI'
+                            ? p.optionsWallMetric
+                            : 'GROSS_SIDE_GEX',
+                    optionsCallWallCount:
+                        p.optionsCallWallCount === 0 || p.optionsCallWallCount === 1 || p.optionsCallWallCount === 3
+                            ? p.optionsCallWallCount
+                            : 2,
+                    optionsPutWallCount:
+                        p.optionsPutWallCount === 0 || p.optionsPutWallCount === 1 || p.optionsPutWallCount === 3
+                            ? p.optionsPutWallCount
+                            : 2,
+                    optionsShowOriginalWall: p.optionsShowOriginalWall ?? true,
+                    optionsShowMigrationHistory: p.optionsShowMigrationHistory ?? false,
                 };
             },
             merge: (persisted, current) => {
@@ -608,6 +649,26 @@ export const useUx21Store = create<Ux21StoreState>()(
                         ...DEFAULT_LIQUIDITY_HEATMAP_SETTINGS,
                         ...(p.liquidityHeatmapSettings ?? {}),
                     },
+                    optionsWallMetric:
+                        p.optionsWallMetric === 'NET_GEX' || p.optionsWallMetric === 'OI'
+                            ? p.optionsWallMetric
+                            : current.optionsWallMetric,
+                    optionsCallWallCount:
+                        p.optionsCallWallCount === 0 ||
+                        p.optionsCallWallCount === 1 ||
+                        p.optionsCallWallCount === 2 ||
+                        p.optionsCallWallCount === 3
+                            ? p.optionsCallWallCount
+                            : current.optionsCallWallCount,
+                    optionsPutWallCount:
+                        p.optionsPutWallCount === 0 ||
+                        p.optionsPutWallCount === 1 ||
+                        p.optionsPutWallCount === 2 ||
+                        p.optionsPutWallCount === 3
+                            ? p.optionsPutWallCount
+                            : current.optionsPutWallCount,
+                    optionsShowOriginalWall: p.optionsShowOriginalWall ?? current.optionsShowOriginalWall,
+                    optionsShowMigrationHistory: p.optionsShowMigrationHistory ?? current.optionsShowMigrationHistory,
                 };
             },
         },

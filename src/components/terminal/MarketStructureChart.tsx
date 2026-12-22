@@ -138,6 +138,11 @@ import CandleFootprintCanvasOverlay, {
 } from './CandleFootprintCanvasOverlay';
 import LeftFootprintExecutionPane from './LeftFootprintExecutionPane';
 import { resolveRightEdgeLabels, type RightEdgeLevelInput } from '../../lib/market-structure/label-layout';
+import {
+    computeIndependentRankings,
+    contractsFromLabFactors,
+    selectWallLevels,
+} from '../../lib/options/options-lab';
 import type { OverlayDensityMode, PriceScaleFitMode } from '../../lib/ui/design-tokens';
 import FixedRangeVolumeProfileCanvas, { type FixedRangeVolumeProfileHandle } from './FixedRangeVolumeProfileCanvas';
 import TradingSessionsOverlay, { type TradingSessionsOverlayHandle } from './TradingSessionsOverlay';
@@ -679,6 +684,10 @@ export default function MarketStructureChart({
         setObjectsManagerOpen,
         sidePaneWidths,
         setSidePaneWidth,
+        optionsWallMetric,
+        optionsCallWallCount,
+        optionsPutWallCount,
+        optionsShowOriginalWall,
     } = useUx21Store(
         useShallow((s) => ({
             theme: s.theme,
@@ -718,6 +727,10 @@ export default function MarketStructureChart({
             setObjectsManagerOpen: s.setObjectsManagerOpen,
             sidePaneWidths: s.sidePaneWidths,
             setSidePaneWidth: s.setSidePaneWidth,
+            optionsWallMetric: s.optionsWallMetric,
+            optionsCallWallCount: s.optionsCallWallCount,
+            optionsPutWallCount: s.optionsPutWallCount,
+            optionsShowOriginalWall: s.optionsShowOriginalWall,
         })),
     );
     const range = storeVpRange;
@@ -2286,6 +2299,32 @@ export default function MarketStructureChart({
         bounds.setData([{ time: recentBars[0].time, value: lowBound }, { time: recentBars[recentBars.length - 1].time, value: highBound }]);
     }, [bars, callWall, gammaFlip, maxPain, priceScaleFit, putWall, secondaryLevels]);
 
+    const d2WallLevels = useMemo(() => {
+        if (!data.lab || !Array.isArray(data.lab.factors) || data.lab.factors.length === 0) return null;
+        const rankings = computeIndependentRankings(contractsFromLabFactors(data.lab), data.lab.spot, {
+            expiryScope: { label: 'ACTIVE', predicate: () => true },
+            assumption: 'CALL_POS_PUT_NEG_ASSUMPTION',
+        });
+        const callRanking =
+            optionsWallMetric === 'OI'
+                ? rankings.call.oi
+                : optionsWallMetric === 'NET_GEX'
+                  ? rankings.call.netGex
+                  : rankings.call.grossSideGex;
+        const putRanking =
+            optionsWallMetric === 'OI'
+                ? rankings.put.oi
+                : optionsWallMetric === 'NET_GEX'
+                  ? rankings.put.netGex
+                  : rankings.put.grossSideGex;
+        return {
+            calls: selectWallLevels(callRanking, optionsCallWallCount),
+            puts: selectWallLevels(putRanking, optionsPutWallCount),
+            metricTag:
+                optionsWallMetric === 'OI' ? 'OI' : optionsWallMetric === 'NET_GEX' ? 'NET' : 'GEX',
+        };
+    }, [data.lab, optionsCallWallCount, optionsPutWallCount, optionsWallMetric]);
+
     useEffect(() => {
         const candles = priceSeriesRef.current;
         if (!candles) return;
@@ -2306,8 +2345,65 @@ export default function MarketStructureChart({
             lines.push(candles.createPriceLine({ price: ivWallSnapshot.lower1Sigma, color: 'rgba(56, 189, 248, 0.55)', lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: '-1σ EM' }));
         } else {
             if (chartLayers.walls) {
-                lines.push(candles.createPriceLine({ price: callWall, color: '#2fd8af', lineWidth: 2, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: 'CALL GEX · OI −8h' }));
-                lines.push(candles.createPriceLine({ price: putWall, color: '#f05c73', lineWidth: 2, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: 'PUT GEX · OI −8h' }));
+                if (d2WallLevels) {
+                    d2WallLevels.calls.forEach((lvl) => {
+                        const pctLabel =
+                            lvl.concentrationPct != null ? ` ${Math.round(lvl.concentrationPct)}%` : '';
+                        lines.push(
+                            candles.createPriceLine({
+                                price: lvl.strike,
+                                color: lvl.rank === 1 ? '#2fd8af' : 'rgba(47, 216, 175, 0.72)',
+                                lineWidth: lvl.rank === 1 ? 2 : 1,
+                                lineStyle: lvl.rank === 1 ? LineStyle.Solid : LineStyle.Dashed,
+                                axisLabelVisible: true,
+                                title: `C${lvl.rank} ${d2WallLevels.metricTag}${pctLabel}`,
+                            }),
+                        );
+                    });
+                    d2WallLevels.puts.forEach((lvl) => {
+                        const pctLabel =
+                            lvl.concentrationPct != null ? ` ${Math.round(lvl.concentrationPct)}%` : '';
+                        lines.push(
+                            candles.createPriceLine({
+                                price: lvl.strike,
+                                color: lvl.rank === 1 ? '#f05c73' : 'rgba(240, 92, 115, 0.72)',
+                                lineWidth: lvl.rank === 1 ? 2 : 1,
+                                lineStyle: lvl.rank === 1 ? LineStyle.Solid : LineStyle.Dashed,
+                                axisLabelVisible: true,
+                                title: `P${lvl.rank} ${d2WallLevels.metricTag}${pctLabel}`,
+                            }),
+                        );
+                    });
+                    if (optionsShowOriginalWall) {
+                        if (callWall > 0 && d2WallLevels.calls[0] && Math.abs(callWall - d2WallLevels.calls[0].strike) > 1) {
+                            lines.push(
+                                candles.createPriceLine({
+                                    price: callWall,
+                                    color: 'rgba(47, 216, 175, 0.45)',
+                                    lineWidth: 1,
+                                    lineStyle: LineStyle.Dotted,
+                                    axisLabelVisible: false,
+                                    title: 'ORIG C1',
+                                }),
+                            );
+                        }
+                        if (putWall > 0 && d2WallLevels.puts[0] && Math.abs(putWall - d2WallLevels.puts[0].strike) > 1) {
+                            lines.push(
+                                candles.createPriceLine({
+                                    price: putWall,
+                                    color: 'rgba(240, 92, 115, 0.45)',
+                                    lineWidth: 1,
+                                    lineStyle: LineStyle.Dotted,
+                                    axisLabelVisible: false,
+                                    title: 'ORIG P1',
+                                }),
+                            );
+                        }
+                    }
+                } else {
+                    lines.push(candles.createPriceLine({ price: callWall, color: '#2fd8af', lineWidth: 2, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: 'CALL GEX · OI −8h' }));
+                    lines.push(candles.createPriceLine({ price: putWall, color: '#f05c73', lineWidth: 2, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: 'PUT GEX · OI −8h' }));
+                }
             }
             if (chartLayers.secondaryWalls) secondaryLevels.forEach((level) => lines.push(candles.createPriceLine({
                 price: level.price, color: 'rgba(180, 192, 209, 0.7)', lineWidth: 1,
@@ -2322,7 +2418,7 @@ export default function MarketStructureChart({
         }
         priceLinesRef.current = lines;
         requestAnimationFrame(() => updateOverlayRef.current());
-    }, [callWall, chartLayers.gammaFlip, chartLayers.maxPain, chartLayers.secondaryWalls, chartLayers.walls, gammaFlip, hideChartTools, ivWallSnapshot, ivWallsOnlyMode, maxPain, optionsDegraded, putWall, secondaryLevels, showHistoricalIvWalls]);
+    }, [callWall, chartLayers.gammaFlip, chartLayers.maxPain, chartLayers.secondaryWalls, chartLayers.walls, d2WallLevels, gammaFlip, hideChartTools, ivWallSnapshot, ivWallsOnlyMode, maxPain, optionsDegraded, optionsShowOriginalWall, putWall, secondaryLevels, showHistoricalIvWalls]);
 
     useEffect(() => {
         const showAvwap = chartLayers.avwap && !ivWallsOnlyMode && !hideChartTools;
