@@ -1,4 +1,4 @@
-# Release G — Quantitative Model Experiments (`G.01`–`G.09`)
+# Release G — Quantitative Model Experiments (`G.01`–`G.11`)
 
 **Branch**: `agent/gemini-f11-g-models`
 **Base SHA**: `35291bd` (PR #29 D.1 + PR #30 D.2 + PR #31 E + PR #32 F merged to `main`)
@@ -19,6 +19,8 @@
 | **`G.07`** | Corsi HAR-RV Forecast ([`har-rv.ts`](../../src/lib/models/har-rv.ts)) | `G07-HAR-RV-v1` | OOS `RMSE=1.4494` vs persistence `1.7447` (`−16.93%`), `QLIKE=0.001624` vs `0.002328` (`−30.25%`); matched IV vs RV spread (`HORIZON_MISMATCH` fails closed) | Persistence baseline (`RV_{t+h}=RV_t`) | `RESEARCH_ONLY_HOLD` *(random walk: `REJECTED`)* | **NO** |
 | **`G.08`** | Boosted Stumps vs L2 Logistic ([`tree-vs-logistic.ts`](../../src/lib/models/tree-vs-logistic.ts)) | `G08-TREE-VS-LOGISTIC-v1` | Noisy linear DGP (`5` purged folds, `8 bps` cost): Logistic (`4` params) Brier `0.15302`, `+5.664 bps` vs Stumps (`37` params) Brier `0.17810`, penalized `−4.261 bps` (`0/5` folds) | L2 Logistic (Occam preference) | **`REJECTED_COMPLEXITY_NOT_JUSTIFIED`** | **NO** |
 | **`G.09`** | Hawkes Arrival Intensity ([`hawkes-intensity.ts`](../../src/lib/models/hawkes-intensity.ts)) | `G09-HAWKES-INTENSITY-v1` | Bursty (`n=43`): `peak=697/min`, `LL gain=+68.22` vs Poisson; Quiet: `18.3/min`, `LL gain=−29.47`; supercritical `alpha/beta>=1` rejected; missing liquidation feed strictly returns `liquidationStatus: 'UNAVAILABLE'` | Simple tape speed / Poisson baseline | `RESEARCH_ONLY_HOLD` | **NO** |
+| **`G.10`** | SVI Smile & Term Structure ([`svi-smile.ts`](../../src/lib/models/svi-smile.ts)) | `G10-SVI-v1` | Recovery `fitRmseIv < 5e-4`, held-out `sviIvRmse < 1e-3` beating linear interpolation; sparse (`<5` quotes), butterfly (`g(k)<0`), and calendar arbitrage fall back to `OBSERVED_QUOTE_FALLBACK`; `isTransactionPrice: false` enforced | Linear observed-quote interpolation | `RESEARCH_ONLY_HOLD` | **NO** |
+| **`G.11`** | Model Export & Cross-Runtime Parity ([`model-export-parity.ts`](../../src/lib/models/model-export-parity.ts)) | `G11-EXPORT-PARITY-v1` | Pure `JSON_COEFFICIENTS_V1` schema (no fake ONNX blobs); parity `maxAbsDiff < 1e-9` across `50` `LOGISTIC_MULTINOMIAL` & `30` `HAR_RV` fixtures (`avgLatencyMs < 5`, `p95 < 10`); fails closed on missing/stale/corrupt/mismatch | Independent reference evaluator | `RESEARCH_ONLY_HOLD` | **NO** |
 
 ---
 
@@ -28,4 +30,4 @@
 - **`G.04` sign symmetry**: Unconstrained logistic regression learns identical metrics for `CALL_POS_PUT_NEG_ASSUMPTION` and `INVERTED_CALL_NEG_PUT_POS` by flipping the weight sign; detecting true dealer sign edge requires a fixed-sign test or observed dealer inventory.
 - **`G.05` small-sample bias**: Short AR(1) windows exhibit downward Hurwicz/Kendall bias; `unitRootTStat` is descriptive only.
 - **`G.09` liquidations**: No real liquidation feed is wired; trade bursts are **never** labeled as liquidations.
-- **`G.10` (SVI smiles) and `G.11` (export / ONNX parity)** remain queued for Run 7.
+- **`G.10`–`G.11` complete in Run 7** (`deployToLiveTerminal: false`); live promotion remains gated on multi-month real recorded BTC tick/L2/options history under `E06-v1`/`E07-v1`/`E08-v1`.
