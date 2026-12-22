@@ -1,4 +1,17 @@
 >>> COMPLETED BY: Codex
+>>> STATUS: REVIEW REQUIRED
+>>> BRANCH: agent/codex-v2-institutional
+>>> COMMIT: bb8fb8a94d302b24ea970560d46aa94d4d954b83
+>>> TESTS: TypeScript and production build passed, 967/967 Vitest tests passed. Five Chromium checks passed including D1.12, D1.13, both V2 cases and a local desktop/mobile layout check.
+>>> NEXT AGENT: Architect
+>>> ACTION REQUIRED: Review study independence and zoom at different timeframes. Validate exchange connectivity on the preview, including Binance perpetual forceOrder snapshots. Browser checks used controlled events. No live execution or JEV policy change.
+>>> TARGET: src/components/terminal, src/lib/orderflow, src/lib/binance/liquidity-surface-contracts.ts, tests/ui/v2-terminal.pw.ts
+
+The V2 shelf creates independent anchored studies. The base layers and existing saved anchors are retained. New profile ranges start in separate visible sections with price pills off to reduce collisions. Users can change their coordinates and style. The TDI fast series uses OHLC projections of the prior Wilder state, with original close values and signal, baseline and volatility bands. CVD stays candlestick.
+
+The heatmap keeps Bid / Ask by default and adds Thermal depth. Trade bubbles use the tape window, percentile and USD floor. Diamonds are sampled BTCUSDT forced orders, not a complete liquidation history. Trade replay footprints use up to 10,000 observations through the cursor. Bars spanning a gap display the last continuous segment and a partial label. Review only, no merge or production deployment.
+
+>>> COMPLETED BY: Codex
 >>> STATUS: COMPLETE
 >>> BRANCH: agent/codex-drift-interaction
 >>> COMMIT: 9550428
