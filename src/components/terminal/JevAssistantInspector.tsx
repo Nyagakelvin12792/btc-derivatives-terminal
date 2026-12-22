@@ -4,6 +4,7 @@ import { JevFlowHint } from './FlowResearch';
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import MetricTooltip from './MetricTooltip';
+import JevStrategyFPanel from './JevStrategyFPanel';
 import type { BinanceMarketBar } from '../../lib/binance/types';
 import type { BinanceMarketFeed } from '../../lib/binance/use-market-feed';
 import type { DeribitDteFilter } from '../../lib/deribit/dte-filter';
@@ -37,7 +38,7 @@ const price = (n: number | null | undefined) => n != null && Number.isFinite(n)
     ? `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : 'Unavailable';
 const time = (sec: number | null | undefined) => sec ? new Date(sec * 1000).toISOString() : 'Unavailable';
 
-export default function JevAssistantInspector({ dataMode,
+export default function JevAssistantInspector({ data, trueFlowSnapshot, netDrift, dataMode,
     replayActive = false, replayCursorMs, replaySessionId, onOpenSimulatorTicket, onClose }: JevAssistantInspectorProps) {
     const frame = useJevLevelStore((s) => s.frame);
     const selectedId = useTerminalStore((s) => s.selectedAmtLevelId);
@@ -163,6 +164,17 @@ export default function JevAssistantInspector({ dataMode,
                         </div>
                     )}
                 </div>
+
+                <JevStrategyFPanel
+                    data={data}
+                    frame={matchingFrame}
+                    trueFlowSnapshot={trueFlowSnapshot}
+                    netDrift={netDrift}
+                    dataMode={dataMode}
+                    replayActive={replayActive}
+                    nowMs={replayActive ? replayCursorMs ?? 0 : nowMs}
+                    timeframeLabel={useTerminalStore.getState().timeframe}
+                />
 
                 <button type="button" aria-expanded={showTips} onClick={() => setShowTips((v) => !v)} className="underline">Tips: how to use this card</button>
                 {showTips ? <div className="space-y-2 text-[var(--text-secondary)]">
