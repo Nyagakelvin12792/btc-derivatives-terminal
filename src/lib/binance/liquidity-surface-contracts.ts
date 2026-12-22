@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const LiquidityDensityModeSchema = z.enum(['FOCUSED', 'FULL']);
 export type LiquidityDensityMode = z.infer<typeof LiquidityDensityModeSchema>;
 
-export const LiquidityColorThemeSchema = z.enum(['GRAPHITE_AMBER', 'GRAYSCALE']);
+export const LiquidityColorThemeSchema = z.enum(['BID_ASK_SEMANTIC', 'GRAPHITE_AMBER', 'GRAYSCALE']);
 export type LiquidityColorTheme = z.infer<typeof LiquidityColorThemeSchema>;
 
 export const LiquiditySurfaceLevelSchema = z.object({
@@ -35,6 +35,8 @@ export const LiquiditySurfaceSettingsSchema = z.object({
     contrast: z.number().min(0.5).max(3.0).default(1.2),
     focusedBpsRange: z.number().positive().default(200), // +/- 200 bps for FOCUSED mode
     priceGroupingStep: z.number().positive().default(10), // $10 grouping
+    minNotionalUsd: z.number().nonnegative().default(0),
+    minPersistenceFrames: z.number().int().min(1).default(1),
     paused: z.boolean().default(false),
 });
 export type LiquiditySurfaceSettings = z.infer<typeof LiquiditySurfaceSettingsSchema>;
@@ -50,6 +52,8 @@ export interface ProjectedLiquiditySurfaceCell {
     notionalUsd: number;
     bucketStart: number;
     persistent: boolean;
+    persistenceCount?: number;
+    presentationMode?: 'DETAIL' | 'PERSISTENT_ZONES';
 }
 
 export interface LiquiditySurfaceProjectionOptions {

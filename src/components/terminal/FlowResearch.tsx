@@ -1,5 +1,7 @@
 'use client';
 import { useState, useMemo, useEffect, useRef } from 'react';
+import { Activity, X } from 'lucide-react';
+import SidePaneResizeDivider from './SidePaneResizeDivider';
 import type { ClassifiedTradeV1 as Trade } from '../../lib/orderflow/contracts';
 import type { RawDepthTopBookSnapshot as Book } from '../../lib/binance/liquidity-worker-protocol';
 import type { MarketVenue } from '../../lib/binance/types';
@@ -73,6 +75,10 @@ type Props = {
     xy: (t: number, p: number) => [number | null, number | null];
     price: (y: number) => number | null;
     go: (t: number) => void;
+    externalOpen?: boolean;
+    onOpenChange?: (open: boolean) => void;
+    sidebarWidth?: number;
+    onResizeSidebarWidth?: (width: number) => void;
 };
 type Snapshot = ReturnType<typeof depthStep>;
 const useSignal = create<{ key: string; hint: string; at: number }>(() => ({ key: '', hint: '', at: 0 }));
@@ -612,8 +618,13 @@ function readyVisits(active: Map<string, import('../../lib/orderflow/level-desk'
 }
 export default function FlowResearch(p: Props) {
     const key = 'btc-flow-d1:' + p.venue + ':' + p.scope + ':' + p.tf;
-    const [open, toggle] = useState(false),
-        [tab, select] = useState('Footprint'),
+    const [internalOpen, setInternalOpen] = useState(false);
+    const open = p.externalOpen ?? internalOpen;
+    const toggle = (next: boolean) => {
+        if (p.externalOpen === undefined) setInternalOpen(next);
+        p.onOpenChange?.(next);
+    };
+    const [tab, select] = useState('Footprint'),
         [query, search] = useState(''),
         [focus, pick] = useState<EventRow | null>(null);
     const [target, setTarget] = useState(''),
@@ -899,7 +910,7 @@ export default function FlowResearch(p: Props) {
         <>
             <div
                 ref={layer}
-                className="absolute inset-0 z-20 pointer-events-none overflow-hidden"
+                className="col-start-1 row-span-full relative z-20 pointer-events-none overflow-hidden"
                 data-flow-research=""
             >
                 {ready &&
@@ -954,16 +965,26 @@ export default function FlowResearch(p: Props) {
                     ))}
             </div>
             <button
+                type="button"
                 data-flow-research=""
+                data-testid="right-rail-order-flow-btn"
+                aria-label="Order flow"
                 aria-expanded={open}
-                className="absolute bottom-9 left-[202px] z-40 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-2 text-xs font-semibold text-[var(--text-primary)]"
+                title="Order flow (Footprint · Tape · Depth · Visits · Alerts)"
+                className={
+                    'col-start-3 row-start-1 justify-self-center self-start mt-2 z-30 flex h-8 w-8 items-center justify-center rounded-[var(--radius-sm)] border transition-colors cursor-pointer ' +
+                    (open
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]')
+                }
                 onClick={() => toggle(!open)}
             >
-                Order flow
+                <Activity className="size-4" aria-hidden="true" />
             </button>
             {toast && (
                 <button
-                    className="absolute top-12 left-2 z-50 rounded-lg bg-[var(--bg-surface)] p-2 text-xs text-[var(--accent)]"
+                    type="button"
+                    className="col-start-1 row-start-1 justify-self-start self-start ml-2 mt-12 z-50 rounded-lg bg-[var(--bg-surface)] p-2 text-xs text-[var(--accent)]"
                     onClick={() => {
                         show(toast);
                         announce(null);
@@ -974,20 +995,43 @@ export default function FlowResearch(p: Props) {
                 </button>
             )}
             {open && (
-                <aside
-                    data-flow-research=""
-                    aria-label="Order flow research"
-                    className="absolute left-2 top-2 z-50 max-h-[96%] w-[min(430px,96%)] overflow-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 text-xs leading-5 text-[var(--text-primary)] shadow-xl tabular-nums"
-                    onWheel={(e) => e.stopPropagation()}
+                <div
+                    className="col-start-2 row-span-full flex min-h-0 h-full max-md:fixed max-md:inset-0 max-md:z-50 max-md:w-full max-md:bg-[var(--bg-surface)]"
+                    data-testid="right-sidebar-order-flow-wrap"
+                    style={{ ['--right-sidebar-w' as string]: `${p.sidebarWidth ?? 360}px` }}
                 >
-                    <div className="flex justify-between">
-                        <b>
-                            BTC · {p.venue === 'BINANCE_PERP' ? 'Binance perpetual' : 'Binance spot'} · {p.tf} · UTC
-                        </b>
-                        <button aria-label="Close order flow" onClick={() => toggle(false)}>
-                            ✕
-                        </button>
+                    <div className="hidden md:flex">
+                        <SidePaneResizeDivider
+                            paneLabel="Order flow"
+                            width={p.sidebarWidth ?? 360}
+                            onChangeWidth={(w) => p.onResizeSidebarWidth?.(w)}
+                        />
                     </div>
+                    <aside
+                        data-flow-research=""
+                        aria-label="Order flow research"
+                        onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                toggle(false);
+                            }
+                        }}
+                        className="flex h-full min-h-0 w-full md:w-[var(--right-sidebar-w)] flex-col overflow-auto border-l border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 text-xs leading-5 text-[var(--text-primary)] tabular-nums"
+                        onWheel={(e) => e.stopPropagation()}
+                    >
+                        <div className="mb-1 flex items-center justify-between gap-2">
+                            <b>
+                                BTC · {p.venue === 'BINANCE_PERP' ? 'Binance perpetual' : 'Binance spot'} · {p.tf} · UTC
+                            </b>
+                            <button
+                                type="button"
+                                aria-label="Close order flow"
+                                onClick={() => toggle(false)}
+                                className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                            >
+                                <X className="size-3.5" aria-hidden="true" />
+                            </button>
+                        </div>
                     <div className="my-2 flex flex-wrap gap-2 border-b border-[var(--border-strong)]">
                         {['Footprint', 'Tape', 'Depth', 'Visits', 'Alerts'].map((k) => (
                             <button
@@ -1294,6 +1338,7 @@ export default function FlowResearch(p: Props) {
                         </>
                     )}
                 </aside>
+                </div>
             )}
         </>
     );

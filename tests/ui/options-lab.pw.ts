@@ -94,7 +94,8 @@ test('Deribit evidence, competing strikes, observed migration and reload', async
     await expect(panel).toContainText('hourly observations');
     await expect(panel.getByRole('button', { name: 'Export JSON' })).toBeEnabled();
     await panel.getByRole('button', { name: 'Close' }).click();
-    await page.getByText('Net Drift ▾', { exact: true }).click();
+    await page.getByTestId('right-rail-net-drift-btn').click();
+    await page.getByTestId('right-sidebar-net-drift-floating-btn').click();
     const drift = page.getByLabel('Floating Net Drift', { exact: true });
     const plot = drift.locator('svg[data-time-scale]');
     for (const width of [1600, 390]) {
