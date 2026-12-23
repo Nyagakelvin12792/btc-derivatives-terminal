@@ -7,7 +7,7 @@
 >>> ACTION REQUIRED: Review live 15-minute warmup, leader reset on gaps and seven-day sample counts.
 >>> TARGET: Call Walls table and wall-trend
 
-The table tracks gross call GEX per strike in the current browser tab. The selected ranking metric defines the leader. Settlement, scope changes and gaps over 90 seconds reset tracking. Hold rates use the existing observed tests. No Net Drift signal, study settings or execution changes.
+The tracker accepts only the strike and value fields it uses so test fixtures and full live rows share the same type. The table tracks gross call GEX per strike in the current browser tab. The selected ranking metric defines the leader. Settlement, scope changes and gaps over 90 seconds reset tracking. Hold rates use the existing observed tests. No Net Drift signal, study settings or execution changes.
 
 >>> COMPLETED BY: Codex
 >>> STATUS: REVIEW REQUIRED

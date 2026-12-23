@@ -1,4 +1,3 @@
-import type { IndependentRankingsResult } from './options-lab';
 
 type Sample = { at: number; values: Record<number, number> };
 export type WallTrend = {
@@ -15,7 +14,7 @@ export function recordTrend(
     scope: string,
     at: number,
     leader: number,
-    calls: IndependentRankingsResult['call']['grossSideGex']['ranked'],
+    calls: readonly { strike: number; value: number }[],
 ): WallTrend {
     // A bucket can change its expiry set at Deribit settlement.
     const epoch = (t: number) => Math.floor((t - 8 * 60 * minute) / (1440 * minute));

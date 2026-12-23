@@ -2,9 +2,7 @@ import { expect, it } from 'vitest';
 import { gexChange, recordTrend, type WallTrend } from './wall-trend';
 const t = Date.UTC(2026, 0, 1, 9);
 const sample = (previous: WallTrend | null, minute: number, leader = 1, scope = 'ALL') =>
-    recordTrend(previous, scope, t + minute * 60000, leader, [{ strike: 1, value: 100 }] as Parameters<
-        typeof recordTrend
-    >[4]);
+    recordTrend(previous, scope, t + minute * 60000, leader, [{ strike: 1, value: 100 }]);
 it('compares the same strike to a complete 15 minute baseline across rank changes', () => {
     let trend = sample(null, 0);
     for (let i = 1; i < 15; i++) trend = sample(trend, i);
