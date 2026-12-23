@@ -15,13 +15,11 @@ import {
 } from 'lucide-react';
 import type {
     ChartSplitLayoutMode,
-    FootprintPresetId,
     OverlayDensityMode,
     PriceScaleFitMode,
     WorkspacePresetId,
 } from '../../lib/ui/design-tokens';
 import { BUILTIN_WORKSPACE_PRESETS } from '../../lib/workspace/presets';
-import { FOOTPRINT_PRESETS } from '../../lib/chart-coordination/coordinator';
 
 export type ToolsCategory =
     | 'MARKET_PROFILE'
@@ -56,9 +54,6 @@ export interface ToolsDrawerProps {
     onChangeVpOpacityPct: (pct: number) => void;
     onStartTwoClickFreeVp: () => void;
     isSelectingFreeVpRange: boolean;
-    // Order Flow (Footprint & CVD)
-    footprintPreset: FootprintPresetId;
-    onSelectFootprintPreset: (preset: FootprintPresetId) => void;
     showLowerStudy: boolean;
     onToggleLowerStudy: () => void;
     // Options Analytics
@@ -121,8 +116,6 @@ export default function ToolsDrawer({
     onChangeVpOpacityPct,
     onStartTwoClickFreeVp,
     isSelectingFreeVpRange,
-    footprintPreset,
-    onSelectFootprintPreset,
     showLowerStudy,
     onToggleLowerStudy,
     showGammaRegime,
@@ -393,7 +386,7 @@ export default function ToolsDrawer({
                         <div className="space-y-2.5" data-testid="tools-section-order-flow">
                             <span className="font-bold text-[#D8DEE8]">Order Flow &amp; CVD Feed</span>
                             <div className="rounded border border-[#18212C] bg-[#070A0F] p-2 text-[9px] text-[#8390A0] leading-relaxed">
-                                Live aggregate-trade tape and L2 depth feed the right-scale AMT Analyzer and Possible Replenishment detector while keeping the chart free of footprint &amp; DOM clutter.
+                                Live aggregate-trade tape and L2 depth feed the right-scale AMT Analyzer and Possible Replenishment detector.
                             </div>
 
                             <div className="flex items-center justify-between pt-1">
@@ -463,7 +456,7 @@ export default function ToolsDrawer({
                                 </button>
                             </div>
                             <p className="text-[8px] leading-relaxed text-[#5C697A]">
-                                Visualizes timestamped resting L2 limit order depth (distinct from executed Footprint trade volume).
+                                Visualizes timestamped resting L2 limit order depth.
                             </p>
                             <div className="flex items-center justify-between">
                                 <span className="text-[9px] text-[#8390A0]">Depth Filter Mode</span>

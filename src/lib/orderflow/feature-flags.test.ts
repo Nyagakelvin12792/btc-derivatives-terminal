@@ -11,7 +11,6 @@ describe('UX16 feature flags', () => {
         expect(resolveUx16PublicFeatureFlags()).toEqual({
             calmWorkspace: false,
             liquiditySurfaceV2: false,
-            footprint: false,
             setupDock: false,
         });
         expect(resolveUx16ServerFeatureFlags()).toEqual({
@@ -25,12 +24,11 @@ describe('UX16 feature flags', () => {
         expect(resolveUx16PublicFeatureFlags({
             NEXT_PUBLIC_UX16_CALM_WORKSPACE: ' TRUE ',
             NEXT_PUBLIC_UX16_LIQUIDITY_SURFACE_V2: '1',
-            NEXT_PUBLIC_UX16_FOOTPRINT: 'yes',
+            NEXT_PUBLIC_UX16_FOOTPRINT: 'true',
             NEXT_PUBLIC_UX16_SETUP_DOCK: 'false',
         })).toEqual({
             calmWorkspace: true,
             liquiditySurfaceV2: false,
-            footprint: false,
             setupDock: false,
         });
     });

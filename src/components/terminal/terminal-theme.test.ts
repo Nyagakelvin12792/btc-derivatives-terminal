@@ -47,7 +47,7 @@ describe('D1.02 Design System & Contextual Education Tokens', () => {
         const expectedIds: MetricGlossaryId[] = [
             'GEX', 'GAMMA_REGIME', 'IV_WALLS', 'IMPLIED_VOL', 'REALIZED_VOL', 'SKEW',
             'OPEN_INTEREST', 'NET_DRIFT', 'CVD', 'DELTA', 'ABSORPTION', 'EXHAUSTION',
-            'ACCEPTANCE', 'REJECTION', 'LIQUIDITY_HEATMAP', 'TRADE_BUBBLES', 'TAPE_SPEED', 'FOOTPRINT_IMBALANCE',
+            'ACCEPTANCE', 'REJECTION', 'LIQUIDITY_HEATMAP', 'TAPE_SPEED',
         ];
         for (const id of expectedIds) {
             const entry = METRIC_EDUCATION_CATALOG[id];

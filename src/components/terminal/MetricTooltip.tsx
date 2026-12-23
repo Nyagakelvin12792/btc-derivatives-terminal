@@ -21,9 +21,7 @@ export type MetricGlossaryId =
     | 'ACCEPTANCE'
     | 'REJECTION'
     | 'LIQUIDITY_HEATMAP'
-    | 'TRADE_BUBBLES'
-    | 'TAPE_SPEED'
-    | 'FOOTPRINT_IMBALANCE';
+    | 'TAPE_SPEED';
 
 export interface MetricEducationEntry {
     id: MetricGlossaryId;
@@ -121,7 +119,7 @@ export const METRIC_EDUCATION_CATALOG: Record<MetricGlossaryId, MetricEducationE
         id: 'DELTA',
         title: 'Bar / Profile Delta',
         units: 'Signed BTC / USD per candle or price bin',
-        source: 'Candle taker buy minus sell (or captured aggTrades in footprint)',
+        source: 'Candle taker buy minus sell (or captured aggregate trades)',
         interpretation: 'Identifies net aggressive buyer vs seller dominance inside each bar or fixed profile row.',
         limitation: 'Historical profile rows summarize an anchor period, not live price response during the current visit.',
         missingBehavior: 'Marks bar-derived approximation vs trade-exact precision.',
@@ -171,15 +169,6 @@ export const METRIC_EDUCATION_CATALOG: Record<MetricGlossaryId, MetricEducationE
         limitation: 'Canceled orders leave no execution; quotes outside depth window cannot distinguish pull vs fill.',
         missingBehavior: 'Gaps stay blank; isolated snapshots are never stretched into synthetic history.',
     },
-    TRADE_BUBBLES: {
-        id: 'TRADE_BUBBLES',
-        title: 'Tape Trade Bubbles',
-        units: 'USD notional per same-side print cluster',
-        source: 'Binance aggregate trades grouped by side & timestamp',
-        interpretation: 'Highlights large aggressive taker sweeps directly at execution price/time.',
-        limitation: 'Percentile/USD filters change display only and never filter underlying calculations.',
-        missingBehavior: 'Live only; unavailable in demo or replay without historical tape.',
-    },
     TAPE_SPEED: {
         id: 'TAPE_SPEED',
         title: 'Tape Speed & Impact',
@@ -188,15 +177,6 @@ export const METRIC_EDUCATION_CATALOG: Record<MetricGlossaryId, MetricEducationE
         interpretation: 'Compares current execution velocity and price impact against baseline (min 20 prints & $100k).',
         limitation: 'Venues (Perp vs Spot) remain strictly separate.',
         missingBehavior: 'Shows awaiting baseline if sample minimum is unmet.',
-    },
-    FOOTPRINT_IMBALANCE: {
-        id: 'FOOTPRINT_IMBALANCE',
-        title: 'Footprint Diagonal Imbalance',
-        units: 'Aggressive USD (3x diagonal ratio)',
-        source: 'Binance captured aggTrades / closed-bar repair (min $50k larger side, $25k diff)',
-        interpretation: 'Three consecutive stacked imbalances mark directional aggression zones; extreme dual-sided bins mark unfinished auction.',
-        limitation: 'Incomplete candle trade repair (capped at 4,000 prints/page up to 1h) stays flagged unconfirmed.',
-        missingBehavior: 'Missing tape leaves ladder cells blank rather than fabricating anatomy splits.',
     },
 };
 

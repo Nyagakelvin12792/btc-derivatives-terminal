@@ -239,7 +239,8 @@ test('D1.04 Net Drift and Order Flow open, close, resize in right analytical sid
     await expect(driftSidebar).toHaveCount(0);
     const flowAside = page.getByRole('complementary', { name: 'Order flow research' });
     await expect(flowAside).toBeVisible();
-    for (const tabName of ['Footprint', 'Tape', 'Depth', 'Visits', 'Alerts']) {
+    await expect(flowAside.getByRole('button', {name:'Footprint'})).toHaveCount(0);
+    for (const tabName of ['Tape', 'Depth', 'Visits', 'Alerts']) {
         await flowAside.getByRole('button', { name: tabName, exact: true }).click();
         await expect(flowAside.getByRole('button', { name: tabName, exact: true })).toHaveAttribute('aria-pressed', 'true');
     }

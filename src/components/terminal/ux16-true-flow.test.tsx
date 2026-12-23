@@ -11,13 +11,7 @@ import { createCaptureCoverageV1 } from '../../lib/orderflow/provenance';
 import { deriveTrueFlowSnapshotV1 } from '../../lib/orderflow/true-flow';
 import TrueFlowProvenanceBanner, { qualityColor, sequenceStateColor } from './TrueFlowProvenanceBanner';
 import TrueCvdPane from './TrueCvdPane';
-import FootprintChartOverlay from './FootprintChartOverlay';
 import CapturedVolumeProfileOverlay from './CapturedVolumeProfileOverlay';
-import CandleFootprintCanvasOverlay, {
-    projectFootprintBarsToChart,
-    projectTradeVolumeProfileToChart,
-} from './CandleFootprintCanvasOverlay';
-import LeftFootprintExecutionPane, { buildSkeletonExecutionBars } from './LeftFootprintExecutionPane';
 import { calculateTradingSessions } from '../../lib/orderflow/trading-sessions';
 import TradingSessionsOverlay from './TradingSessionsOverlay';
 import TerminalChartLoader from './TerminalChartLoader';
@@ -193,50 +187,6 @@ describe('UX16.2 Child A: True-Flow Presentation Components', () => {
         });
     });
 
-    describe('FootprintChartOverlay', () => {
-        it('renders empty state when no footprint bars exist', () => {
-            const html = renderToStaticMarkup(<FootprintChartOverlay bars={[]} />);
-            expect(html).toContain('data-testid="footprint-overlay-empty"');
-            expect(html).toContain('NO CAPTURED TRADE CELLS');
-        });
-
-        it('renders footprint bars with canonical POC and absent imbalance styling', () => {
-            const snapshot = createTestSnapshot(false);
-            const html = renderToStaticMarkup(<FootprintChartOverlay bars={snapshot.footprintBars} zoomLevel="DETAILED" />);
-
-            expect(html).toContain('data-testid="footprint-chart-overlay"');
-            expect(html).toContain('POC');
-
-            // Imbalance styling is absent: No element should declare imbalance flags
-            for (const bar of snapshot.footprintBars) {
-                for (const cell of bar.footprint.cells) {
-                    expect(cell.buyImbalance).toBe(false);
-                    expect(cell.sellImbalance).toBe(false);
-                    expect(cell.imbalanceRatio).toBeNull();
-                }
-            }
-        });
-
-        it('semantic zoom hides numeric volume labels before geometry in COMPACT mode', () => {
-            const snapshot = createTestSnapshot(false);
-            const detailedHtml = renderToStaticMarkup(
-                <FootprintChartOverlay bars={snapshot.footprintBars} zoomLevel="DETAILED" />,
-            );
-            const compactHtml = renderToStaticMarkup(
-                <FootprintChartOverlay bars={snapshot.footprintBars} zoomLevel="COMPACT" />,
-            );
-
-            // In DETAILED mode, numeric labels exist (e.g. 1.00, 2.00)
-            expect(detailedHtml).toContain('GEOMETRY + NUMBERS');
-            expect(detailedHtml).toContain('1.00');
-
-            // In COMPACT mode, volume numbers are hidden while cell geometry and price remain visible
-            expect(compactHtml).toContain('GEOMETRY ONLY (LABELS HIDDEN)');
-            expect(compactHtml).not.toContain('1.00');
-            expect(compactHtml).toContain('data-testid="footprint-cell-101"');
-        });
-    });
-
     describe('CapturedVolumeProfileOverlay', () => {
         it('renders empty state when profile rows are empty', () => {
             const html = renderToStaticMarkup(<CapturedVolumeProfileOverlay profile={null} />);
@@ -269,7 +219,6 @@ describe('UX16.2 Child A: True-Flow Presentation Components', () => {
                 <FlowMode
                     liquidityStatus="LIVE"
                     retainedFrames={100}
-                    footprintStatus="NOT_CONNECTED"
                     cvdStatus="UNAVAILABLE"
                     currentCvdUsd={null}
                     events={[]}
@@ -280,148 +229,9 @@ describe('UX16.2 Child A: True-Flow Presentation Components', () => {
 
             expect(html).toContain('data-testid="flow-cvd-status"');
             expect(html).toContain('TRADE_BASED');
-            expect(html).toContain('data-testid="flow-footprint-status"');
-            expect(html).toContain('READY');
+            expect(html).not.toContain('flow-footprint');
+            expect(html).not.toContain('footprint-chart-overlay');
             expect(html).toContain('data-testid="flow-trade-vp-container"');
-        });
-    });
-
-    describe('CandleFootprintCanvasOverlay (ATAS/NinjaTrader On-Candle Projection)', () => {
-        it('projects footprint bars and trade volume profile onto chart coordinates and renders HUD controls', () => {
-            const snapshot = createTestSnapshot(false);
-            const firstOpenTimeSeconds = Math.floor(snapshot.footprintBars[0].footprint.openTime / 1_000);
-            const projectedBars = projectFootprintBarsToChart(snapshot.footprintBars, {
-                width: 1200,
-                height: 600,
-                timeframeSeconds: 60,
-                timeToX: (t) => 300 + (t - firstOpenTimeSeconds) * 2,
-                priceToY: (p) => 500 - (p - 98) * 30,
-            });
-            const projectedVp = projectTradeVolumeProfileToChart(
-                snapshot.tradeVolumeProfile,
-                (p) => 500 - (p - 98) * 30,
-                600,
-            );
-
-            expect(projectedBars.length).toBeGreaterThan(0);
-            expect(projectedBars[0].cells.length).toBeGreaterThan(0);
-            expect(projectedVp).not.toBeNull();
-            expect(projectedVp!.rows.length).toBeGreaterThan(0);
-
-            const html = renderToStaticMarkup(
-                <CandleFootprintCanvasOverlay
-                    projectedBars={projectedBars}
-                    projectedTradeVp={projectedVp}
-                    showFootprint
-                    showTradeVp
-                    width={1200}
-                    height={600}
-                    zoomMode="DETAILED"
-                    onCycleZoomMode={() => undefined}
-                    tradeVpPlacement="LEFT"
-                    onToggleTradeVpPlacement={() => undefined}
-                    overlayOpacity={80}
-                    onOverlayOpacityChange={() => undefined}
-                />,
-            );
-
-            expect(html).toContain('data-testid="candle-footprint-canvas-overlay"');
-            expect(html).toContain('data-footprint-bars=');
-            expect(html).toContain('data-trade-vp-rows=');
-            expect(html).toContain('data-trade-vp-placement="LEFT"');
-            expect(html).toContain('data-overlay-opacity="80"');
-            expect(html).toContain('data-testid="cycle-onchart-footprint-zoom"');
-            expect(html).toContain('data-testid="toggle-trade-vp-placement"');
-            expect(html).toContain('data-testid="onchart-footprint-opacity-slider"');
-        });
-    });
-
-    describe('LeftFootprintExecutionPane (Synchronized Left Skeleton Candle & Delta Ladder Pane)', () => {
-        it('builds skeleton execution bars with Bid×Ask ladders, POC, and renders FOOTPRINT / DELTA LADDER / HEATMAP + IMB controls', () => {
-            // Align visible candles to the measured fixture. Unrelated candles must stay blank.
-            const demoBars = createDemoMarketBars(100, 24, 60).map((b,i)=>({
-                ...b, time: (BASE_TIME/1000+(i-14)*60) as typeof b.time,
-                open:100,low:100,high:101,close:101,volume:3,takerBuyVolume:i===14?1:3,
-            }));
-            const snapshot = createTestSnapshot(false);
-            const { executionBars, bucketStep } = buildSkeletonExecutionBars(demoBars, 10, 60, snapshot, [], 14);
-
-            expect(executionBars).toHaveLength(10);
-            expect(bucketStep).toBeGreaterThan(0);
-            expect(executionBars[0].source).toBe('LIVE_TAPE');
-            expect(executionBars[2].cells).toEqual([]);
-            expect(executionBars[0].cells.length).toBeGreaterThan(0);
-            expect(executionBars[0].cells.some((c) => c.isPoc)).toBe(true);
-
-            const html = renderToStaticMarkup(
-                <LeftFootprintExecutionPane
-                    bars={demoBars}
-                    timeframeSeconds={60}
-                    trueFlowSnapshot={snapshot}
-                    hoveredPrice={77900}
-                />,
-            );
-
-            expect(html).toContain('data-testid="left-footprint-execution-pane"');
-            expect(html).toContain('data-testid="exec-mode-footprint"');
-            expect(html).toContain('data-testid="exec-mode-delta-ladder"');
-            expect(html).toContain('data-testid="exec-mode-candle-vp"');
-            expect(html).toContain('data-testid="exec-mode-heatmap-imbalance"');
-            expect(html).toContain('data-testid="exec-zoom-in"');
-            expect(html).toContain('data-testid="exec-zoom-out"');
-            expect(html).toContain('data-testid="exec-sync-toggle"');
-        });
-
-        it('synchronizes skeleton execution bars with visible logical range when synced', () => {
-            const demoBars = createDemoMarketBars(77900, 50, 60);
-            const snapshot = createTestSnapshot(false);
-            const { executionBars } = buildSkeletonExecutionBars(
-                demoBars,
-                10,
-                60,
-                snapshot,
-                [],
-                14,
-                { from: 10, to: 18 },
-                true
-            );
-
-            expect(executionBars.length).toBeLessThanOrEqual(10);
-            expect(executionBars[0].vahPrice).toBeGreaterThanOrEqual(executionBars[0].valPrice);
-            expect(executionBars[0].maxLevelVolume).toBeGreaterThan(0);
-        });
-
-        it('supports 1:1 price scale synchronization and renders price sync toggle', () => {
-            const demoBars = createDemoMarketBars(77900, 30, 60);
-            const snapshot = createTestSnapshot(false);
-            const { minPrice, maxPrice } = buildSkeletonExecutionBars(
-                demoBars,
-                10,
-                60,
-                snapshot,
-                [],
-                14,
-                null,
-                true,
-                { min: 75000, max: 82000 },
-                true
-            );
-
-            expect(minPrice).toBeLessThanOrEqual(75000);
-            expect(maxPrice).toBeGreaterThanOrEqual(82000);
-
-            const html = renderToStaticMarkup(
-                <LeftFootprintExecutionPane
-                    bars={demoBars}
-                    timeframeSeconds={60}
-                    trueFlowSnapshot={snapshot}
-                    mainChartPriceRange={{ min: 75000, max: 82000 }}
-                    hoveredPrice={77900}
-                />
-            );
-
-            expect(html).toContain('data-testid="exec-price-sync-toggle"');
-            expect(html).toContain('PRICE SYNC');
         });
     });
 

@@ -1173,7 +1173,7 @@ export default function RiskTerminal({
                                     type="text"
                                     value={journalNote}
                                     onChange={(e) => setJournalNote(e.target.value)}
-                                    placeholder="Setup thesis (e.g., Sweep of VAL + Footprint absorption)…"
+                                    placeholder="Setup thesis (e.g., Sweep of VAL + absorption)…"
                                     className="w-full rounded border border-[#263548] bg-[#070c14] px-2 py-1 font-sans text-[9.5px] text-zinc-200 outline-none focus:border-cyan-400/50"
                                     data-testid="risk-journal-note-input"
                                 />

@@ -8,23 +8,12 @@ export type VisualPriorityTier = z.infer<typeof VisualPriorityTierSchema>;
 
 export const ChartSplitLayoutModeSchema = z.enum([
     'MODE_A_CANDLE_ONLY',
-    'MODE_B_CANDLE_AND_FOOTPRINT',
     'MODE_C_DUAL_SYNC_CVD',
 ]);
 export type ChartSplitLayoutMode = z.infer<typeof ChartSplitLayoutModeSchema>;
 
 export const PriceScaleFitModeSchema = z.enum(['CANDLE_FIT', 'INCLUDE_WALLS']);
 export type PriceScaleFitMode = z.infer<typeof PriceScaleFitModeSchema>;
-
-export const FootprintPresetIdSchema = z.enum([
-    'CLEAN_FOOTPRINT',
-    'BID_ASK',
-    'DELTA_IMBALANCE',
-    'VOLUME_POC',
-    'ABSORPTION_ANALYSIS',
-    'DETAILED_RESEARCH',
-]);
-export type FootprintPresetId = z.infer<typeof FootprintPresetIdSchema>;
 
 export const WorkspacePresetIdSchema = z.enum([
     'CLEAN_PRICE_ACTION',

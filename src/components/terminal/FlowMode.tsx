@@ -1,18 +1,16 @@
 'use client';
 
 import React from 'react';
-import { Activity, BarChart2, Layers, Waves } from 'lucide-react';
+import { Activity, BarChart2, Waves } from 'lucide-react';
 import type { CaptureCoverageV1, MarketEvidenceV1 } from '../../lib/orderflow/contracts';
 import type { TrueFlowSnapshotV1 } from '../../lib/orderflow/true-flow-contracts';
 import { cn } from '../../lib/ui/cn';
 import TrueCvdPane from './TrueCvdPane';
-import FootprintChartOverlay from './FootprintChartOverlay';
 import CapturedVolumeProfileOverlay from './CapturedVolumeProfileOverlay';
 
 export interface FlowModeProps {
     liquidityStatus: 'LIVE' | 'BUFFERING' | 'PAUSED' | 'OFFLINE' | 'GAP' | 'STALE';
     retainedFrames: number;
-    footprintStatus: 'READY' | 'AWAITING_CAPTURE' | 'REPLAY' | 'NOT_CONNECTED';
     cvdStatus: 'TRADE_BASED' | 'BAR_PRECISION' | 'REPLAY' | 'UNAVAILABLE';
     currentCvdUsd: number | null;
     events: MarketEvidenceV1[];
@@ -34,7 +32,6 @@ function compactUsd(value: number | null): string {
 export default function FlowMode({
     liquidityStatus,
     retainedFrames,
-    footprintStatus,
     cvdStatus,
     currentCvdUsd,
     events,
@@ -45,13 +42,6 @@ export default function FlowMode({
     const latestSegment = trueFlowSnapshot?.cvdSegments.at(-1);
     const effectiveCvdStatus = latestSegment ? 'TRADE_BASED' : cvdStatus;
     const effectiveCvdUsd = latestSegment ? latestSegment.finalCumulativeDeltaNotionalUsd : currentCvdUsd;
-    const effectiveFootprintStatus = trueFlowSnapshot && trueFlowSnapshot.footprintBars.length > 0 ? 'READY' : footprintStatus;
-
-    const imbalancedCellsCount = trueFlowSnapshot?.footprintBars.reduce(
-        (sum, bar) => sum + (bar.footprint?.cells ?? []).filter((c) => c.buyImbalance || c.sellImbalance).length,
-        0,
-    ) ?? 0;
-
     return (
         <div className={cn('space-y-2.5 p-3 font-sans text-[#D8DEE8]', className)} data-testid="flow-mode-container">
             <div className="rounded border border-[#18212C] bg-[#0C1118] p-3">
@@ -69,35 +59,6 @@ export default function FlowMode({
                 </div>
                 <div className="mt-2 font-mono text-lg font-black text-[#D8DEE8]">{retainedFrames.toLocaleString()} <span className="text-[9px] font-normal text-[#8390A0]">retained frames</span></div>
                 <p className="mt-1 text-[9px] text-[#5C697A]">This is capture coverage, not an institutional-activity signal.</p>
-            </div>
-
-            <div className="rounded border border-[#18212C] bg-[#0C1118] p-3" data-testid="flow-footprint-container">
-                <div className="flex items-center justify-between font-mono text-[9px] font-bold text-[#8390A0]">
-                    <span className="flex items-center gap-1.5"><Layers className="size-3 text-[#39A9F5]" />FOOTPRINT</span>
-                    <span data-testid="flow-footprint-status">{effectiveFootprintStatus}</span>
-                </div>
-                {trueFlowSnapshot && trueFlowSnapshot.footprintBars.length > 0 ? (
-                    <div className="mt-2 font-mono text-[9px] text-[#8390A0]">
-                        <div className="flex justify-between">
-                            <span>CAPTURED BARS:</span>
-                            <span className="font-bold text-[#D8DEE8]">{trueFlowSnapshot.footprintBars.length}</span>
-                        </div>
-                        <div className="flex justify-between mt-0.5">
-                            <span>TOTAL TRADES:</span>
-                            <span className="text-[#D8DEE8]">{trueFlowSnapshot.totals.tradeCount}</span>
-                        </div>
-                        {imbalancedCellsCount > 0 ? (
-                            <div className="flex justify-between mt-0.5" data-testid="flow-imbalance-count">
-                                <span>DIAGONAL IMBALANCES:</span>
-                                <span className="font-bold text-[#E5A83B]">{imbalancedCellsCount} cells</span>
-                            </div>
-                        ) : (
-                            <p className="mt-1 text-[8px] text-[#5C697A]">Trade-classified cells active. Diagonal imbalance enabled (ratio ≥ 3.0, min $50k).</p>
-                        )}
-                    </div>
-                ) : (
-                    <p className="mt-2 text-[9px] leading-relaxed text-[#8390A0]">Trade-classified footprint calculation active in UX16.2+. No bar imbalance is inferred from candles.</p>
-                )}
             </div>
 
             <div className="rounded border border-[#18212C] bg-[#0C1118] p-3" data-testid="flow-cvd-container">
@@ -141,12 +102,6 @@ export default function FlowMode({
                 <details className="rounded border border-[#18212C] bg-[#0C1118]" data-testid="flow-true-cvd-details">
                     <summary className="cursor-pointer px-3 py-2 font-mono text-[9px] font-semibold text-[#D8DEE8]">Inspect captured CVD segments</summary>
                     <div className="h-64 border-t border-[#18212C]"><TrueCvdPane snapshot={trueFlowSnapshot} showProvenance={false} /></div>
-                </details>
-            )}
-            {trueFlowSnapshot && trueFlowSnapshot.footprintBars.length > 0 && (
-                <details className="rounded border border-[#18212C] bg-[#0C1118]" data-testid="flow-footprint-details">
-                    <summary className="cursor-pointer px-3 py-2 font-mono text-[9px] font-semibold text-[#D8DEE8]">Inspect captured footprint</summary>
-                    <div className="h-72 border-t border-[#18212C]"><FootprintChartOverlay bars={trueFlowSnapshot.footprintBars} /></div>
                 </details>
             )}
             {trueFlowSnapshot && trueFlowSnapshot.tradeVolumeProfile.rows.length > 0 && (

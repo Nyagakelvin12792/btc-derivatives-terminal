@@ -1,7 +1,6 @@
 import type { DemoMarketBar } from '../ui/market-fixtures';
 import type {
     ChartSplitLayoutMode,
-    FootprintPresetId,
     PriceScaleFitMode,
 } from '../ui/design-tokens';
 
@@ -73,94 +72,6 @@ export interface AggregatedFootprintBar {
         | 'FLAT_PRICE_NEGATIVE_DELTA';
     provenance: 'LIVE_TAPE' | 'INTRABAR_KLINES';
 }
-
-export interface FootprintPresetConfig {
-    id: FootprintPresetId;
-    label: string;
-    description: string;
-    displayMode: 'FOOTPRINT' | 'DELTA_LADDER' | 'CANDLE_VP' | 'HEATMAP';
-    showImbalances: boolean;
-    showStackedZones: boolean;
-    showPocMigration: boolean;
-    showAbsorptionMarkers: boolean;
-    showUnfinishedAuctions: boolean;
-    footerRows: ('DELTA' | 'VOLUME' | 'DELTA_PCT' | 'POC')[];
-}
-
-export const FOOTPRINT_PRESETS: Record<FootprintPresetId, FootprintPresetConfig> = {
-    CLEAN_FOOTPRINT: {
-        id: 'CLEAN_FOOTPRINT',
-        label: 'Clean Footprint',
-        description: 'Candles + volume histogram + gold POC + compact Delta footer.',
-        displayMode: 'CANDLE_VP',
-        showImbalances: false,
-        showStackedZones: false,
-        showPocMigration: false,
-        showAbsorptionMarkers: false,
-        showUnfinishedAuctions: false,
-        footerRows: ['DELTA', 'VOLUME'],
-    },
-    BID_ASK: {
-        id: 'BID_ASK',
-        label: 'Bid × Ask',
-        description: 'Traditional Bid × Ask split ladder with diagonal imbalances and gold POC.',
-        displayMode: 'FOOTPRINT',
-        showImbalances: true,
-        showStackedZones: false,
-        showPocMigration: false,
-        showAbsorptionMarkers: false,
-        showUnfinishedAuctions: false,
-        footerRows: ['DELTA', 'DELTA_PCT'],
-    },
-    DELTA_IMBALANCE: {
-        id: 'DELTA_IMBALANCE',
-        label: 'Delta & Imbalance',
-        description: 'Price-level delta ladder with stacked imbalance zones and diagonal ratio highlights.',
-        displayMode: 'DELTA_LADDER',
-        showImbalances: true,
-        showStackedZones: true,
-        showPocMigration: true,
-        showAbsorptionMarkers: true,
-        showUnfinishedAuctions: false,
-        footerRows: ['DELTA', 'DELTA_PCT'],
-    },
-    VOLUME_POC: {
-        id: 'VOLUME_POC',
-        label: 'Volume POC',
-        description: 'Per-candle volume profile with cVAH/cVAL shading and POC migration path.',
-        displayMode: 'CANDLE_VP',
-        showImbalances: false,
-        showStackedZones: false,
-        showPocMigration: true,
-        showAbsorptionMarkers: false,
-        showUnfinishedAuctions: false,
-        footerRows: ['VOLUME', 'POC'],
-    },
-    ABSORPTION_ANALYSIS: {
-        id: 'ABSORPTION_ANALYSIS',
-        label: 'Absorption Analysis',
-        description: 'Location-gated absorption/exhaustion candidates and price-delta divergence.',
-        displayMode: 'HEATMAP',
-        showImbalances: true,
-        showStackedZones: true,
-        showPocMigration: true,
-        showAbsorptionMarkers: true,
-        showUnfinishedAuctions: false,
-        footerRows: ['DELTA', 'DELTA_PCT', 'VOLUME'],
-    },
-    DETAILED_RESEARCH: {
-        id: 'DETAILED_RESEARCH',
-        label: 'Detailed Research',
-        description: 'Full Bid × Ask matrix, stacked imbalances, unfinished auctions, and 4-row statistical footer.',
-        displayMode: 'FOOTPRINT',
-        showImbalances: true,
-        showStackedZones: true,
-        showPocMigration: true,
-        showAbsorptionMarkers: true,
-        showUnfinishedAuctions: true,
-        footerRows: ['DELTA', 'DELTA_PCT', 'VOLUME', 'POC'],
-    },
-};
 
 /**
  * Determines the semantic zoom tier from column pixel width and cell pixel height.

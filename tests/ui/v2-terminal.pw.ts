@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { replayFootprint } from '../../src/lib/orderflow/replay-footprint';
+import { AggregateTradeTape } from '../../src/lib/orderflow/aggregate-trade-tape';
+import { deriveTrueFlowSnapshotV1 } from '../../src/lib/orderflow/true-flow';
 import type { ClassifiedTradeV1 } from '../../src/lib/orderflow/contracts';
 
 test('V2 independent studies survive selective removal, visibility and reload', async ({ page }) => {
@@ -73,17 +74,21 @@ test('V2 independent studies survive selective removal, visibility and reload', 
     expect(alive[2]).toEqual(before[4]);
     await page.keyboard.press('Escape');
     await page.getByText('TDI', { exact: true }).first().click();
-    await expect(page.getByTestId('tdi-candles').locator('rect').first()).toBeVisible();
+    const tdi = page.locator('svg[aria-label="Traders Dynamic Index"]');
+    await expect(tdi).toBeVisible();
+    await expect(tdi.locator('polyline')).toHaveCount(5);
+    await expect(tdi.locator('rect')).toHaveCount(0);
+    await expect(page.getByTestId('tdi-candles')).toHaveCount(0);
+    await page.getByText('CVD', { exact: true }).first().click();
+    await expect(page.getByTestId('study-pane-inner-legend')).toContainText('Cumulative Volume Delta');
     const layers = page.getByRole('group', { name: 'Order flow layers' });
-    await layers.getByRole('button', { name: 'Footprint' }).click();
-    await page.getByTestId('zoom-footprint').click();
-    await expect(page.getByTestId('candle-footprint-canvas-overlay')).toHaveAttribute('data-density', 'EMPTY');
+    await expect(layers.getByRole('button', { name: /footprint|big trades/i })).toHaveCount(0);
     await expect(page.getByTestId('liquidation-marker')).toHaveCount(0);
     await expect(page.getByTestId('big-trade')).toHaveCount(0);
     expect(errors).toEqual([]);
 });
 
-test('live-mode fixtures separate forced orders, tape, depth and zoomed footprints', async ({ page }) => {
+test('live fixtures retain tape, liquidations and depth after retired layers are removed', async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 950 });
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -156,8 +161,26 @@ test('live-mode fixtures separate forced orders, tape, depth and zoomed footprin
             lastTradeId: i + 1,
         };
     });
-    const snapshot = replayFootprint(trades, now, 'BINANCE_PERP', '1h')!;
-    snapshot.coverage.dataMode = 'LIVE';
+    const tape = new AggregateTradeTape({ venue: 'BINANCE_PERP' });
+    for (const t of trades) {
+        tape.ingest(
+            {
+                e: 'aggTrade',
+                E: t.eventTime,
+                T: t.tradeTime,
+                s: t.symbol,
+                a: t.aggregateTradeId,
+                f: t.firstTradeId,
+                l: t.lastTradeId,
+                p: String(t.price),
+                q: String(t.quantityBtc),
+                m: t.buyerIsMaker,
+            },
+            now,
+        );
+    }
+    const snapshot = deriveTrueFlowSnapshotV1(tape.snapshot(now), { interval: '1h', priceBucket: 10 });
+    expect(snapshot.totals.tradeCount).toBe(trades.length);
     await page.addInitScript(
         ({ snapshot, trades, now }) => {
             localStorage.setItem(
@@ -167,6 +190,7 @@ test('live-mode fixtures separate forced orders, tape, depth and zoomed footprin
                     state: {
                         dataMode: 'LIVE',
                         marketVenue: 'BINANCE_PERP',
+                        chartLayers: { footprint: true, leftExecutionPane: true },
                         timeframe: '1H',
                         studyPaneOpen: true,
                         activeOrderFlowStudy: 'CVD',
@@ -250,32 +274,22 @@ test('live-mode fixtures separate forced orders, tape, depth and zoomed footprin
     const click = (name: string) => layers.getByRole('button', { name, exact: true }).click();
     await click('Liquidations');
     await expect(page.getByTestId('liquidation-marker')).toHaveAttribute('title', /Long liquidation/);
-    await click('Big trades');
-    await expect(page.getByTestId('big-trade').first()).toBeVisible();
+    await expect(layers.getByRole('button', { name: /Footprint|Big trades/i })).toHaveCount(0);
+    await expect(page.getByTestId('big-trade')).toHaveCount(0);
+    await expect(page.getByTestId('candle-footprint-canvas-overlay')).toHaveCount(0);
+    await expect(page.getByTestId('left-footprint-execution-pane')).toHaveCount(0);
     await click('Heatmap');
     await expect(page.getByTestId('liquidity-heatmap')).toHaveAttribute('data-cell-count', /^[1-9]/);
     await page.getByTestId('liquidity-settings-btn').click();
     await page.getByTestId('liquidity-color-select').selectOption('THERMAL');
     await page.getByRole('button', { name: 'Close Heatmap settings' }).click();
     await expect(page.getByTestId('liquidity-heatmap')).toHaveAttribute('data-color-theme', 'THERMAL');
-    await click('Footprint');
-    const fp = page.getByTestId('candle-footprint-canvas-overlay');
-    await expect(fp).toHaveAttribute('data-density', 'OVERVIEW');
-    await page.getByTestId('zoom-footprint').click();
-    await expect(fp).toHaveAttribute('data-density', 'DETAILED');
-    await expect(fp).toContainText('Bid × Ask · BTC');
-    const chart = page.getByRole('group', { name: /Live BTC price chart/ });
-    await expect
-        .poll(() =>
-            chart.evaluate(
-                (el) => Number(el.getAttribute('data-visible-to')) - Number(el.getAttribute('data-visible-from')),
-            ),
-        )
-        .toBeGreaterThan(5);
-    await click('Fit');
-    await expect(fp).toHaveAttribute('data-density', 'OVERVIEW');
     await click('Liquidations');
     await expect(page.getByTestId('liquidation-marker')).toHaveCount(0);
-    await expect(page.getByTestId('big-trade').first()).toBeVisible();
+    await page.getByTestId('right-rail-order-flow-btn').click();
+    const panel = page.getByRole('complementary', { name: 'Order flow research' });
+    await expect(panel.getByRole('button', { name: 'Tape', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(panel.getByTestId('trade-tape').locator('details').first()).toBeVisible();
+    await expect(panel).not.toContainText(/footprint|big trades?|bubbles/i);
     expect(errors).toEqual([]);
 });

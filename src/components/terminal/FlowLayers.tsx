@@ -1,18 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Grid2X2, Waves, Diamond, Bubbles } from 'lucide-react';
+import { Waves, Diamond } from 'lucide-react';
 import { readLiquidation, recordLiquidation, type Liquidation } from '../../lib/orderflow/observed-liquidations';
 
 export type FlowControls = {
-    bubbles: boolean;
-    setBubbles: (on: boolean) => void;
-    minUsd: number;
-    setMinUsd: (n: number) => void;
     liquidations: Liquidation[];
 };
 
 export function useFlowLayers(live: boolean, perp: boolean) {
-    const [bubbles, setBubbles] = useState(false);
-    const [minUsd, setMinUsd] = useState(0);
     const [showLiq, setShowLiq] = useState(false);
     const [rows, setRows] = useState<Liquidation[]>([]);
     const [status, setStatus] = useState('Connecting');
@@ -63,10 +57,6 @@ export function useFlowLayers(live: boolean, perp: boolean) {
         };
     }, [enabled]);
     return {
-        bubbles,
-        setBubbles,
-        minUsd,
-        setMinUsd,
         showLiq,
         setShowLiq,
         liquidations: enabled ? rows : [],
@@ -78,44 +68,17 @@ export function useFlowLayers(live: boolean, perp: boolean) {
 
 export function FlowLayers({
     flow,
-    footprint,
     depth,
     toggle,
-    zoomHost,
-    hasTape,
     hasDepth,
-    hasTrades,
 }: {
     flow: ReturnType<typeof useFlowLayers>;
-    footprint: boolean;
     depth: boolean;
-    toggle: (key: 'footprint' | 'liquidityHeatmap') => void;
-    zoomHost: (host: HTMLDivElement | null) => void;
-    hasTape: boolean;
+    toggle: (key: 'liquidityHeatmap') => void;
     hasDepth: boolean;
-    hasTrades: boolean;
 }) {
     return (
         <div className="v2-layers" role="group" aria-label="Order flow layers">
-            <button
-                type="button"
-                aria-pressed={footprint}
-                onClick={() => toggle('footprint')}
-                title="Zoom in to see executed bid × ask volume in BTC"
-            >
-                <Grid2X2 />
-                Footprint
-            </button>
-            <div className="v2-zoom" ref={zoomHost} />
-            <button
-                type="button"
-                aria-pressed={flow.bubbles}
-                onClick={() => flow.setBubbles(!flow.bubbles)}
-                title="Large aggressor clusters · adjust in Flow → Tape"
-            >
-                <Bubbles />
-                Big trades
-            </button>
             <button
                 type="button"
                 aria-pressed={flow.showLiq}
@@ -134,8 +97,6 @@ export function FlowLayers({
                 <Waves />
                 Heatmap
             </button>
-            {footprint && !hasTrades && <small>Awaiting trade rows</small>}
-            {flow.bubbles && !hasTape && <small>Live tape required</small>}
             {flow.showLiq && (
                 <small>
                     {flow.perp && flow.live

@@ -14,7 +14,6 @@ const BASE_CUSTOM: WorkspacePresetSnapshot = {
         gammaRegime: true,
         gammaFlip: true,
         sessions: false,
-        footprint: false,
         liquidityHeatmap: false,
     },
     studyPaneOpen: true,
@@ -34,12 +33,12 @@ describe('D1.11 workspace presets and reversible custom snapshots', () => {
         expect(analysis.chartLayers.avwap).toBe(true);
         expect(analysis.chartLayers.volumeProfile).toBe(true);
         expect(analysis.chartLayers.walls).toBe(true);
-        expect(analysis.chartLayers.footprint).toBe(false);
+        expect(analysis.chartLayers).not.toHaveProperty('footprint');
         expect(analysis.studyPaneOpen).toBe(false);
         expect(analysis.rightSidebarPanel).toBe('NONE');
 
         const execution = resolveWorkspacePresetPatch('EXECUTION', BASE_CUSTOM, BASE_CUSTOM);
-        expect(execution.chartLayers.footprint).toBe(true);
+        expect(execution.chartLayers).not.toHaveProperty('footprint');
         expect(execution.studyPaneOpen).toBe(true);
         expect(execution.activeOrderFlowStudy).toBe('CVD');
         expect(execution.jevDrawerOpen).toBe(true);

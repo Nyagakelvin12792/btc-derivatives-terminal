@@ -57,16 +57,6 @@ export function MacroYieldTabIcon({ className = 'size-3.5' }: IconProps) {
     );
 }
 
-export function FootprintLadderTabIcon({ className = 'size-3.5' }: IconProps) {
-    return (
-        <svg viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
-            <path d="M9 2.5V15.5" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
-            <path d="M4.5 5H8.5M3 8.5H8.5M5.5 12H8.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-            <path d="M9.5 5H14.5M9.5 8.5H12.5M9.5 12H15" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" opacity="0.65" />
-        </svg>
-    );
-}
-
 export function JevReticleIcon({ className = 'size-3.5' }: IconProps) {
     return (
         <svg viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">

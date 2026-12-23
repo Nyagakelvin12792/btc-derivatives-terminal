@@ -107,7 +107,7 @@ test.describe('UX16.0 Calm Analytical Instrument Shell & Modes', () => {
         const flowContainer = page.getByTestId('flow-mode-container');
         await expect(flowContainer).toBeVisible();
         await expect(page.getByTestId('flow-liquidity-surface-container')).toBeVisible();
-        await expect(page.getByTestId('flow-footprint-container')).toBeVisible();
+        await expect(page.getByTestId('flow-footprint-container')).toHaveCount(0);
         await expect(page.getByTestId('flow-cvd-container')).toBeVisible();
         await expect(page.getByTestId('flow-events-container')).toBeVisible();
         await expect(flowContainer.getByText('UNAVAILABLE')).toBeVisible();

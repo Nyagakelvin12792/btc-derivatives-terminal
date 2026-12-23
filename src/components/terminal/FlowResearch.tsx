@@ -5,7 +5,7 @@ import SidePaneResizeDivider from './SidePaneResizeDivider';
 import type { ClassifiedTradeV1 as Trade } from '../../lib/orderflow/contracts';
 import type { RawDepthTopBookSnapshot as Book } from '../../lib/binance/liquidity-worker-protocol';
 import type { MarketVenue } from '../../lib/binance/types';
-import { printBar, tapeStats, clusters, type Candle, depthStep } from '../../lib/orderflow/desk-metrics';
+import { tapeStats, type Candle, depthStep } from '../../lib/orderflow/desk-metrics';
 import {
     advanceDesk,
     tracker,
@@ -53,7 +53,6 @@ const phases: Phase[] = [
 const blank: Trade[] = [];
 type Props = {
     flow?: import('./FlowLayers').FlowControls;
-    inspectPrint: { time: number } | null;
     candlesLive: boolean;
     live: boolean;
     venue: MarketVenue;
@@ -69,9 +68,8 @@ type Props = {
     depthGap: number;
     levels: Level[];
     ctx: Context;
-    showFoot: boolean;
     showDepth: boolean;
-    toggle: (k: 'footprint' | 'liquidityHeatmap') => void;
+    toggle: (k: 'liquidityHeatmap') => void;
     host: () => HTMLDivElement | null;
     xy: (t: number, p: number) => [number | null, number | null];
     price: (y: number) => number | null;
@@ -96,192 +94,6 @@ function read<T>(key: string, fallback: T): T {
     } catch {
         return fallback;
     }
-}
-function Ladder({ p }: { p: Props }) {
-    const [offset, select] = useState(1),
-        [tick, step] = useState(5),
-        [min, size] = useState(50000);
-    const [fixed, lock] = useState<number | null>(p.inspectPrint?.time ?? null);
-    useEffect(() => {
-        if (p.inspectPrint) lock(p.inspectPrint.time);
-    }, [p.inspectPrint]);
-    const bar = fixed
-        ? p.bars.find((x) => x.time === fixed)
-        : offset
-          ? p.bars.findLast((b) => (b.time + p.step) * 1000 <= p.now)
-          : p.bars.at(-1);
-    const [remote, set] = useState<{ t: number; rows: Trade[]; message: string } | null>(null);
-    const from = bar ? bar.time * 1000 : 0,
-        end = from + p.step * 1000;
-    const local = useMemo(
-        () => (bar ? printBar(p.trades, bar, p.step, p.now, tick, min) : null),
-        [p.trades, bar, p.step, p.now, tick, min],
-    );
-    const data = useMemo(
-        () =>
-            bar && remote?.t === from && remote.rows.length && !local?.complete
-                ? printBar(remote.rows, bar, p.step, p.now, tick, min)
-                : local,
-        [remote, from, bar, p.step, p.now, local, tick, min],
-    );
-    const [filter, filterSet] = useState(false);
-    useEffect(() => {
-        if (!p.live || !from || p.step > 3600 || local?.complete || end > p.now) return;
-        const c = new AbortController();
-        set({ t: from, rows: [], message: 'Checking historical prints…' });
-        fetch(
-            '/api/binance/agg-trades?venue=' +
-                p.venue +
-                '&startTime=' +
-                from +
-                '&endTime=' +
-                (end - 1) +
-                '&maxChunks=4',
-            { signal: c.signal },
-        )
-            .then((r) => (r.ok ? r.json() : null))
-            .then((x) => {
-                if (!c.signal.aborted)
-                    set({
-                        t: from,
-                        rows: x?.venue === p.venue ? (x.trades ?? []) : [],
-                        message: x?.unavailableReason ?? (x?.trades?.length ? 'Historical tape' : 'No historical tape'),
-                    });
-            })
-            .catch(() => {
-                if (!c.signal.aborted) set({ t: from, rows: [], message: 'History unavailable' });
-            });
-        return () => c.abort();
-    }, [from, end, p.live, p.step, p.venue, local?.complete]);
-    return (
-        <div className="space-y-2">
-            <button className={button} aria-pressed={p.showFoot} onClick={() => p.toggle('footprint')}>
-                {p.showFoot ? 'Hide' : 'Show'} chart footprint
-            </button>
-            <p>
-                Zoom in for cells. Live chart cells show captured trades only. The ladder checks a closed candle against
-                exchange volume.
-            </p>
-            <select
-                className={input}
-                aria-label="Footprint candle"
-                value={fixed ?? -offset}
-                onChange={(e) => {
-                    const n = +e.target.value;
-                    lock(n > 0 ? n : null);
-                    if (n <= 0) select(-n);
-                }}
-            >
-                <option value={-1}>Latest closed candle</option>
-                <option value={0}>Forming candle</option>
-                {fixed && bar && !p.bars.slice(-100).includes(bar) && (
-                    <option value={fixed}>{time(fixed * 1000)} UTC</option>
-                )}
-                {p.bars
-                    .slice(-100)
-                    .reverse()
-                    .map((x) => (
-                        <option key={x.time} value={x.time}>
-                            {time(x.time * 1000)} UTC
-                        </option>
-                    ))}
-            </select>
-            <div className="flex flex-wrap gap-2">
-                <label>
-                    Row ${' '}
-                    <select className={input} value={tick} onChange={(e) => step(+e.target.value)}>
-                        {[1, 5, 10, 25, 50, 100].map((n) => (
-                            <option key={n}>{n}</option>
-                        ))}
-                    </select>
-                </label>
-                <label>
-                    Min USD{' '}
-                    <select className={input} value={min} onChange={(e) => size(+e.target.value)}>
-                        {[0, 10000, 50000, 100000, 250000].map((n) => (
-                            <option key={n}>{n}</option>
-                        ))}
-                    </select>
-                </label>
-                <label>
-                    <input type="checkbox" checked={filter} onChange={(e) => filterSet(e.target.checked)} /> Filter rows
-                </label>
-            </div>
-            {bar && data ? (
-                <>
-                    <div className={card}>
-                        <b>
-                            {time(from)} ·{' '}
-                            {data.complete
-                                ? 'Reconciled'
-                                : end > p.now
-                                  ? 'Forming · unconfirmed'
-                                  : 'Incomplete · no confirmation'}
-                        </b>
-                        <p>
-                            {fmt(data.volume)} / {fmt(bar.volume)} BTC · {data.count} prints ·{' '}
-                            {remote?.t === from && !local?.complete ? remote.message : 'Session tape'}
-                        </p>
-                        <p>
-                            Δ {money(data.delta)} · min {money(data.low)} · max {money(data.high)}
-                        </p>
-                        <p>
-                            POC {fmt(data.poc)} · Unfinished{' '}
-                            {data.complete
-                                ? [data.unfinishedHigh ? 'high' : '', data.unfinishedLow ? 'low' : '']
-                                      .filter(Boolean)
-                                      .join(' & ') || 'neither'
-                                : 'unknown'}
-                        </p>
-                        {!data.complete && (
-                            <p>
-                                Missing volume or taker mismatch. Historical repair covers up to 4,000 prints for
-                                candles up to 1h.
-                            </p>
-                        )}
-                    </div>
-                    <p>
-                        USD · 3× diagonal, $25k difference · ◆ three adjacent rows. Unfinished means both sides traded
-                        in the extreme price bin.
-                    </p>
-                    <div className="max-h-72 overflow-auto">
-                        <table className="w-full text-right">
-                            <thead>
-                                <tr>
-                                    <th>Price</th>
-                                    <th>Bid ×</th>
-                                    <th>Ask</th>
-                                    <th>Delta</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {data.rows
-                                    .slice()
-                                    .reverse()
-                                    .filter((r) => !filter || r.bid + r.ask >= min)
-                                    .map((r) => (
-                                        <tr
-                                            key={r.price}
-                                            className={r.price === data.poc ? 'bg-[var(--accent-soft)] font-bold' : ''}
-                                        >
-                                            <td>
-                                                {r.stack ? '◆ ' : ''}
-                                                {r.price}
-                                            </td>
-                                            <td className={r.sell ? 'text-rose-500 font-bold' : ''}>{money(r.bid)}</td>
-                                            <td className={r.buy ? 'text-teal-500 font-bold' : ''}>{money(r.ask)}</td>
-                                            <td>{money(r.ask - r.bid)}</td>
-                                        </tr>
-                                    ))}
-                            </tbody>
-                        </table>
-                    </div>
-                </>
-            ) : (
-                <p>No candle selected</p>
-            )}
-        </div>
-    );
 }
 function Depth({ history, p }: { history: Snapshot[]; p: Props }) {
     const [at, choose] = useState(0);
@@ -625,7 +437,7 @@ export default function FlowResearch(p: Props) {
         if (p.externalOpen === undefined) setInternalOpen(next);
         p.onOpenChange?.(next);
     };
-    const [tab, select] = useState('Footprint'),
+    const [tab, select] = useState('Tape'),
         [query, search] = useState(''),
         [focus, pick] = useState<EventRow | null>(null);
     const [target, setTarget] = useState(''),
@@ -638,16 +450,10 @@ export default function FlowResearch(p: Props) {
         [useTdi, enableTdi] = useState<boolean>(() => read(key + 'tdi', false));
     const [toast, announce] = useState<EventRow | null>(null),
         [error, fail] = useState(false);
-    const [localBubbles, setLocalBubbles] = useState(false);
-    const bubbles = p.flow?.bubbles ?? localBubbles, overlay = p.flow?.setBubbles ?? setLocalBubbles;
-    const minUsd = p.flow?.minUsd ?? 0;
     const liquidations = p.flow?.liquidations ?? [];
     const [side, filter] = useState('Both'),
-        [percent, cut] = useState(95),
         [span, period] = useState(60),
-        [ms, bucket] = useState(1000),
         [anchor, setAnchor] = useState(0);
-    const [chosen, inspect] = useState<ReturnType<typeof clusters>[number] | null>(null);
     const [history, setHistory] = useState<Snapshot[]>([]);
     const last = useRef<{ book: Book; prior: Book | null; gap: number } | null>(null);
     const engine = useRef(tracker());
@@ -674,22 +480,11 @@ export default function FlowResearch(p: Props) {
         () => tapeStats(p.live ? p.trades : blank, p.now, anchor || p.now - span * 1000),
         [p.trades, p.live, p.now, anchor, span],
     );
-    const groups = useMemo(() => {
-        if (!p.live || (!bubbles && (!open || tab !== 'Tape'))) return [];
-        const list = clusters(
-            stats.rows.filter((x) => x.tradeTime >= p.now - span * 1000),
-            ms,
-        );
-        const sorted = list.map((x) => x.usd).sort((a, b) => a - b);
-        const min = sorted[Math.floor((sorted.length * percent) / 100)] ?? 0;
-        return list.filter((x) => x.usd >= Math.max(min,minUsd) && (side === 'Both' || side === x.side)).reverse();
-    }, [stats.rows, span, ms, percent, minUsd, side, p.now, bubbles, open, tab, p.live]);
-    useEffect(() => {
-        if (p.inspectPrint) {
-            select('Footprint');
-            toggle(true);
-        }
-    }, [p.inspectPrint]);
+    const prints = useMemo(() => {
+        if (!open || tab !== 'Tape' || !p.live || !p.healthy) return [];
+        return stats.rows.filter(t => t.tradeTime >= p.now - span * 1000 && (side === 'Both' || t.aggressor === side))
+            .slice(-100).reverse();
+    }, [open, tab, p.live, p.healthy, stats.rows, p.now, span, side]);
     const newest = p.bars.at(-1);
     const closed =
         p.candlesLive &&
@@ -883,7 +678,7 @@ export default function FlowResearch(p: Props) {
     }, [p.live]);
     const layer = useRef<HTMLDivElement>(null);
     useEffect(() => {
-        if (!p.live || (!bubbles && !events.length && !liquidations.length)) return;
+        if (!p.live || (!events.length && !liquidations.length)) return;
         let id = 0;
         const draw = () => {
             if (layer.current)
@@ -899,7 +694,7 @@ export default function FlowResearch(p: Props) {
         };
         draw();
         return () => cancelAnimationFrame(id);
-    }, [p.live, bubbles, events.length, liquidations.length]);
+    }, [p.live, events.length, liquidations.length]);
     const barTime = (at: number) => Math.floor(at / (1000 * p.step)) * p.step;
     const markers = events
         .slice(0, 100)
@@ -926,32 +721,6 @@ export default function FlowResearch(p: Props) {
                         style={{width:size,height:size,clipPath:'polygon(50% 0,100% 50%,50% 100%,0 50%)',
                             background:row.side==='Long'?'#ffb64b':'#ae85ff'}}/>;
                 })}
-                {ready &&
-                    bubbles &&
-                    groups.slice(0, 60).map((g) => {
-                        const d = Math.min(40, 5 + Math.sqrt(g.usd / 2500));
-                        return (
-                            <button
-                                key={g.time + g.side}
-                                data-point={g.time / 1000}
-                                data-testid="big-trade"
-                                data-price={g.price}
-                                title={time(g.time) + ' ' + g.side + ' ' + money(g.usd)}
-                                className="pointer-events-auto absolute left-0 top-0 rounded-full border"
-                                style={{
-                                    width: d,
-                                    height: d,
-                                    background: g.side === 'BUY' ? '#10b98155' : '#f43f5e55',
-                                    borderColor: g.side === 'BUY' ? '#10b981' : '#f43f5e',
-                                }}
-                                onClick={() => {
-                                    inspect(g);
-                                    select('Tape');
-                                    toggle(true);
-                                }}
-                            />
-                        );
-                    })}
                 {p.live &&
                     markers.map((e) => (
                         <button
@@ -984,7 +753,7 @@ export default function FlowResearch(p: Props) {
                 data-testid="right-rail-order-flow-btn"
                 aria-label="Order flow"
                 aria-expanded={open}
-                title="Order flow (Footprint · Tape · Depth · Visits · Alerts)"
+                title="Order flow (Tape · Depth · Visits · Alerts)"
                 className={
                     'col-start-3 row-start-1 justify-self-center self-start mt-2 z-30 flex h-8 w-8 items-center justify-center rounded-[var(--radius-sm)] border transition-colors cursor-pointer ' +
                     (open
@@ -1047,7 +816,7 @@ export default function FlowResearch(p: Props) {
                             </button>
                         </div>
                     <div className="my-2 flex flex-wrap gap-2 border-b border-[var(--border-strong)]">
-                        {['Footprint', 'Tape', 'Depth', 'Visits', 'Alerts'].map((k) => (
+                        {['Tape', 'Depth', 'Visits', 'Alerts'].map((k) => (
                             <button
                                 key={k}
                                 aria-pressed={tab === k}
@@ -1075,14 +844,9 @@ export default function FlowResearch(p: Props) {
                             )}
                             {!closed && <p>Waiting for consecutive chart candles. Close signals and TDI paused.</p>}
                             {error && <p>Browser storage unavailable. Changes are temporary.</p>}
-                            {tab === 'Footprint' && <Ladder p={p} />}
                             {tab === 'Depth' && <Depth p={p} history={history} />}
                             {tab === 'Tape' && (
                                 <div className="space-y-2">
-                                    {p.flow && <label className="flex items-center justify-between">Big trade minimum USD
-                                        <input type="number" min="0" step="10000" className={input+' w-28'} value={minUsd}
-                                            onChange={e=>p.flow?.setMinUsd(Math.max(0,Number(e.target.value)))}/>
-                                    </label>}
                                     {liquidations.length>0 && <div className="max-h-32 overflow-auto">
                                         <strong>Sampled liquidations · UTC</strong>
                                         {liquidations.map(r=><div key={r.id} className="flex justify-between font-mono">
@@ -1090,13 +854,6 @@ export default function FlowResearch(p: Props) {
                                             <span>{r.price.toFixed(1)}</span><span>{money(r.usd)}</span></div>)}
                                     </div>}
                                     <div className="flex flex-wrap gap-2">
-                                        <button
-                                            aria-pressed={bubbles}
-                                            className={button}
-                                            onClick={() => overlay(!bubbles)}
-                                        >
-                                            {bubbles ? 'Hide' : 'Show'} bubbles
-                                        </button>
                                         <select
                                             className={input}
                                             aria-label="Aggressor"
@@ -1105,18 +862,6 @@ export default function FlowResearch(p: Props) {
                                         >
                                             {['Both', 'BUY', 'SELL'].map((x) => (
                                                 <option key={x}>{x}</option>
-                                            ))}
-                                        </select>
-                                        <select
-                                            className={input}
-                                            aria-label="Minimum percentile"
-                                            value={percent}
-                                            onChange={(e) => cut(+e.target.value)}
-                                        >
-                                            {[0, 50, 75, 90, 95, 99].map((n) => (
-                                                <option key={n} value={n}>
-                                                    P{n}+
-                                                </option>
                                             ))}
                                         </select>
                                         <select
@@ -1131,38 +876,7 @@ export default function FlowResearch(p: Props) {
                                                 </option>
                                             ))}
                                         </select>
-                                        <select
-                                            className={input}
-                                            aria-label="Bubble interval"
-                                            value={ms}
-                                            onChange={(e) => bucket(+e.target.value)}
-                                        >
-                                            {[100, 500, 1000, 5000].map((n) => (
-                                                <option key={n} value={n}>
-                                                    {n}ms
-                                                </option>
-                                            ))}
-                                        </select>
                                     </div>
-                                    <p>
-                                        Venue follows chart. Each print is a Binance aggregate. Click a group to inspect
-                                        IDs. Latest 60 qualifying groups appear on chart.
-                                    </p>
-                                    {chosen && (
-                                        <div className={card}>
-                                            <button className="float-right" onClick={() => inspect(null)}>
-                                                Dismiss
-                                            </button>
-                                            <b>
-                                                {time(chosen.time)} · {chosen.side} · {money(chosen.usd)}
-                                            </b>
-                                            {chosen.prints.map((x) => (
-                                                <p key={x.aggregateTradeId}>
-                                                    #{x.aggregateTradeId} · {x.quantityBtc} BTC @ {x.price}
-                                                </p>
-                                            ))}
-                                        </div>
-                                    )}
                                     {ready && (
                                         <>
                                             <div className={card}>
@@ -1192,25 +906,17 @@ export default function FlowResearch(p: Props) {
                                                 </button>{' '}
                                                 {money(stats.cvd)} · {anchor ? time(anchor) : span + 's'}{' '}
                                                 {stats.covered ? '' : '· partial'}
-                                                <p>
-                                                    {groups.length} groups ·{' '}
-                                                    {money(groups.reduce((n, g) => n + g.usd, 0))} shown
-                                                </p>
                                             </div>
-                                            {groups.slice(0, 100).map((g) => (
-                                                <details key={g.time + g.side}>
-                                                    <summary className="cursor-pointer">
-                                                        {time(g.time)} · {g.side} · {money(g.usd)} @ {fmt(g.price)} ·{' '}
-                                                        {g.prints.length}
-                                                    </summary>
-                                                    {g.prints.map((x) => (
-                                                        <p key={x.aggregateTradeId}>
-                                                            #{x.aggregateTradeId} · {x.firstTradeId}–{x.lastTradeId} ·{' '}
-                                                            {x.quantityBtc} BTC @ {x.price}
-                                                        </p>
-                                                    ))}
-                                                </details>
-                                            ))}
+                                            <div className="font-mono text-[11px]" data-testid="trade-tape">
+                                                {prints.map(t => (
+                                                    <details key={t.aggregateTradeId}>
+                                                        <summary className="cursor-pointer py-1">
+                                                            {time(t.tradeTime).slice(-8)} · {t.aggressor} · {money(t.notionalUsd)} @ {fmt(t.price)}
+                                                        </summary>
+                                                        <p>#{t.aggregateTradeId} · {t.firstTradeId}–{t.lastTradeId} · {t.quantityBtc} BTC</p>
+                                                    </details>
+                                                ))}
+                                            </div>
                                         </>
                                     )}
                                 </div>

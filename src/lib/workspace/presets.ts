@@ -1,12 +1,10 @@
 import { z } from 'zod';
 import {
     ChartSplitLayoutModeSchema,
-    FootprintPresetIdSchema,
     OverlayDensityModeSchema,
     PriceScaleFitModeSchema,
     WorkspacePresetIdSchema,
     type ChartSplitLayoutMode,
-    type FootprintPresetId,
     type OverlayDensityMode,
     type PriceScaleFitMode,
     type WorkspacePresetId,
@@ -18,10 +16,13 @@ export const WorkspacePresetConfigSchema = z.object({
     shortLabel: z.string().trim().min(1).max(24),
     description: z.string().trim().min(1).max(240),
     isCustom: z.boolean().default(false),
-    splitLayoutMode: ChartSplitLayoutModeSchema,
+    // Keep the chart and all other study settings from older split layouts.
+    splitLayoutMode: z.preprocess(
+        value => value === 'MODE_B_CANDLE_AND_FOOTPRINT' ? 'MODE_A_CANDLE_ONLY' : value,
+        ChartSplitLayoutModeSchema,
+    ),
     overlayDensity: OverlayDensityModeSchema,
     priceScaleFit: PriceScaleFitModeSchema,
-    footprintPreset: FootprintPresetIdSchema,
     indicators: z.object({
         showVolumeProfile: z.boolean(),
         showAvwap: z.boolean(),
@@ -44,7 +45,6 @@ export const BUILTIN_WORKSPACE_PRESETS: Record<WorkspacePresetId, WorkspacePrese
         splitLayoutMode: 'MODE_A_CANDLE_ONLY',
         overlayDensity: 'MINIMAL',
         priceScaleFit: 'CANDLE_FIT',
-        footprintPreset: 'CLEAN_FOOTPRINT',
         indicators: {
             showVolumeProfile: false,
             showAvwap: false,
@@ -64,7 +64,6 @@ export const BUILTIN_WORKSPACE_PRESETS: Record<WorkspacePresetId, WorkspacePrese
         splitLayoutMode: 'MODE_A_CANDLE_ONLY',
         overlayDensity: 'STANDARD',
         priceScaleFit: 'CANDLE_FIT',
-        footprintPreset: 'VOLUME_POC',
         indicators: {
             showVolumeProfile: true,
             showAvwap: true,
@@ -77,14 +76,13 @@ export const BUILTIN_WORKSPACE_PRESETS: Record<WorkspacePresetId, WorkspacePrese
     },
     ORDER_FLOW: {
         id: 'ORDER_FLOW',
-        label: 'Order Flow & Footprint',
+        label: 'Order Flow',
         shortLabel: 'Order Flow',
-        description: 'Synchronized Left Footprint + Right Candlestick + Dual CVD subpanes with Delta & Imbalances.',
+        description: 'Candlestick chart with synchronized CVD and Delta studies.',
         isCustom: false,
         splitLayoutMode: 'MODE_C_DUAL_SYNC_CVD',
         overlayDensity: 'STANDARD',
         priceScaleFit: 'CANDLE_FIT',
-        footprintPreset: 'DELTA_IMBALANCE',
         indicators: {
             showVolumeProfile: true,
             showAvwap: true,
@@ -104,7 +102,6 @@ export const BUILTIN_WORKSPACE_PRESETS: Record<WorkspacePresetId, WorkspacePrese
         splitLayoutMode: 'MODE_A_CANDLE_ONLY',
         overlayDensity: 'STANDARD',
         priceScaleFit: 'INCLUDE_WALLS',
-        footprintPreset: 'CLEAN_FOOTPRINT',
         indicators: {
             showVolumeProfile: false,
             showAvwap: true,
@@ -119,12 +116,11 @@ export const BUILTIN_WORKSPACE_PRESETS: Record<WorkspacePresetId, WorkspacePrese
         id: 'FULL_CONFLUENCE',
         label: 'Full Institutional Confluence',
         shortLabel: 'Confluence',
-        description: 'Complete analytical stack: Synchronized Footprint, Dual CVD, Volume Profile, Walls, Heatmap, and Sessions.',
+        description: 'Complete analytical stack: Dual CVD, Volume Profile, Walls, Heatmap, and Sessions.',
         isCustom: false,
         splitLayoutMode: 'MODE_C_DUAL_SYNC_CVD',
         overlayDensity: 'DETAILED',
         priceScaleFit: 'CANDLE_FIT',
-        footprintPreset: 'DETAILED_RESEARCH',
         indicators: {
             showVolumeProfile: true,
             showAvwap: true,
@@ -139,12 +135,11 @@ export const BUILTIN_WORKSPACE_PRESETS: Record<WorkspacePresetId, WorkspacePrese
         id: 'TRADE_EXECUTION',
         label: 'Trade Execution & Risk',
         shortLabel: 'Execution',
-        description: 'Focused execution workspace pairing Bid × Ask Footprint with clean levels and persistent Risk Terminal.',
+        description: 'Focused execution workspace with clean levels and a persistent Risk Terminal.',
         isCustom: false,
-        splitLayoutMode: 'MODE_B_CANDLE_AND_FOOTPRINT',
+        splitLayoutMode: 'MODE_A_CANDLE_ONLY',
         overlayDensity: 'MINIMAL',
         priceScaleFit: 'CANDLE_FIT',
-        footprintPreset: 'BID_ASK',
         indicators: {
             showVolumeProfile: true,
             showAvwap: true,

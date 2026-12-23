@@ -34,7 +34,7 @@ export const WORKSPACE_PRESET_LABELS: Record<WorkspacePresetId, { label: string;
     },
     EXECUTION: {
         label: 'Execution',
-        description: 'Candles, CVD pane, Footprint clusters, and active JEV setup context',
+        description: 'Candles, CVD pane, and active JEV setup context',
     },
     RESEARCH: {
         label: 'Research',
@@ -61,7 +61,6 @@ export function resolveWorkspacePresetPatch(
                 gammaRegime: true,
                 gammaFlip: true,
                 sessions: true,
-                footprint: false,
                 liquidityHeatmap: false,
             },
             studyPaneOpen: false,
@@ -83,7 +82,6 @@ export function resolveWorkspacePresetPatch(
                 gammaRegime: true,
                 gammaFlip: true,
                 sessions: true,
-                footprint: true,
                 liquidityHeatmap: false,
             },
             studyPaneOpen: true,
@@ -105,7 +103,6 @@ export function resolveWorkspacePresetPatch(
                 gammaRegime: true,
                 gammaFlip: true,
                 sessions: true,
-                footprint: false,
                 liquidityHeatmap: true,
             },
             studyPaneOpen: true,

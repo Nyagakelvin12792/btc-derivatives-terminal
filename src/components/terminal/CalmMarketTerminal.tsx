@@ -117,7 +117,6 @@ import { useBinanceLiquidityHeatmap } from '../../lib/binance/use-liquidity-heat
 import { useBinanceAggregateTradeCapture } from '../../lib/orderflow/use-aggregate-trade-capture';
 import { useNetDrift } from '../../lib/options/use-net-drift';
 import { getVenueShortLabel, type BinanceInterval, type MarketVenue } from '../../lib/binance/types';
-import { replayFootprint } from '../../lib/orderflow/replay-footprint';
 import { DeskNav, MarketInsights } from './InstitutionalDesk';
 import './institutional.css';
 import { FlowLayers, useFlowLayers } from './FlowLayers';
@@ -281,7 +280,6 @@ const UtcClock = React.memo(function UtcClock() {
 export default function MarketTerminal({ data, isError, trueFlowSnapshot }: MarketTerminalProps) {
     const [deskOpen,setDeskOpen] = useState<boolean | null>(null);
     const [shelfHost, setShelfHost] = useState<HTMLDivElement|null>(null);
-    const [zoomHost, setZoomHost] = useState<HTMLDivElement|null>(null);
     const [indicatorsOpen, setIndicatorsOpen] = useState(false);
     const queryClient = useQueryClient();
     const [paletteOpen, setPaletteOpen] = useState(false);
@@ -645,7 +643,6 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         { bypassServerGate: true },
     );
     // A fixed observation stream keeps level visits intact when display aggregation changes.
-    // Bounded independently from the chart's full footprint session accumulator.
     const jevObservationFeed = useBinanceAggregateTradeCapture(dataMode === 'LIVE' && !replayActive, {
         venue: marketVenue, trueFlowInterval: '15m', maxTrades: 20_000, maxDerivedBars: 120,
     }, { bypassServerGate: true });
@@ -882,9 +879,6 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
 
     const exactFlow=selectedExpiryFilter&&!DERIBIT_DTE_FILTERS.includes(selectedExpiryFilter as DeribitDteFilter)?selectedExpiryFilter:null;
     const netDrift = useNetDrift(dteFilter, dataMode === 'LIVE'&&!replayActive,exactFlow);
-    const replayFlow = useMemo(() => replayActive && replayPrecisionMode === 'TRADE' && chartLayers.footprint
-        ? replayFootprint(replayTrades, replayCursorMs, marketVenue, BINANCE_INTERVALS[timeframe])
-        : null, [chartLayers.footprint, replayActive, replayPrecisionMode, replayTrades, replayCursorMs, marketVenue, timeframe]);
     const activeTrueFlow = replayActive ? null : trueFlowSnapshot
         ?? (dataMode === 'LIVE' && aggregateTradeFeed.capability === 'ENABLED'
             ? aggregateTradeFeed.trueFlow
@@ -1669,7 +1663,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                     </div>
                 </header>
 
-                {/* Chart Sub-Toolbar (cleanly hidden when viewing Options 3D, Macro, or Footprint tabs) */}
+                {/* Chart Sub-Toolbar (cleanly hidden when viewing Options 3D, Macro, or Simulator tabs) */}
                 {topWorkspace === 'CHART' && (
                 <div
                     className="flex h-9 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono"
@@ -1828,10 +1822,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                         keyContracts={data.keyContracts ?? []}
                     />
                     </div>
-                    <div className="v2-flow-row"><FlowLayers flow={flow} footprint={!!chartLayers.footprint} depth={!!chartLayers.liquidityHeatmap}
-                        toggle={toggleChartLayer} zoomHost={setZoomHost}
-                        hasTrades={!!(replayFlow ?? activeTrueFlow)?.footprintBars.length}
-                        hasTape={flow.live && jevObservationFeed.connected && jevObservationFeed.coverage.sequenceState==='LIVE'}
+                    <div className="v2-flow-row"><FlowLayers flow={flow} depth={!!chartLayers.liquidityHeatmap}
+                        toggle={toggleChartLayer}
                         hasDepth={flow.live && liquidityFeed.connected && liquidityFeed.sequence.state==='LIVE'} /></div>
 
                 </div>
@@ -1844,7 +1836,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                     </div>
                 )}
 
-                {/* Main Work Area: Dynamic 4-Workspace Router (CHART | OPTIONS_3D | MACRO | FOOTPRINT) */}
+                {/* Main Work Area: Dynamic 4-Workspace Router (CHART | OPTIONS_3D | MACRO | SIMULATOR) */}
                 <main className="min-h-0 flex-1 flex flex-col overflow-hidden">
                     {topWorkspace === 'OPTIONS_3D' ? (
                         <div className="flex-1 overflow-y-auto p-3 lg:p-4 space-y-4">
@@ -2043,7 +2035,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                     {/* Chart Surface */}
                                     <div className="relative min-w-0 flex-1">
                                         <MarketStructureChart
-                                            replayFootprintSnapshot={replayFlow} flowControls={flow} shelfHost={shelfHost} closeShelf={() => setIndicatorsOpen(false)} zoomHost={zoomHost}
+                                            flowControls={flow} shelfHost={shelfHost} closeShelf={() => setIndicatorsOpen(false)}
                                             data={effectiveOptionsData}
                                             marketFeed={marketFeed}
                                             liquidityFeed={liquidityFeed}

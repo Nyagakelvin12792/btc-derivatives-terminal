@@ -18,10 +18,10 @@ test('Order flow controls, unavailable evidence and visit alert persistence', as
     const panel = page.getByRole('complementary', { name: 'Order flow research' });
     const button = (name: string) => panel.getByRole('button', { name, exact: true });
     await expect(panel).toContainText('Live confirmations paused');
-    await panel.getByRole('button', { name: /chart footprint/ }).click();
+    await expect(button('Footprint')).toHaveCount(0);
     await button('Tape').click();
     await panel.getByLabel('Aggressor').selectOption('SELL');
-    await button('Show bubbles').click();
+    await expect(button('Show bubbles')).toHaveCount(0);
     await button('Depth').click();
     await expect(panel).toContainText('Depth unavailable');
     await button('Visits').click();

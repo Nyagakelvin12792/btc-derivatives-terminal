@@ -349,7 +349,6 @@ export default function DecisionDock({
                                 <FlowMode
                                     liquidityStatus={dataMode === 'DEMO' ? 'OFFLINE' : liquidityFeed.paused ? 'PAUSED' : liquidityFeed.sequence.state}
                                     retainedFrames={dataMode === 'DEMO' ? 0 : liquidityFeed.frames.length}
-                                    footprintStatus={trueFlowSnapshot ? (trueFlowSnapshot.footprintBars.length > 0 ? 'READY' : 'AWAITING_CAPTURE') : 'NOT_CONNECTED'}
                                     cvdStatus={trueFlowSnapshot && trueFlowSnapshot.cvdSegments.length > 0 ? 'TRADE_BASED' : 'UNAVAILABLE'}
                                     currentCvdUsd={trueFlowSnapshot?.cvdSegments.at(-1)?.finalCumulativeDeltaNotionalUsd ?? null}
                                     events={flowEvidence}

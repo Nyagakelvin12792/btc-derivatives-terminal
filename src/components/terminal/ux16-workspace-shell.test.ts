@@ -72,7 +72,6 @@ describe('UX16.0 Data Integrity Strip State Matrix', () => {
         expect(resolveUx16PublicFeatureFlags()).toEqual({
             calmWorkspace: false,
             liquiditySurfaceV2: false,
-            footprint: false,
             setupDock: false,
         });
     });

@@ -4,7 +4,7 @@ import * as path from 'path';
 
 test.describe('UX17 Minimalist Institutional Workspace & Project Control Integration', () => {
     test.setTimeout(120_000);
-    test('verifies minimalist workspace, Tools Drawer, Expiry dropdown, clamped sessions, Footprint Inspector, and persistent 4-tab Risk Terminal', async ({ page }, testInfo) => {
+    test('verifies minimalist workspace, Tools Drawer, Expiry dropdown, clamped sessions, and persistent 4-tab Risk Terminal', async ({ page }, testInfo) => {
         test.skip(testInfo.project.name === 'mobile', 'Desktop 16x9 institutional workspace layout check');
         await page.addInitScript(() => {
             localStorage.setItem(

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-type Bar = { time: number; close: number; open?: number; high?: number; low?: number };
+type Bar = { time: number; close: number };
 export function tdi(bars: readonly Bar[]) {
   let gain = 0,
     loss = 0;
@@ -7,21 +7,6 @@ export function tdi(bars: readonly Bar[]) {
   return bars.map(({ time, close }, i) => {
     if (!i) return { time, v: [] };
     const d = close - bars[i - 1].close;
-    // Evaluate every price from the same prior Wilder state. Only the close
-    // advances the RSI history used by the signal, baseline and bands.
-    const fastAt = (price: number) => {
-      const delta = price - bars[i - 1].close;
-      const up = (gain * 12) / 13 + Math.max(delta, 0) / 13;
-      const down = (loss * 12) / 13 + Math.max(-delta, 0) / 13;
-      return (r[r.length - 1] + (up + down ? (100 * up) / (up + down) : 50)) / 2;
-    };
-    const bar = bars[i];
-    const candle = i < 14 ? undefined : {
-      open: fastAt(bar.open ?? bars[i - 1].close),
-      high: fastAt(bar.high ?? Math.max(bars[i - 1].close, close)),
-      low: fastAt(bar.low ?? Math.min(bars[i - 1].close, close)),
-      close: fastAt(close),
-    };
     gain = (i <= 13 ? gain : (gain * 12) / 13) + Math.max(d, 0) / 13;
     loss = (i <= 13 ? loss : (loss * 12) / 13) + Math.max(-d, 0) / 13;
     if (i < 13) return { time, v: [] };
@@ -32,7 +17,7 @@ export function tdi(bars: readonly Bar[]) {
       w =
         1.618 *
         Math.sqrt(r.slice(-34).reduce((a, b) => a + (b - m) ** 2, 0) / 34);
-    return { time, candle, v: [avg(2), avg(7), m, m + w, m - w] };
+    return { time, v: [avg(2), avg(7), m, m + w, m - w] };
   });
 }
 export function Momentum({
@@ -54,7 +39,7 @@ export function Momentum({
   const points = rows
     .map((p) => ({ ...p, x: x?.(p.time) ?? NaN }))
     .filter((p) => p.x >= -100 && p.x <= (width ?? 2000) + 100);
-  const values = points.flatMap((p) => [...p.v, p.candle?.high ?? NaN, p.candle?.low ?? NaN].filter(Number.isFinite));
+  const values = points.flatMap((p) => p.v.filter(Number.isFinite));
   const low = Math.min(32, ...values) - 5,
     high = Math.max(68, ...values) + 5;
   const key = "btc-terminal-tdi-scale-v1";
@@ -175,20 +160,7 @@ export function Momentum({
           viewBox={`0 0 ${width || 1000} 100`}
           preserveAspectRatio="none"
         >
-          <g data-testid="tdi-candles">
-            {points.map(({ time, x, candle }, index) => {
-              if (!candle) return null;
-              const gap = Math.abs((points[index-1]?.x ?? points[index+1]?.x ?? x+6) - x);
-              const w = Math.max(1, Math.min(32, gap * 0.72));
-              const color = candle.close >= candle.open ? "#28c9a1" : "#fa6679";
-              return <g key={time} fill={color}>
-                <line x1={x} x2={x} y1={y(candle.high)} y2={y(candle.low)} stroke={color} vectorEffect="non-scaling-stroke" />
-                <rect x={x-w/2} width={w} y={y(Math.max(candle.open,candle.close))}
-                  height={Math.max(0.8,Math.abs(y(candle.open)-y(candle.close)))} />
-              </g>;
-            })}
-          </g>
-          {colors.map((c, i) => i > 0 && (
+          {colors.map((c, i) => (
             <polyline
               key={c + i}
               points={points

@@ -1,7 +1,6 @@
 export const UX16_PUBLIC_FEATURE_FLAG_KEYS = Object.freeze({
     calmWorkspace: 'NEXT_PUBLIC_UX16_CALM_WORKSPACE',
     liquiditySurfaceV2: 'NEXT_PUBLIC_UX16_LIQUIDITY_SURFACE_V2',
-    footprint: 'NEXT_PUBLIC_UX16_FOOTPRINT',
     setupDock: 'NEXT_PUBLIC_UX16_SETUP_DOCK',
 } as const);
 
@@ -14,7 +13,6 @@ export const UX16_SERVER_FEATURE_FLAG_KEYS = Object.freeze({
 export interface Ux16PublicFeatureFlags {
     calmWorkspace: boolean;
     liquiditySurfaceV2: boolean;
-    footprint: boolean;
     setupDock: boolean;
 }
 
@@ -34,7 +32,6 @@ export function resolveUx16PublicFeatureFlags(environment: Environment = {}): Ux
     return {
         calmWorkspace: enabled(environment.NEXT_PUBLIC_UX16_CALM_WORKSPACE),
         liquiditySurfaceV2: enabled(environment.NEXT_PUBLIC_UX16_LIQUIDITY_SURFACE_V2),
-        footprint: enabled(environment.NEXT_PUBLIC_UX16_FOOTPRINT),
         setupDock: enabled(environment.NEXT_PUBLIC_UX16_SETUP_DOCK),
     };
 }

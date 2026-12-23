@@ -54,11 +54,7 @@ test.describe('UX16.2 True Flow Presentation & Semantic Zoom Acceptance', () => 
             await expect(cvdStatus).toBeVisible();
             await expect(cvdStatus).toHaveText(/UNAVAILABLE|TRADE_BASED/);
 
-            // Footprint must be NOT_CONNECTED or AWAITING_CAPTURE; never claiming live footprint
-            const footprintStatus = page.getByTestId('flow-footprint-status');
-            await expect(footprintStatus).toBeVisible();
-            await expect(footprintStatus).toHaveText(/NOT_CONNECTED|READY/);
-
+            await expect(page.getByTestId("flow-footprint-status")).toHaveCount(0);
             // Capture screenshots across viewports
             const artifactDir = path.resolve(process.cwd(), '.artifacts', 'ui-overhaul');
 
@@ -171,16 +167,7 @@ test.describe('UX16.2 deterministic worker integration', () => {
             const flow = page.getByTestId('flow-mode-container');
             await expect(flow).toBeVisible();
             await expect(page.getByTestId('flow-cvd-status')).toHaveText('TRADE_BASED');
-            await expect(page.getByTestId('flow-footprint-status')).toHaveText('READY');
-
-            await page.getByTestId('flow-footprint-details').locator('summary').click();
-            await expect(page.getByTestId('footprint-chart-overlay')).toBeVisible();
-            const cellsBefore = await page.locator('[data-testid^="footprint-cell-"]').count();
-            expect(cellsBefore).toBeGreaterThan(0);
-            await page.getByTestId('footprint-zoom-compact').click();
-            await expect(page.getByText('GEOMETRY ONLY (LABELS HIDDEN)')).toBeVisible();
-            expect(await page.locator('[data-testid^="footprint-cell-"]').count()).toBe(cellsBefore);
-
+            await expect(page.getByTestId('flow-footprint-status')).toHaveCount(0);
             await page.getByTestId('flow-trade-vp-details').locator('summary').click();
             await expect(page.getByTestId('captured-profile-coverage-badge')).toHaveText(expectedBadge);
         });

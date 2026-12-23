@@ -93,9 +93,7 @@ export interface TerminalState {
         liquidityHeatmap: boolean;
         volumeProfile: boolean;
         avwap: boolean;
-        footprint?: boolean;
         tradeVolumeProfile?: boolean;
-        leftExecutionPane?: boolean;
         sessions?: boolean;
     };
     toggleChartLayer: (layer: keyof TerminalState['chartLayers']) => void;
@@ -114,11 +112,17 @@ const defaultChartLayers = {
     liquidityHeatmap: false,
     volumeProfile: true,
     avwap: true,
-    footprint: false,
     tradeVolumeProfile: false,
-    leftExecutionPane: false,
     sessions: true,
 };
+
+// Legacy layouts can carry these removed layer flags alongside user settings.
+function currentChartLayers(layers?: Partial<TerminalState['chartLayers']>) {
+    const result: Partial<TerminalState['chartLayers']> & { footprint?: boolean; leftExecutionPane?: boolean } = { ...layers };
+    delete result.footprint;
+    delete result.leftExecutionPane;
+    return result;
+}
 
 export function migratePersistedTerminalState(persisted: unknown) {
     const p = (persisted && typeof persisted === 'object' ? persisted : {}) as Partial<TerminalState>;
@@ -137,7 +141,7 @@ export function migratePersistedTerminalState(persisted: unknown) {
         optionsDisplay: p.optionsDisplay ?? 'GEX',
         chartLayers: {
             ...defaultChartLayers,
-            ...(p.chartLayers ?? {}),
+            ...currentChartLayers(p.chartLayers),
             liquidityHeatmap:
                 typeof p.chartLayers?.liquidityHeatmap === 'boolean' ? p.chartLayers.liquidityHeatmap : false,
         },
@@ -165,7 +169,7 @@ export function mergePersistedTerminalState(persisted: unknown, current: Termina
         selectedExpiryFilter: typeof p.selectedExpiryFilter === 'string' ? p.selectedExpiryFilter : null,
         chartLayers: {
             ...defaultChartLayers,
-            ...(p.chartLayers ?? {}),
+            ...currentChartLayers(p.chartLayers),
             liquidityHeatmap:
                 typeof p.chartLayers?.liquidityHeatmap === 'boolean' ? p.chartLayers.liquidityHeatmap : false,
         },
@@ -255,7 +259,7 @@ export const useTerminalStore = create<TerminalState>()(persist((set) => ({
         chartLayers: {
             ...defaultChartLayers,
             ...state.chartLayers,
-            ...patch,
+            ...currentChartLayers(patch),
         },
     })),
     vpApproachMode: 'FREE_HOLD',

@@ -194,11 +194,8 @@ describe('Causal visits', () => {
     });
 });
 
-it('leaves missing footprint cells blank and rejects a mismatched buy side', async () => {
-    const {buildSkeletonExecutionBars} = await import('../../components/terminal/LeftFootprintExecutionPane');
+it('rejects a mismatched buy side in captured volume', async () => {
     const {matchesCandle} = await import('./desk-metrics');
-    const empty = buildSkeletonExecutionBars([bar as Parameters<typeof buildSkeletonExecutionBars>[0][number]],1,60);
-    expect(empty.executionBars[0]).toMatchObject({cells:[],source:'UNAVAILABLE'});
     expect(matchesCandle([{buyVolumeBtc:1800,sellVolumeBtc:4}],bar)).toBe(true);
     expect(matchesCandle([{buyVolumeBtc:1799,sellVolumeBtc:5}],bar)).toBe(false);
 });

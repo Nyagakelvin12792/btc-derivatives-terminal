@@ -39,9 +39,7 @@
 @media (min-width:768px) { .v2-primary-row>:last-child {order:2} }
 .v2-flow-row {order:0}
 .v2-terminal [data-testid="lux-sessions-dashboard"][data-expanded="false"] table {display:none}
-.v2-layers,.v2-zoom {display:flex;align-items:center;gap:3px}
-.v2-zoom:empty {display:none}
-.v2-zoom button {color:var(--accent)}
+.v2-layers {display:flex;align-items:center;gap:3px}
 .v2-layers {padding:0 6px;border-inline:1px solid var(--border-subtle)}
 .v2-layers button {border-radius:5px;height:28px;color:var(--text-secondary);padding:0 7px;display:flex;align-items:center;gap:5px}
 .v2-layers svg {width:13px;height:13px;stroke-width:1.8}
@@ -122,5 +120,4 @@
   .v2-terminal [data-testid="liquidity-dollar-legend"] {right:6px;top:8px}
   .v2-terminal [data-testid="liquidity-dollar-legend"]>div:first-child>span:not(:first-child) {display:none}
   .v2-terminal [data-testid="liquidity-settings-popover"] {max-height:26dvh}
-  .v2-terminal [data-testid="candle-footprint-canvas-overlay"]>div {right:8px;gap:4px}
 }
