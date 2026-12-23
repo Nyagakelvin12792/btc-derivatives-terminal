@@ -110,6 +110,7 @@ import { useBinanceAggregateTradeCapture } from '../../lib/orderflow/use-aggrega
 import { useNetDrift } from '../../lib/options/use-net-drift';
 import { getVenueShortLabel, type BinanceInterval, type MarketVenue } from '../../lib/binance/types';
 import { DeskNav, CallWalls } from './InstitutionalDesk';
+import { useWallTrend } from './useWallTrend';
 import { rankOptionSnapshot } from '../../lib/options/call-walls';
 import './institutional.css';
 import { FlowLayers, useFlowLayers } from './FlowLayers';
@@ -1214,7 +1215,9 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
     const optionScope = exactFlow ? dteFilter + ' · ' + exactFlow : dteFilter;
     const wallLab = effectiveOptionsData.dataMode === 'DEGRADED' ? null : effectiveOptionsData.lab;
     const d2Rankings = useMemo(() => rankOptionSnapshot(wallLab, optionScope), [wallLab, optionScope]);
+    const trend = useWallTrend(d2Rankings, optionScope, deribitState === 'LIVE' ? wallLab?.asOf : undefined);
     const wallProps = {
+        trend,
         lab: wallLab, rankings: d2Rankings, dteFilter, exactExpiry: exactFlow,
         mode: replayActive ? 'Replay' : deribitState,
     } as const;

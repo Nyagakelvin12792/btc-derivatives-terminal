@@ -6,6 +6,7 @@ import { Activity, ArrowUpRight, ChartBar, ChartCandlestick, PanelRight, X } fro
 import { useUx21Store, type TopWorkspaceTab } from '../../lib/dashboard/ux21-store';
 import type { DeribitDteFilter } from '../../lib/deribit/dte-filter';
 import type { IndependentRankingsResult, Lab } from '../../lib/options/options-lab';
+import { gexChange, type WallTrend } from '../../lib/options/wall-trend';
 import { callWallRows, observedCallTests } from '../../lib/options/call-walls';
 import { validFlow } from '../../lib/options/flow-freshness';
 
@@ -64,6 +65,7 @@ const dollars = new Intl.NumberFormat('en-US', {
 });
 const labels = { GROSS_SIDE_GEX: 'Call GEX', NET_GEX: 'Net GEX', OI: 'Call OI' };
 type Props = {
+    trend: WallTrend | null;
     lab: Lab | null | undefined;
     rankings: IndependentRankingsResult | null;
     dteFilter: DeribitDteFilter;
@@ -132,6 +134,14 @@ export function CallWalls(props: Props) {
     );
     const limit = compact ? count : 8;
     const visible = all && !compact ? rows : rows.slice(0, limit);
+    const { trend } = props;
+    const gross = useMemo(
+        () => new Map(rankings?.call.grossSideGex.ranked.map((r) => [r.strike, r.value])),
+        [rankings],
+    );
+    const minutes = trend ? Math.floor((trend.at - trend.since) / 60000) : 0;
+    const duration =
+        minutes < 1 ? '<1m' : minutes < 60 ? minutes + 'm' : Math.floor(minutes / 60) + 'h ' + (minutes % 60) + 'm';
     const scopeText = (
         <p className="wall-meta">
             {scope}
@@ -218,7 +228,10 @@ export function CallWalls(props: Props) {
                                 <tr>
                                     <th>Strike</th>
                                     <th className="wall-distance">From spot</th>
-                                    <th>{labels[metric]}</th>
+                                    <th>
+                                        {labels[metric]}
+                                        {mode === 'LIVE' && <span className="wall-detail">Δ GEX · 15m</span>}
+                                    </th>
                                     <th>
                                         Strength <small>/ 100</small>
                                     </th>
@@ -232,22 +245,52 @@ export function CallWalls(props: Props) {
                             <tbody>
                                 {visible.map((r) => {
                                     const test = tests?.get(r.strike);
+                                    const change = trend ? gexChange(trend, r.strike, gross.get(r.strike)) : null;
+                                    const direction =
+                                        change === null || Math.abs(change) < 0.05
+                                            ? 'flat'
+                                            : change > 0
+                                              ? 'up'
+                                              : 'down';
                                     return (
                                         <tr key={r.strike}>
                                             <th scope="row">
                                                 <span className="wall-rank">C{r.rank}</span> ${number.format(r.strike)}
                                                 <small>{distance(r.distance)}</small>
+                                                {trend && r.rank === 1 && (
+                                                    <span className="wall-detail">Lead {duration}</span>
+                                                )}
                                             </th>
                                             <td className="wall-distance">{distance(r.distance)}</td>
-                                            <td>{value(r.value)}</td>
+                                            <td>
+                                                {value(r.value)}
+                                                {mode === 'LIVE' && (
+                                                    <span className="wall-detail" data-move={direction}>
+                                                        {change === null
+                                                            ? '—'
+                                                            : direction === 'flat'
+                                                              ? '0.0%'
+                                                              : (direction === 'up' ? '↑ ' : '↓ ') +
+                                                                Math.abs(change).toFixed(1) +
+                                                                '%'}
+                                                    </span>
+                                                )}
+                                            </td>
                                             <td>{bar(r.strength)}</td>
                                             {canCompare && (
                                                 <td>
-                                                    {test
-                                                        ? test.held + ' of ' + test.tests
-                                                        : history.isPending
-                                                          ? '…'
-                                                          : '—'}
+                                                    {test ? (
+                                                        <>
+                                                            {number.format((100 * test.held) / test.tests)}%
+                                                            <span className="wall-detail">
+                                                                {test.held} of {test.tests}
+                                                            </span>
+                                                        </>
+                                                    ) : history.isPending ? (
+                                                        '…'
+                                                    ) : (
+                                                        '—'
+                                                    )}
                                                 </td>
                                             )}
                                         </tr>
@@ -261,6 +304,14 @@ export function CallWalls(props: Props) {
                             </button>
                         )}
                         {note}
+                        {mode === 'LIVE' && (
+                            <details className="wall-note">
+                                <summary>How to read these figures</summary>Δ GEX compares gross call gamma exposure at
+                                the same strike with about 15 minutes ago. Lead measures time observed at rank one.
+                                Tracking starts in this tab and resets after a data gap over 90 seconds, a scope or
+                                metric change, or daily settlement. A dash means insufficient data.
+                            </details>
+                        )}
                         <p className="wall-note">
                             {mode === 'DEMO'
                                 ? 'Demo uses simulated options. Hold history is available with live data.'

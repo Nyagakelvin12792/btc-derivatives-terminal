@@ -398,6 +398,9 @@ test('call wall history shows exact-strike observed holds and excludes proxy eve
     await page.goto('/');
     const table = page.getByRole('table', { name: 'Call wall strength' });
     await expect(table).toContainText('1 of 2', { timeout: 12000 });
+    await expect(table).toContainText('50%');
+    await expect(table).toContainText('Lead <1m');
+    await expect(table).toContainText('Δ GEX · 15m');
     await expect(table.locator('tbody tr')).toHaveCount(1);
     const bounds = (await table.boundingBox())!;
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
