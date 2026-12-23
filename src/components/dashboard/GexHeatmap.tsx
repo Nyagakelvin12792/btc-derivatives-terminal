@@ -50,7 +50,7 @@ export default function GexHeatmap({
                     </h3>
                     <Info className="w-3 h-3 text-zinc-400 cursor-pointer hover:text-cyan-400" />
                 </div>
-                <span className="text-[9px] font-mono text-zinc-400">Click cell to sync 3D</span>
+                <span className="text-[9px] font-mono text-zinc-400">Select a strike</span>
             </div>
 
             {/* Matrix Heatmap Grid */}

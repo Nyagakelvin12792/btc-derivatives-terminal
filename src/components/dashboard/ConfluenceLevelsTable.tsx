@@ -88,7 +88,7 @@ export default function ConfluenceLevelsTable({
                 <h3 className="text-[11px] font-mono font-bold uppercase tracking-wider text-white">
                     4. CONFLUENCE LEVELS
                 </h3>
-                <span className="text-[9px] font-mono text-zinc-400">Click to highlight on 3D terrain</span>
+                <span className="text-[9px] font-mono text-zinc-400">Select a strike</span>
             </div>
 
             {/* Table Content */}

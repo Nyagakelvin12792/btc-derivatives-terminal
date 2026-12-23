@@ -1,15 +1,11 @@
 'use client';
 
 import React, { useMemo } from 'react';
-import dynamic from 'next/dynamic';
 import Sidebar from '@/components/dashboard/Sidebar';
 import TopTickerBar from '@/components/dashboard/TopTickerBar';
-import DealerEnvironmentSummary from '@/components/dashboard/DealerEnvironmentSummary';
 import KeyLevelProfile from '@/components/dashboard/KeyLevelProfile';
-import HowToReadMapPanel from '@/components/dashboard/HowToReadMapPanel';
 import DealerBehaviorLegend from '@/components/dashboard/DealerBehaviorLegend';
 import FooterBar from '@/components/dashboard/FooterBar';
-import { ConfluenceTable, ContractsTable } from '@/components/dashboard/TanStackTables';
 import {
     DashboardOverviewView,
     GexAnalysisView,
@@ -19,29 +15,14 @@ import {
     PlannedModuleView,
 } from '@/components/dashboard/Workspaces';
 import { useShallow } from 'zustand/react/shallow';
-import { useTerminalStore } from '@/lib/dashboard/store';
+import { useTerminalStore, useUx21Store } from '@/lib/dashboard/store';
 import { useTerrainQuery } from '@/lib/dashboard/queries';
 import { createCanonicalDashboardData, extractKeyLevelProfileFromContractV2 } from '@/lib/dashboard/adapters';
 import type { DealerEnvironmentSummaryData } from '@/lib/dashboard/types';
 import type { TerrainDataContractV2 } from '@/lib/terrain/types';
-import { Info, AlertTriangle } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import MarketTerminal from '@/components/terminal/MarketTerminal';
 
-// Dynamically import 3D WebGL component to guarantee client-only execution
-const IntegratedDealerTerrain = dynamic(
-    () => import('@/components/three/IntegratedDealerTerrain'),
-    {
-        ssr: false,
-        loading: () => (
-            <div className="w-full h-[540px] rounded-xl bg-[#080d16] border border-[#151f30] flex flex-col items-center justify-center gap-3 text-cyan-400">
-                <div className="w-10 h-10 rounded-full border-2 border-cyan-500/20 border-t-cyan-400 animate-spin" />
-                <span className="font-mono text-xs tracking-wider text-zinc-400">
-                    INITIALIZING 3D DEALER PRESSURE TERRAIN...
-                </span>
-            </div>
-        ),
-    }
-);
 
 export default function TerminalPage() {
     const {
@@ -50,11 +31,9 @@ export default function TerminalPage() {
         dataMode,
         setDataMode,
         selectedStrike,
-        selectedDte,
         dteFilter,
         selectedExpiryFilter,
         setSelectedStrike,
-        setSelectedPoint,
     } = useTerminalStore(
         useShallow((s) => ({
             activeWorkspace: s.activeWorkspace,
@@ -62,11 +41,9 @@ export default function TerminalPage() {
             dataMode: s.dataMode,
             setDataMode: s.setDataMode,
             selectedStrike: s.selectedStrike,
-            selectedDte: s.selectedDte,
             dteFilter: s.dteFilter,
             selectedExpiryFilter: s.selectedExpiryFilter,
             setSelectedStrike: s.setSelectedStrike,
-            setSelectedPoint: s.setSelectedPoint,
         })),
     );
 
@@ -121,7 +98,15 @@ export default function TerminalPage() {
         };
     }, [data]);
 
-    if (activeWorkspace === 'MARKET STRUCTURE') {
+    // Restore old saved map workspaces into the terminal's Call Walls tab.
+    React.useEffect(() => {
+        if (activeWorkspace === 'CALL WALLS') {
+            useUx21Store.getState().setTopWorkspace('CALL_WALLS');
+            setActiveWorkspace('MARKET STRUCTURE');
+        }
+    }, [activeWorkspace, setActiveWorkspace]);
+
+    if (activeWorkspace === 'MARKET STRUCTURE' || activeWorkspace === 'CALL WALLS') {
         return <MarketTerminal data={data} isError={isError} />;
     }
 
@@ -130,7 +115,10 @@ export default function TerminalPage() {
             {/* Left Navigation Sidebar */}
             <Sidebar
                 activeTab={activeWorkspace}
-                onSelectTab={setActiveWorkspace}
+                onSelectTab={(tab) => {
+                    if (tab === 'MARKET STRUCTURE') useUx21Store.getState().setTopWorkspace('CHART');
+                    setActiveWorkspace(tab);
+                }}
             />
 
             {/* Main Terminal Workspace */}
@@ -159,74 +147,9 @@ export default function TerminalPage() {
                         </div>
                     )}
 
-                    {/* View 1: Primary Canonical SURFACE MAP */}
-                    {activeWorkspace === 'SURFACE MAP' && (
-                        <div className="space-y-3">
-                            {/* How To Read Map 5-Second Guide */}
-                            <HowToReadMapPanel />
-
-                            {/* Top Row: Dominant 3D Dealer Pressure Terrain (75%) + Environment Summary & Profile (25%) */}
-                            <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
-                                <div className="xl:col-span-9 w-full">
-                                    <IntegratedDealerTerrain
-                                        data={data}
-                                        selectedStrike={selectedStrike}
-                                        selectedDte={selectedDte}
-                                        onSelectStrike={setSelectedStrike}
-                                        onSelectPoint={(cell) => setSelectedPoint(cell.strike, cell.dte, cell.expiry)}
-                                    />
-                                </div>
-
-                                <div className="xl:col-span-3 w-full space-y-3">
-                                    <DealerEnvironmentSummary
-                                        summary={summaryData}
-                                        onSelectStrike={setSelectedStrike}
-                                    />
-                                    <KeyLevelProfile
-                                        profile={currentProfile}
-                                    />
-                                </div>
-                            </div>
-
-                            {/* Middle Row: Confluence Levels Table + Key Option Contracts Table */}
-                            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-                                <ConfluenceTable
-                                    data={data.confluenceLevels || []}
-                                    selectedStrike={selectedStrike}
-                                    onSelectStrike={setSelectedStrike}
-                                />
-
-                                <ContractsTable
-                                    data={data.keyContracts || []}
-                                    selectedStrike={selectedStrike}
-                                    onSelectStrike={setSelectedStrike}
-                                />
-                            </div>
-
-                            {/* Institutional Assumption Model Note */}
-                            <div className="p-3 rounded-xl bg-[#080d16] border border-[#151f30] flex items-center justify-between gap-3 text-[11px] font-mono text-zinc-400">
-                                <div className="flex items-center gap-2">
-                                    <Info className="w-4 h-4 text-cyan-400 shrink-0" />
-                                    <span>
-                                        <strong>ASSUMPTION MODEL: {data.assumptionModel || 'OI_SIGN_PROXY_V1'}</strong> — Dealer positioning is estimated from public open interest; it is not directly observed dealer inventory.
-                                    </span>
-                                </div>
-                                <span className="px-2 py-0.5 rounded bg-[#0c1422] border border-[#1a273b] text-cyan-300 text-[10px] shrink-0 font-bold">
-                                    CONTRACT V2 VERIFIED
-                                </span>
-                            </div>
-
-                            {/* Dealer Behavior Legend Guide */}
-                            <div className="w-full">
-                                <DealerBehaviorLegend />
-                            </div>
-                        </div>
-                    )}
-
                     {/* View 2: DASHBOARD Overview */}
                     {activeWorkspace === 'DASHBOARD' && (
                         <div className="space-y-3">
-                            <HowToReadMapPanel />
                             <DashboardOverviewView
                                 data={data}
                                 selectedStrike={selectedStrike}
@@ -240,7 +163,6 @@ export default function TerminalPage() {
                     {/* View 3: GEX ANALYSIS (ECharts) */}
                     {activeWorkspace === 'GEX ANALYSIS' && (
                         <div className="space-y-3">
-                            <HowToReadMapPanel />
                             <GexAnalysisView
                                 data={data}
                                 selectedStrike={selectedStrike}
@@ -254,7 +176,6 @@ export default function TerminalPage() {
                     {/* View 4: VANNA (ECharts) */}
                     {activeWorkspace === 'VANNA' && (
                         <div className="space-y-3">
-                            <HowToReadMapPanel />
                             <VannaAnalysisView
                                 data={data}
                                 selectedStrike={selectedStrike}
@@ -268,7 +189,6 @@ export default function TerminalPage() {
                     {/* View 5: CHARM (ECharts) */}
                     {activeWorkspace === 'CHARM' && (
                         <div className="space-y-3">
-                            <HowToReadMapPanel />
                             <CharmAnalysisView
                                 data={data}
                                 selectedStrike={selectedStrike}
@@ -282,7 +202,6 @@ export default function TerminalPage() {
                     {/* View 6: OPEN INTEREST (ECharts) */}
                     {activeWorkspace === 'OPEN INTEREST' && (
                         <div className="space-y-3">
-                            <HowToReadMapPanel />
                             <OpenInterestView
                                 data={data}
                                 selectedStrike={selectedStrike}

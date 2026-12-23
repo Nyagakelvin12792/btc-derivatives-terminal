@@ -1,13 +1,12 @@
 'use client';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Archive, Breakdown, DvolHistory, Scenarios, WallTrail } from './OptionsHistory';
 import { WallPlans, useWallWatch } from './WallPlans';
 import { validFlow } from '../../lib/options/flow-freshness';
 import { capture } from '../../lib/options/observations';
 import {
-    computeIndependentRankings,
-    contractsFromLabFactors,
+    type IndependentRankingsResult,
     evaluateWallCompetition,
     inspectWall,
     observe,
@@ -40,6 +39,7 @@ const money = (v?: number | null) =>
 
 type Props = {
     data: TerrainDataContractV2;
+    d2Rankings: IndependentRankingsResult | null;
     scope: string;
     replay: boolean;
     drift: NetDriftSummaryV1 | null;
@@ -47,7 +47,7 @@ type Props = {
     tf: ChartTimeframe;
     venue: string;
 };
-export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue }: Props) {
+export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue, d2Rankings }: Props) {
     const dialog = useRef<HTMLDialogElement>(null);
     const lab = !replay && data.dataMode !== 'DEGRADED' ? data.lab : null;
     const live = data.dataMode === 'LIVE';
@@ -123,14 +123,6 @@ export default function OptionsLab({ data, scope, replay, drift, bars, tf, venue
             setOptionsShowMigrationHistory: s.setOptionsShowMigrationHistory,
         })),
     );
-    const d2Rankings = useMemo(() => {
-        if (!lab) return null;
-        const contracts = contractsFromLabFactors(lab);
-        return computeIndependentRankings(contracts, lab.spot, {
-            expiryScope: { label: scope, predicate: () => true },
-            assumption: 'CALL_POS_PUT_NEG_ASSUMPTION',
-        });
-    }, [lab, scope]);
     const snapshot: Observation | null = rows.find((r) => r.at === pick) ?? now;
     const prior = snapshot ? rows.filter((x) => x.at < snapshot.at).at(-1) : undefined;
     const summary = data.summary;

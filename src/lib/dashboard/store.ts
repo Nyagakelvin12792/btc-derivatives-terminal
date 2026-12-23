@@ -127,7 +127,7 @@ function currentChartLayers(layers?: Partial<TerminalState['chartLayers']>) {
 export function migratePersistedTerminalState(persisted: unknown) {
     const p = (persisted && typeof persisted === 'object' ? persisted : {}) as Partial<TerminalState>;
     return {
-        activeWorkspace: p.activeWorkspace ?? 'MARKET STRUCTURE',
+        activeWorkspace: String(p.activeWorkspace) === 'SURFACE MAP' ? 'CALL WALLS' : p.activeWorkspace ?? 'MARKET STRUCTURE',
         workspaceMode: p.workspaceMode ?? 'CONTEXT',
         dataMode: p.dataMode ?? 'LIVE',
         timeframe: p.timeframe ?? '1H',
@@ -162,6 +162,7 @@ export function mergePersistedTerminalState(persisted: unknown, current: Termina
     return {
         ...current,
         ...p,
+        activeWorkspace: String(p.activeWorkspace) === 'SURFACE MAP' ? 'CALL WALLS' : p.activeWorkspace ?? current.activeWorkspace,
         timeframe: restoredTf,
         marketVenue: normalizeMarketVenue(typeof p.marketVenue === 'string' ? p.marketVenue : DEFAULT_MARKET_VENUE),
         activeOrderFlowStudy: restoredStudy,

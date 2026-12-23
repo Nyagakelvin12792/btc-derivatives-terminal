@@ -8,7 +8,6 @@ import MetricTooltip from './MetricTooltip';
 
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import dynamic from 'next/dynamic';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import * as Popover from '@radix-ui/react-popover';
@@ -32,7 +31,7 @@ import {
     Maximize2,
     Minimize2,
     Moon,
-    Mountain,
+    ChartBar,
     MoveRight,
     PanelRightOpen,
     Pause,
@@ -49,13 +48,11 @@ import {
     X,
 } from 'lucide-react';
 import {
-    CandlesTabIcon,
     IndicatorsFxIcon,
     JevReticleIcon,
     LayersStackIcon,
     MacroYieldTabIcon,
     StrategyCurveIcon,
-    SurfaceMeshTabIcon,
     TvCrosshairIcon,
     TvFibIcon,
     TvHorizLineIcon,
@@ -92,13 +89,8 @@ import ReplayControlBar from './ReplayControlBar';
 import { SlidersHorizontal as DiagnosticsIcon, HelpCircle as TipsIcon, ShieldCheck as SimulatorTabIcon } from 'lucide-react';
 import StrategyTesterDock from './StrategyTesterDock';
 import JevAssistantInspector from './JevAssistantInspector';
-import OptionsStrikeExpiryMatrix from './OptionsStrikeExpiryMatrix';
 import ExpiryCountdownControl from './ExpiryCountdownControl';
 
-const IntegratedDealerTerrain = dynamic(
-    () => import('../three/IntegratedDealerTerrain'),
-    { ssr: false },
-);
 import type { TerrainDataContractV2 } from '../../lib/terrain/types';
 import type { TrueFlowSnapshotV1 } from '../../lib/orderflow/true-flow-contracts';
 import type { WorkspaceTab } from '../../lib/dashboard/types';
@@ -117,7 +109,8 @@ import { useBinanceLiquidityHeatmap } from '../../lib/binance/use-liquidity-heat
 import { useBinanceAggregateTradeCapture } from '../../lib/orderflow/use-aggregate-trade-capture';
 import { useNetDrift } from '../../lib/options/use-net-drift';
 import { getVenueShortLabel, type BinanceInterval, type MarketVenue } from '../../lib/binance/types';
-import { DeskNav, MarketInsights } from './InstitutionalDesk';
+import { DeskNav, CallWalls } from './InstitutionalDesk';
+import { rankOptionSnapshot } from '../../lib/options/call-walls';
 import './institutional.css';
 import { FlowLayers, useFlowLayers } from './FlowLayers';
 import MarketStructureChart from './MarketStructureChart';
@@ -161,7 +154,7 @@ interface MarketMetrics {
 
 const WORKSPACES: Array<{ id: WorkspaceTab; label: string; icon: React.ElementType }> = [
     { id: 'MARKET STRUCTURE', label: 'Market Structure', icon: BarChart3 },
-    { id: 'SURFACE MAP', label: '3D Surface', icon: Mountain },
+    { id: 'CALL WALLS', label: 'Call Walls', icon: ChartBar },
     { id: 'DASHBOARD', label: 'Overview', icon: LayoutDashboard },
     { id: 'GEX ANALYSIS', label: 'GEX Analysis', icon: Activity },
     { id: 'VANNA', label: 'Vanna', icon: Waves },
@@ -1209,7 +1202,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
     }, [activeTrueFlow, aggregateTradeFeed.capability, aggregateTradeFeed.coverage, aggregateTradeFeed.error, aggregateTradeFeed.stats.acceptedCount, data.dataMode, data.timestamp, dataMode, isError, liquidityFeed.coverage.endedAt, liquidityFeed.coverage.startedAt, liquidityFeed.sequence.gapCount, liquidityFeed.sequence.lastEventTime, liquidityFeed.sequence.state, marketFeed.gapCount, marketFeed.lastEventAt, marketFeed.latencyMs, marketFeed.state, marketVenue, timeframe]);
 
     const wideDesk = useSyncExternalStore(subscribeWideDesk, () => window.matchMedia('(min-width: 1280px)').matches, () => false);
-    const showInsights = (deskOpen ?? wideDesk) && topWorkspace === 'CHART' && !focusMode
+    const showWallPanel = (deskOpen ?? wideDesk) && topWorkspace === 'CHART' && !focusMode
         && !riskDrawerOpen && !jevDrawerOpen && !orderTicketOpen && !diagnosticsOpen && !tipsOpen
         && rightSidebarPanel === 'NONE';
     const openFlow = () => {
@@ -1217,14 +1210,14 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
         setDeskOpen(false);
         setRightSidebarPanel(rightSidebarPanel === 'ORDER_FLOW' ? 'NONE' : 'ORDER_FLOW');
     };
-    const activeWorkspaceLabel =
-        topWorkspace === 'OPTIONS_3D'
-            ? 'Options & 3D'
-            : topWorkspace === 'MACRO'
-              ? 'Macro SVAF'
-              : topWorkspace === 'SIMULATOR'
-                ? 'Simulator'
-                : 'Chart';
+    const activeWorkspaceLabel = topWorkspace === 'MACRO' ? 'Macro SVAF' : topWorkspace === 'SIMULATOR' ? 'Journal' : 'More';
+    const optionScope = exactFlow ? dteFilter + ' · ' + exactFlow : dteFilter;
+    const wallLab = effectiveOptionsData.dataMode === 'DEGRADED' ? null : effectiveOptionsData.lab;
+    const d2Rankings = useMemo(() => rankOptionSnapshot(wallLab, optionScope), [wallLab, optionScope]);
+    const wallProps = {
+        lab: wallLab, rankings: d2Rankings, dteFilter, exactExpiry: exactFlow,
+        mode: replayActive ? 'Replay' : deribitState,
+    } as const;
 
     return (
         <Tooltip.Provider delayDuration={300}>
@@ -1234,18 +1227,6 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                     data-booted="true"
                     className="flex h-full w-full flex-col overflow-hidden font-sans"
                 >
-                {!focusMode && <DeskNav active={topWorkspace} go={setTopWorkspace}
-                    insights={showInsights} flow={rightSidebarPanel==='ORDER_FLOW' && topWorkspace==='CHART'}
-                    jev={jevDrawerOpen} onJev={()=>jevTriggerRef.current?.click()}
-                    commands={()=>setPaletteOpen(true)} onFlow={openFlow}
-                    onInsights={()=>{
-                        setTopWorkspace('CHART');
-                        if(!showInsights){
-                            setRightSidebarPanel('NONE');setJevDrawerOpen(false);setRiskDrawerOpen(false);
-                            setDiagnosticsOpen(false);setTipsOpen(false);setOrderTicketOpen(false);
-                        }
-                        setDeskOpen(!showInsights);
-                    }}/>}
                 {/* Clean Header Bar */}
                 <header
                     data-testid="terminal-header"
@@ -1289,7 +1270,18 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                     </div>
 
                     {/* Right: Presets, New York Clock, Focus Mode, Workspaces, Sim Trade & Settings */}
-                    <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 ml-auto">
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 grow">
+                        {!focusMode && <DeskNav active={topWorkspace} go={setTopWorkspace}
+                            wallPanel={showWallPanel} flow={rightSidebarPanel==='ORDER_FLOW' && topWorkspace==='CHART'}
+                            onFlow={openFlow}
+                            onToggleWalls={()=>{
+                                setTopWorkspace('CHART');
+                                if(!showWallPanel){
+                                    setRightSidebarPanel('NONE');setJevDrawerOpen(false);setRiskDrawerOpen(false);
+                                    setDiagnosticsOpen(false);setTipsOpen(false);setOrderTicketOpen(false);
+                                }
+                                setDeskOpen(!showWallPanel);
+                            }}/>}
                         {!focusMode && (
                             <div
                                 data-testid="workspace-preset-switcher"
@@ -1345,6 +1337,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                 <button
                                     type="button"
                                     data-testid="workspace-switcher-trigger"
+                                    aria-label="More workspaces"
                                     aria-expanded={workspaceMenuOpen}
                                     className="flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                                 >
@@ -1364,8 +1357,6 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                     </div>
                                     <div className="space-y-0.5 pb-2 border-b border-[var(--border-subtle)]">
                                         {([
-                                            { id: 'CHART', label: 'Chart Terminal', icon: CandlesTabIcon },
-                                            { id: 'OPTIONS_3D', label: 'Options & 3D Surface', icon: SurfaceMeshTabIcon },
                                             { id: 'MACRO', label: 'Macro SVAF', icon: MacroYieldTabIcon },
                                             { id: 'SIMULATOR', label: 'Prop Simulator Journal', icon: SimulatorTabIcon },
                                         ] as const).map(({ id, label, icon: Icon }) => {
@@ -1517,7 +1508,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                         </Popover.Root>
                         )}
 
-                        {!focusMode && <OptionsLab data={effectiveOptionsData} replay={replayActive} scope={exactFlow?dteFilter+" · "+exactFlow:dteFilter} drift={netDrift.data} bars={marketFeed.candles} tf={timeframe} venue={marketVenue}/>}
+                        {!focusMode && <OptionsLab data={effectiveOptionsData} d2Rankings={d2Rankings} replay={replayActive} scope={optionScope} drift={netDrift.data} bars={marketFeed.candles} tf={timeframe} venue={marketVenue}/>}
                         {!focusMode && <WorkspaceAccount />}
                         <button
                             type="button"
@@ -1663,7 +1654,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                     </div>
                 </header>
 
-                {/* Chart Sub-Toolbar (cleanly hidden when viewing Options 3D, Macro, or Simulator tabs) */}
+                {/* Chart Sub-Toolbar (cleanly hidden when viewing Call Walls, Macro, or Simulator tabs) */}
                 {topWorkspace === 'CHART' && (
                 <div
                     className="flex h-9 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 font-mono"
@@ -1836,19 +1827,10 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                     </div>
                 )}
 
-                {/* Main Work Area: Dynamic 4-Workspace Router (CHART | OPTIONS_3D | MACRO | SIMULATOR) */}
+                {/* Main Work Area: Dynamic 4-Workspace Router (CHART | CALL_WALLS | MACRO | SIMULATOR) */}
                 <main className="min-h-0 flex-1 flex flex-col overflow-hidden">
-                    {topWorkspace === 'OPTIONS_3D' ? (
-                        <div className="flex-1 overflow-y-auto p-3 lg:p-4 space-y-4">
-                            <IntegratedDealerTerrain data={effectiveOptionsData} />
-                            <OptionsStrikeExpiryMatrix
-                                contract={effectiveOptionsData}
-                                spotPrice={displayedSpot}
-                                callWall={metrics.callWall}
-                                putWall={metrics.putWall}
-                                gammaFlip={metrics.gammaFlip}
-                            />
-                        </div>
+                    {topWorkspace === 'CALL_WALLS' ? (
+                        <CallWalls {...wallProps} />
                     ) : topWorkspace === 'MACRO' ? (
                         <div className="flex-1 min-h-0 overflow-hidden">
                             <MacroSvafWorkspace />
@@ -2104,12 +2086,8 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                     </div>
                                 </div>
 
-                                {showInsights && <MarketInsights data={effectiveOptionsData} metrics={metrics}
-                                    available={!isLiveOptionsUnavailable} mode={replayActive?'Replay':deribitState}
-                                    tape={flow.live && jevObservationFeed.connected && jevObservationFeed.coverage.sequenceState==='LIVE'
-                                        && jevObservationFeed.trades.at(-1)?.venue===marketVenue ? jevObservationFeed.trades : []}
-                                    liqs={flow.liquidations} close={()=>setDeskOpen(false)}
-                                    options={()=>setTopWorkspace('OPTIONS_3D')} openFlow={openFlow}/>}
+                                {showWallPanel && <CallWalls {...wallProps} compact
+                                    close={() => setDeskOpen(false)} expand={() => setTopWorkspace('CALL_WALLS')} />}
                                 {/* Right Collapsible Risk & Position Sizing Drawer */}
                                 {riskDrawerOpen && (
                                     <>
@@ -2429,7 +2407,10 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                     <Command.Empty className="p-6 text-center text-xs text-[#8390A0]">No command found.</Command.Empty>
                                     <Command.Group heading="Workspaces" className="text-[9px] font-mono text-[#8390A0]">
                                         {WORKSPACES.map(({ id, label, icon: Icon }) => (
-                                            <Command.Item key={id} value={label} onSelect={() => { setActiveWorkspace(id); setPaletteOpen(false); }} className="mt-1 flex cursor-default items-center gap-2 rounded px-3 py-2 text-xs text-[#D8DEE8] data-[selected=true]:bg-[#39A9F5]/10 data-[selected=true]:text-[#39A9F5]">
+                                            <Command.Item key={id} value={label} onSelect={() => { if (id === 'CALL WALLS') setTopWorkspace('CALL_WALLS');
+                                                else if (id === 'MARKET STRUCTURE') setTopWorkspace('CHART');
+                                                else setActiveWorkspace(id);
+                                                setPaletteOpen(false); }} className="mt-1 flex cursor-default items-center gap-2 rounded px-3 py-2 text-xs text-[#D8DEE8] data-[selected=true]:bg-[#39A9F5]/10 data-[selected=true]:text-[#39A9F5]">
                                                 <Icon className="size-4" />{label}
                                             </Command.Item>
                                         ))}

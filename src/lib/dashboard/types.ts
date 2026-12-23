@@ -4,7 +4,7 @@ export type AssumptionModel = 'OI_SIGN_PROXY_V1';
 
 export type WorkspaceTab = 
     | 'MARKET STRUCTURE'
-    | 'SURFACE MAP' 
+    | 'CALL WALLS'
     | 'DASHBOARD' 
     | 'GEX ANALYSIS' 
     | 'VANNA' 

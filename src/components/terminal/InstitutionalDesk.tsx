@@ -1,239 +1,278 @@
-import { memo, useMemo } from 'react';
-import {
-    Activity,
-    ArrowUpRight,
-    ChartCandlestick,
-    ChartNoAxesCombined,
-    Command,
-    Globe2,
-    Layers3,
-    PanelRight,
-    ScanEye,
-    WalletCards,
-    X,
-} from 'lucide-react';
-import type { TerrainDataContractV2 } from '../../lib/terrain/types';
-import type { TopWorkspaceTab } from '../../lib/dashboard/ux21-store';
-import type { ClassifiedTradeV1 } from '../../lib/orderflow/contracts';
-import type { Liquidation } from '../../lib/orderflow/observed-liquidations';
+'use client';
 
-const areas = [
-    ['CHART', 'Chart', ChartCandlestick],
-    ['OPTIONS_3D', 'Options', Layers3],
-    ['MACRO', 'Macro', Globe2],
-    ['SIMULATOR', 'Journal', WalletCards],
-] as const;
+import { useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Activity, ArrowUpRight, ChartBar, ChartCandlestick, PanelRight, X } from 'lucide-react';
+import { useUx21Store, type TopWorkspaceTab } from '../../lib/dashboard/ux21-store';
+import type { DeribitDteFilter } from '../../lib/deribit/dte-filter';
+import type { IndependentRankingsResult, Lab } from '../../lib/options/options-lab';
+import { callWallRows, observedCallTests } from '../../lib/options/call-walls';
+import { validFlow } from '../../lib/options/flow-freshness';
+
 export function DeskNav({
     active,
     go,
-    insights,
+    wallPanel,
     flow,
-    jev,
-    onInsights,
+    onToggleWalls,
     onFlow,
-    onJev,
-    commands,
 }: {
     active: TopWorkspaceTab;
     go: (id: TopWorkspaceTab) => void;
-    insights: boolean;
+    wallPanel: boolean;
     flow: boolean;
-    jev: boolean;
-    onInsights: () => void;
+    onToggleWalls: () => void;
     onFlow: () => void;
-    onJev: () => void;
-    commands: () => void;
 }) {
     return (
-        <nav className="v2-nav" aria-label="Terminal shortcuts">
-            {areas.map(([id, label, Icon]) => (
-                <button type="button" key={id} aria-current={active === id ? 'page' : undefined} onClick={() => go(id)}>
-                    <Icon />
-                    {label}
-                </button>
-            ))}
-            <hr />
-            <button type="button" aria-pressed={insights} onClick={onInsights}>
+        <nav className="v2-nav" aria-label="Terminal views">
+            <button type="button" aria-current={active === 'CHART' ? 'page' : undefined} onClick={() => go('CHART')}>
+                <ChartCandlestick />
+                Chart
+            </button>
+            <button
+                type="button"
+                aria-current={active === 'CALL_WALLS' ? 'page' : undefined}
+                onClick={() => go('CALL_WALLS')}
+            >
+                <ChartBar />
+                Call Walls
+            </button>
+            <span />
+            <button
+                type="button"
+                aria-label="Toggle call walls beside chart"
+                title="Call walls beside chart"
+                aria-pressed={wallPanel}
+                onClick={onToggleWalls}
+            >
                 <PanelRight />
-                Insights
             </button>
-            <button type="button" aria-pressed={flow} onClick={onFlow}>
+            <button type="button" title="Order flow" aria-label="Order flow panel" aria-pressed={flow} onClick={onFlow}>
                 <Activity />
-                Flow
-            </button>
-            <button type="button" aria-pressed={jev} onClick={onJev}>
-                <ScanEye />
-                JEV
-            </button>
-            <button type="button" onClick={commands}>
-                <Command />
-                Tools
             </button>
         </nav>
     );
 }
 
-const shortUsd = new Intl.NumberFormat('en-US', {
+const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
+const dollars = new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency: 'USD',
     notation: 'compact',
     maximumFractionDigits: 2,
 });
-const quote = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
-const utc = (at: number) => new Date(at).toISOString().slice(11, 19);
-const GammaMesh = memo(function GammaMesh({ data, spot }: { data: TerrainDataContractV2; spot: number }) {
-    const paths = useMemo(() => {
-        const cells = (data.surfaceGrid ?? []).flat().filter((c) => c.observed && Number.isFinite(c.gexExposure));
-        if (!cells.length) return [];
-        const values = new Map(cells.map((c) => [c.expiry + '/' + c.strike, c.gexExposure]));
-        const strikes = [...new Set(cells.map((c) => c.strike))]
-            .sort((a, b) => Math.abs(a - spot) - Math.abs(b - spot))
-            .slice(0, 38)
-            .sort((a, b) => a - b);
-        const expiry = [...new Set(cells.sort((a, b) => a.dte - b.dte).map((c) => c.expiry))].slice(0, 16);
-        const peak = Math.max(1, ...cells.map((c) => Math.abs(c.gexExposure)));
-        const points = expiry.map((e, j) =>
-            strikes.map((s, i) => {
-                const v = values.get(e + '/' + s);
-                if (v === undefined) return null;
-                const x = i / Math.max(1, strikes.length - 1),
-                    depth = j / Math.max(1, expiry.length - 1);
-                return (
-                    (6 + 185 * x + 61 * depth).toFixed(1) +
-                    ',' +
-                    (84 + 13 * x - 40 * depth - 39 * Math.sign(v) * Math.sqrt(Math.abs(v) / peak)).toFixed(1)
-                );
-            }),
-        );
-        // Start a new path at missing contracts instead of filling the gap.
-        const line = (row: (string | null)[]) => row.map((pt, i) => (pt ? (row[i - 1] ? 'L' : 'M') + pt : '')).join('');
-        return [...points.map(line), ...strikes.map((_, i) => line(points.map((row) => row[i])))];
-    }, [data, spot]);
-    return paths.length ? (
-        <svg
-            viewBox="0 0 260 140"
-            role="img"
-            aria-label="Modeled gamma exposure by strike and expiry, square-root scale"
-        >
-            <defs>
-                <linearGradient id="v2-mesh" x1="0" y1="0" x2="1" y2="0.4">
-                    <stop stopColor="#21daca" />
-                    <stop offset=".48" stopColor="#4a9fff" />
-                    <stop offset="1" stopColor="#ae87ff" />
-                </linearGradient>
-            </defs>
-            {paths.map((path, i) => (
-                <path key={i} d={path} fill="none" stroke="url(#v2-mesh)" strokeWidth={1} opacity={0.85} />
-            ))}
-        </svg>
-    ) : (
-        <p>Surface unavailable</p>
-    );
-});
+const labels = { GROSS_SIDE_GEX: 'Call GEX', NET_GEX: 'Net GEX', OI: 'Call OI' };
+type Props = {
+    lab: Lab | null | undefined;
+    rankings: IndependentRankingsResult | null;
+    dteFilter: DeribitDteFilter;
+    exactExpiry: string | null;
+    mode: 'LIVE' | 'DEMO' | 'OFFLINE' | 'Replay';
+} & ({ compact: true; close: () => void; expand: () => void } | { compact?: false });
 
-export function MarketInsights({
-    data,
-    metrics,
-    available,
-    tape,
-    liqs,
-    mode,
-    close,
-    options,
-    openFlow,
-}: {
-    data: TerrainDataContractV2;
-    metrics: { netGex: number; spot: number; callWall: number; putWall: number; maxPain: number; gammaFlip: number };
-    available: boolean;
-    tape: readonly ClassifiedTradeV1[];
-    liqs: Liquidation[];
-    mode: string;
-    close: () => void;
-    options: () => void;
-    openFlow: () => void;
-}) {
-    const levels = [
-        ['Call wall', metrics.callWall, 'var(--bull)'],
-        ['Gamma flip', metrics.gammaFlip, '#759bfb'],
-        ['Max pain', metrics.maxPain, '#bd91ff'],
-        ['Put wall', metrics.putWall, 'var(--bear)'],
-    ] as const;
-    return (
-        <aside className="v2-insights" aria-label="Market insights">
-            <div className="v2-cap">
-                <ChartNoAxesCombined size={16} />
-                Market insights<span>{mode}</span>
-                <button type="button" onClick={close} aria-label="Close market insights">
+function strengthLabel(n: number) {
+    if (n < 0.1) return '<0.1';
+    if (n > 99.9 && n < 100) return '>99.9';
+    return number.format(n);
+}
+
+export function CallWalls(props: Props) {
+    const { lab, rankings, dteFilter, exactExpiry, mode, compact } = props;
+    const metric = useUx21Store((s) => s.optionsWallMetric);
+    const count = useUx21Store((s) => s.optionsCallWallCount);
+    const [all, setAll] = useState(false);
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        if (mode !== 'LIVE') return;
+        const timer = window.setInterval(() => setNow(Date.now()), 5000);
+        return () => window.clearInterval(timer);
+    }, [mode]);
+    const time = new Date(lab?.asOf ?? NaN);
+    const stale =
+        mode === 'LIVE' && (!Number.isFinite(+time) || !validFlow(time.toISOString(), Math.max(now, Date.now()), true));
+    const spot = lab?.spot ?? 0;
+    const rows = useMemo(() => callWallRows(rankings, metric, spot), [rankings, metric, spot]);
+    const scope =
+        mode === 'DEMO' ? 'All expiries' : (exactExpiry ?? (dteFilter === 'ALL' ? 'All expiries' : dteFilter + ' DTE'));
+    const message =
+        mode === 'Replay'
+            ? 'Call walls are unavailable in replay.'
+            : mode === 'OFFLINE' || !lab
+              ? 'Waiting for options data.'
+              : stale
+                ? 'Options data is stale. Waiting for a fresh snapshot.'
+                : !count
+                  ? 'Call walls are off. Choose a call wall count in Options.'
+                  : !rows.length
+                    ? 'No ranked calls for this expiry.'
+                    : null;
+    const canCompare = !compact && !message && !exactExpiry && mode === 'LIVE';
+    const history = useQuery({
+        queryKey: ['call-wall-tests', dteFilter],
+        enabled: canCompare,
+        staleTime: 60_000,
+        refetchInterval: 300_000,
+        retry: 1,
+        queryFn: async ({ signal }) => {
+            const res = await fetch(
+                '/api/options/iv-walls/history?dte=' + encodeURIComponent(dteFilter) + '&limit=168',
+                { signal },
+            );
+            if (!res.ok) throw new Error('Wall history unavailable');
+            const result = await res.json();
+            if (result.dteBucket !== dteFilter || !Array.isArray(result.reactions?.events))
+                throw new Error('No matching history');
+            return result.reactions.events;
+        },
+    });
+    const tests = useMemo(
+        () => (canCompare && history.isSuccess ? observedCallTests(history.data, lab?.asOf ?? 0) : null),
+        [canCompare, history.data, history.isSuccess, lab?.asOf],
+    );
+    const limit = compact ? count : 8;
+    const visible = all && !compact ? rows : rows.slice(0, limit);
+    const scopeText = (
+        <p className="wall-meta">
+            {scope}
+            {!message && Number.isFinite(+time) && (
+                <>
+                    {' '}
+                    · BTC ${number.format(spot)} · {time.toISOString().slice(11, 16)} UTC
+                </>
+            )}
+        </p>
+    );
+    const heading = (
+        <header>
+            <h2>Call Walls</h2>
+            <span className="v2-mode">{stale ? 'Stale' : mode}</span>
+            {compact && (
+                <button type="button" aria-label="Close call wall panel" onClick={props.close}>
                     <X size={16} />
                 </button>
-            </div>
-            <section>
-                <button type="button" onClick={options}>
-                    Gamma surface <ArrowUpRight />
-                </button>
-                {available ? (
-                    <>
-                        <h2 style={{ color: metrics.netGex >= 0 ? 'var(--bull)' : 'var(--bear)' }}>
-                            {shortUsd.format(metrics.netGex)} <small>Net GEX</small>
-                        </h2>
-                        <GammaMesh data={data} spot={metrics.spot} />
-                        <div className="v2-duo">
-                            <small>Strike × expiry</small>
-                            <small>Modeled · Deribit</small>
-                        </div>
-                    </>
-                ) : (
-                    <p>Options surface unavailable in this session</p>
-                )}
-            </section>
-            <section>
-                <h3>Key levels</h3>
-                {levels.map(([name, price, color]) => (
-                    <div className="v2-level" key={name}>
-                        <i style={{ background: color }} />
-                        {name}
-                        <b>{available && price > 0 ? quote.format(price) : '—'}</b>
-                    </div>
-                ))}
-            </section>
-            <section>
-                <button type="button" onClick={openFlow}>
-                    Recent trades <ArrowUpRight />
-                </button>
-                <div className="v2-print">
-                    <small>UTC</small>
-                    <small>Price</small>
-                    <small>BTC</small>
-                </div>
-                {tape.length ? (
-                    tape
-                        .slice(-9)
-                        .reverse()
-                        .map((t) => (
-                            <div key={t.aggregateTradeId} className="v2-print">
-                                <time>{utc(t.tradeTime)}</time>
-                                <span style={{ color: t.aggressor === 'BUY' ? 'var(--bull)' : 'var(--bear)' }}>
-                                    {quote.format(t.price)}
-                                </span>
-                                <span>{t.quantityBtc.toFixed(3)}</span>
-                            </div>
-                        ))
-                ) : (
-                    <p>No trade prints available</p>
-                )}
-            </section>
-            {!!liqs.length && (
-                <section>
-                    <h3>Liquidations · sampled</h3>
-                    {liqs.slice(0, 5).map((row) => (
-                        <div key={row.id} className="v2-print">
-                            <time>{utc(row.at)}</time>
-                            <span style={{ color: row.side === 'Long' ? '#f7ac43' : '#ac8cff' }}>{row.side}</span>
-                            <span>{shortUsd.format(row.usd)}</span>
-                        </div>
-                    ))}
-                </section>
             )}
-        </aside>
+        </header>
+    );
+    const value = (v: number) => (metric === 'OI' ? number.format(v) + ' BTC' : dollars.format(v));
+    const distance = (v: number) => (v > 0 ? '+' : '') + v.toFixed(2) + '%';
+    const bar = (v: number) => (
+        <div className="wall-meter">
+            <span aria-hidden="true">
+                <i style={{ width: v + '%' }} />
+            </span>
+            <b>{strengthLabel(v)}</b>
+        </div>
+    );
+    const note = (
+        <p className="wall-note">
+            Strength compares {labels[metric]} across strikes. The largest has a score of 100.
+            {metric === 'NET_GEX' && ' Net GEX assumes positive calls and negative puts.'} This score does not predict
+            whether a wall will hold.
+            {mode === 'LIVE' && ' Open interest can lag the price feed.'}
+        </p>
+    );
+
+    if (compact)
+        return (
+            <aside className="v2-insights wall-panel" aria-label="Call walls beside chart">
+                {heading}
+                {scopeText}
+                {message ? (
+                    <p role="status">{message}</p>
+                ) : (
+                    <>
+                        {visible.map((r) => (
+                            <section key={r.strike}>
+                                <div className="wall-pair">
+                                    <strong>${number.format(r.strike)}</strong>
+                                    <span>{distance(r.distance)}</span>
+                                </div>
+                                <div className="wall-pair">
+                                    <span>{labels[metric]}</span>
+                                    <span>{value(r.value)}</span>
+                                </div>
+                                {bar(r.strength)}
+                            </section>
+                        ))}
+                        <button className="wall-link" type="button" onClick={props.expand}>
+                            Compare all strikes <ArrowUpRight size={15} />
+                        </button>
+                        {note}
+                    </>
+                )}
+            </aside>
+        );
+
+    return (
+        <section className="wall-page" aria-label="Call wall comparison">
+            <div className="wall-table">
+                {heading}
+                {scopeText}
+                {message ? (
+                    <p role="status">{message}</p>
+                ) : (
+                    <>
+                        <table aria-label="Call wall strength">
+                            <thead>
+                                <tr>
+                                    <th>Strike</th>
+                                    <th className="wall-distance">From spot</th>
+                                    <th>{labels[metric]}</th>
+                                    <th>
+                                        Strength <small>/ 100</small>
+                                    </th>
+                                    {canCompare && (
+                                        <th>
+                                            Held <small>· 7d</small>
+                                        </th>
+                                    )}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {visible.map((r) => {
+                                    const test = tests?.get(r.strike);
+                                    return (
+                                        <tr key={r.strike}>
+                                            <th scope="row">
+                                                <span className="wall-rank">C{r.rank}</span> ${number.format(r.strike)}
+                                                <small>{distance(r.distance)}</small>
+                                            </th>
+                                            <td className="wall-distance">{distance(r.distance)}</td>
+                                            <td>{value(r.value)}</td>
+                                            <td>{bar(r.strength)}</td>
+                                            {canCompare && (
+                                                <td>
+                                                    {test
+                                                        ? test.held + ' of ' + test.tests
+                                                        : history.isPending
+                                                          ? '…'
+                                                          : '—'}
+                                                </td>
+                                            )}
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                        {rows.length > limit && (
+                            <button className="wall-link" type="button" onClick={() => setAll(!all)}>
+                                {all ? 'Show top ' + limit : 'Show all ' + rows.length + ' strikes'}
+                            </button>
+                        )}
+                        {note}
+                        <p className="wall-note">
+                            {mode === 'DEMO'
+                                ? 'Demo uses simulated options. Hold history is available with live data.'
+                                : exactExpiry
+                                  ? 'Hold history is available for expiry buckets only.'
+                                  : history.isError
+                                    ? 'Hold history is unavailable.'
+                                    : 'Held shows how often BTC closed below the strike on an hourly test and closed at or below it two hours later. A dash means no matching test was recorded in the last 7 days.'}
+                        </p>
+                    </>
+                )}
+            </div>
+        </section>
     );
 }

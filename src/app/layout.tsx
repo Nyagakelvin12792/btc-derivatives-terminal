@@ -16,8 +16,8 @@ const terminalMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "BTC Derivatives Mechanics Terminal | Dealer Pressure Terrain",
-  description: "Institutional 3D Dealer Pressure Terrain, Gamma Exposure (GEX), Vanna, and Charm Mechanics for Bitcoin Options.",
+  title: "Beatcoin | BTC Derivatives Terminal",
+  description: "Explore Bitcoin charts, order flow, options exposure and call wall strength.",
 };
 
 export default function RootLayout({

@@ -16,7 +16,7 @@ export default function KeyLevelProfile({ profile, onClose }: KeyLevelProfilePro
             <div className="w-full rounded-xl bg-[#080d16] border border-[#151f30] p-4 select-none shadow-2xl font-mono text-xs text-zinc-400 flex flex-col items-center justify-center min-h-[220px]">
                 <span className="text-[10px] uppercase tracking-wider text-zinc-400">NO LEVEL SELECTED</span>
                 <p className="text-[11px] text-zinc-400 text-center mt-1">
-                    Click a strike or level on the 3D surface or tables to inspect its dealer profile.
+                    Select a strike in the table to inspect its dealer profile.
                 </p>
             </div>
         );

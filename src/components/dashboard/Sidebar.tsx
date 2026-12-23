@@ -4,7 +4,7 @@ import React from 'react';
 import {
     LayoutDashboard,
     Activity,
-    Mountain,
+    ChartBar,
     Layers,
     Bell,
     Star,
@@ -30,7 +30,7 @@ export default function Sidebar({ activeTab, onSelectTab, onOpenRoadmap }: Sideb
         { name: 'GEX ANALYSIS', label: 'GEX ANALYSIS', icon: Activity },
         { name: 'VANNA', label: 'VANNA', badge: 'V' },
         { name: 'CHARM', label: 'CHARM', badge: 'C' },
-        { name: 'SURFACE MAP', label: 'SURFACE MAP', icon: Mountain },
+        { name: 'CALL WALLS', label: 'CALL WALLS', icon: ChartBar },
         { name: 'OPEN INTEREST', label: 'OPEN INTEREST', icon: Layers },
     ];
 

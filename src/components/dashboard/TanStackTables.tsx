@@ -45,7 +45,7 @@ export function ConfluenceTable({ data, selectedStrike, onSelectStrike }: Conflu
                 <span className="text-xs font-bold text-white uppercase flex items-center gap-1.5">
                     <Zap className="w-4 h-4 text-cyan-400" /> High Dealer Confluence Levels
                 </span>
-                <span className="text-[10px] text-zinc-400">Click a row to align 3D terrain</span>
+                <span className="text-[10px] text-zinc-400">Select a row to inspect the strike</span>
             </div>
 
             <div className="overflow-x-auto max-h-[300px]">

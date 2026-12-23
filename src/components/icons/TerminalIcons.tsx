@@ -37,16 +37,6 @@ export function CandlesTabIcon({ className = 'size-3.5' }: IconProps) {
     );
 }
 
-export function SurfaceMeshTabIcon({ className = 'size-3.5' }: IconProps) {
-    return (
-        <svg viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
-            <path d="M2.5 12.5L9 5.5L15.5 12.5" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
-            <path d="M2.5 9.2L9 13.2L15.5 9.2" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
-            <path d="M9 5.5V15" stroke="currentColor" strokeWidth="1.2" strokeDasharray="1.5 1.8" strokeLinecap="round" />
-        </svg>
-    );
-}
-
 export function MacroYieldTabIcon({ className = 'size-3.5' }: IconProps) {
     return (
         <svg viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">

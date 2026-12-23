@@ -5,16 +5,10 @@
   --text-secondary:#a0b2c9; --text-muted:#869cb6; --accent:#44dfd1; --accent-soft:#30d7c61a;
   --bull:#2bcda6; --bear:#ff627d; --flow-blue:#66b5ff;
 }
-.v2-terminal {--rail:66px; --pad:14px}
+.v2-terminal {--pad:14px}
 .v2-terminal button,.v2-shelf button {cursor:pointer}
 .v2-terminal button:disabled,.v2-shelf button:disabled {cursor:default;opacity:.45}
 .v2-terminal button:focus-visible,.v2-shelf button:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
-.v2-terminal [data-testid="terminal-mainframe"]:has(> .v2-nav) {padding-left:var(--rail)}
-.v2-nav {position:absolute;left:0;top:0;bottom:0;width:var(--rail);display:flex;flex-direction:column;align-items:center;gap:5px;padding:13px 5px;background:var(--bg-surface);border-right:1px solid var(--border-subtle);overflow:auto;scrollbar-width:none}
-.v2-nav button {display:flex;align-items:center;justify-content:center;flex-direction:column;gap:5px;font-weight:500;font-size:10px;min-height:56px;width:100%;border-radius:8px;color:var(--text-secondary)}
-.v2-nav button svg {height:19px;width:19px;stroke-width:1.65}
-.v2-nav hr {width:65%;margin:7px 0;border-color:var(--border-strong)}
-.v2-nav button:last-child {margin-top:auto}
 .v2-nav button:hover,.v2-layers button:hover,.v2-shelf button:hover {background:var(--bg-hover);color:var(--text-primary)}
 .v2-nav button:is([aria-current=page],[aria-pressed=true]),.v2-layers button[aria-pressed=true] {color:var(--accent);background:var(--accent-soft)}
 .v2-terminal [data-testid="terminal-header"] {padding:9px var(--pad);gap:8px;background:linear-gradient(110deg,var(--bg-surface),var(--bg-canvas))}
@@ -29,7 +23,7 @@
 .v2-brand i:first-child {height:11px;opacity:.6}
 .v2-brand i:nth-child(3) {height:22px}
 .v2-brand b {font-size:13px;letter-spacing:.09em;margin-left:6px}
-.v2-mode,.v2-cap span {padding:2px 5px;letter-spacing:.07em;text-transform:uppercase;font:600 9px ui-monospace,monospace;color:var(--text-secondary);border:1px solid var(--border-strong);border-radius:4px}
+.v2-mode {padding:2px 5px;letter-spacing:.07em;text-transform:uppercase;font:600 9px ui-monospace,monospace;color:var(--text-secondary);border:1px solid var(--border-strong);border-radius:4px}
 .v2-terminal [data-testid="chart-upper-toolbar"] {height:42px;gap:4px;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
 .v2-terminal [data-testid="chart-upper-toolbar"]>* {flex-shrink:0}
 .v2-terminal [data-testid="chart-upper-toolbar"] button {font-family:system-ui,sans-serif;font-size:11px;font-weight:550;white-space:nowrap}
@@ -49,24 +43,7 @@
 .v2-chart [data-testid="drawing-tools-rail"] {flex-direction:row;overflow-x:auto;overflow-y:hidden;width:100%;height:40px;gap:4px;padding:3px 8px;border-top:1px solid var(--border-subtle);scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
 .v2-chart [data-testid="drawing-tools-rail"]>hr {height:18px;width:1px}
 .v2-insights {width:clamp(248px,20vw,330px);flex-shrink:0;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent;background:var(--bg-surface);border-left:1px solid var(--border-subtle);font-size:12px}
-.v2-cap,.v2-level,.v2-duo,.v2-insights section>button {display:flex;align-items:center;gap:9px}
-.v2-cap {padding:15px var(--pad);font-weight:600;font-size:13px;border-bottom:1px solid var(--border-subtle)}
-.v2-cap>svg {color:var(--accent)}
-.v2-cap span,.v2-level b {margin-left:auto}
-.v2-cap button,.v2-insights small,.v2-insights time,.v2-insights p,.v2-level {color:var(--text-secondary)}
-.v2-insights section {border-bottom:1px solid var(--border-subtle);padding:16px var(--pad)}
-.v2-insights section>button,.v2-insights h3 {font-size:12px;font-weight:600;width:100%;justify-content:space-between;margin-bottom:10px}
-.v2-insights section>button svg {width:15px;height:15px;color:var(--accent)}
-.v2-insights h2 {font:600 21px ui-monospace,monospace;letter-spacing:-.04em}
-.v2-insights small {font:500 10px system-ui,sans-serif;letter-spacing:.025em}
-.v2-insights svg[role=img] {width:100%;max-height:160px;background:radial-gradient(ellipse at 52% 56%,#4774cd19,transparent 70%)}
-.v2-duo {justify-content:space-between}
-.v2-level {height:29px}
-.v2-level b {font:500 12px ui-monospace,monospace;color:var(--text-primary)}
-.v2-level i,.v2-instance i {width:7px;height:7px;border-radius:2px;flex-shrink:0}
-.v2-print {display:grid;grid-template-columns:1fr 1.1fr .9fr;align-items:center;font:11px ui-monospace,monospace;padding:6px 0}
-.v2-print>*+* {text-align:right}
-.v2-insights p {font-size:11px;padding:14px 0;line-height:1.5}
+.v2-instance i {width:7px;height:7px;border-radius:2px;flex-shrink:0}
 .v2-shelf {color:var(--text-primary);font:12px system-ui,sans-serif}
 .v2-shelf h3 {margin:6px 0 10px;text-transform:uppercase;font-size:10px;letter-spacing:.1em;font-weight:700;color:var(--text-secondary)}
 .v2-add {display:flex;flex-wrap:wrap;gap:6px}
@@ -83,20 +60,12 @@
 .v2-instance svg {width:14px;height:14px}
 .v2-instance button[aria-label^=Remove]:hover {color:var(--bear)}
 @media (max-width:1279px){
-  .v2-terminal {--rail:56px;--pad:10px}
-  .v2-nav {padding-inline:3px}
+  .v2-terminal {--pad:10px}
   .v2-insights {position:absolute;right:0;z-index:35;top:0;bottom:0;width:min(330px,90vw);box-shadow:-12px 0 38px #0003}
-  .v2-insights .v2-cap {position:sticky;top:0;background:var(--bg-surface);z-index:2}
 }
 @media (max-width:767px){
   .v2-terminal {min-height:0;--pad:8px}
-  .v2-terminal [data-testid="terminal-mainframe"]:has(> .v2-nav) {padding:0 0 51px}
-  .v2-nav {top:auto;right:0;width:100%;height:51px;flex-direction:row;border-top:1px solid var(--border-subtle);padding:0 4px;gap:2px;border-right:0}
-  .v2-nav button {min-width:43px;min-height:44px;gap:3px;font-size:9px}
-  .v2-nav button:last-child {margin-top:0}
   .v2-shelf .v2-instance button {height:34px;min-width:32px}
-  .v2-nav button svg {height:16px;width:16px}
-  .v2-nav hr {display:none}
   .v2-terminal [data-testid="terminal-header"] {padding:4px 6px;gap:4px}
   .v2-terminal [data-testid="terminal-header"]>div {width:100%}
   .v2-terminal [data-testid="terminal-header"]>div+div {gap:4px}
@@ -113,11 +82,66 @@
   .v2-layers {width:max-content;gap:1px;padding:0 2px 3px;border:0}
   .v2-layers button {padding:0 5px;gap:3px}
   .v2-chart [data-testid="drawing-tools-rail"] {height:36px;scrollbar-width:none}
-  .v2-insights {bottom:51px}
 }
 
 @media (max-width:767px) {
   .v2-terminal [data-testid="liquidity-dollar-legend"] {right:6px;top:8px}
   .v2-terminal [data-testid="liquidity-dollar-legend"]>div:first-child>span:not(:first-child) {display:none}
   .v2-terminal [data-testid="liquidity-settings-popover"] {max-height:26dvh}
+}
+
+/* Two primary views, with the chart panel controls kept within reach. */
+.v2-nav {display:flex;align-items:center;gap:3px;margin-right:auto;font-size:12px}
+.v2-nav button {display:flex;align-items:center;gap:6px;height:32px;padding:0 9px;border-radius:5px;color:var(--text-secondary);font-weight:550;white-space:nowrap}
+.v2-nav button[aria-pressed] {padding:0 7px}
+.v2-nav svg {width:15px;height:15px}
+.v2-nav span {height:16px;border-left:1px solid var(--border-strong);margin:0 4px}
+.wall-panel,.wall-page {--digits:ui-monospace,SFMono-Regular,Consolas,monospace;font-variant-numeric:tabular-nums}
+.wall-panel {padding:0 var(--pad)}
+.wall-panel header,.wall-page header {display:flex;align-items:center;gap:10px}
+.wall-panel header {padding:10px 0 4px;position:sticky;top:0;background:var(--bg-surface)}
+.wall-panel header button {height:30px;width:30px;display:grid;place-items:center;color:var(--text-secondary);margin-left:auto}
+.wall-panel h2 {font-size:14px;font-weight:600}
+.wall-panel p,.wall-page p {color:var(--text-secondary);line-height:1.6}
+.wall-panel p {font-size:11px;padding-bottom:14px}
+.wall-panel section {padding:18px 0;border-top:1px solid var(--border-subtle)}
+.wall-pair {display:flex;align-items:center;justify-content:space-between;font:12px var(--digits);color:var(--text-secondary);margin-bottom:8px}
+.wall-pair strong {color:var(--text-primary);font-size:17px;letter-spacing:-.025em}
+.wall-meter {display:flex;align-items:center;gap:6px;font:13px var(--digits);color:var(--accent)}
+.wall-meter span {height:6px;flex:1;overflow:hidden;background:var(--bg-elevated);border-radius:3px}
+.wall-meter i {height:100%;background:var(--accent);display:block;border-radius:inherit}
+.wall-meter b {width:5ch;text-align:right;font-weight:550}
+.wall-link {display:flex;align-items:center;justify-content:center;gap:6px;color:var(--accent);padding:12px 0;font-size:12px;font-weight:550;margin:0 auto}
+.wall-link:hover {text-decoration:underline}
+.wall-panel .wall-link {width:100%;border-top:1px solid var(--border-subtle);margin-bottom:4px}
+.wall-page {overflow-y:auto;padding:clamp(12px,4vw,60px) clamp(10px,4vw,50px);flex:1}
+.wall-table {max-width:960px;margin:auto}
+.wall-table h2 {font-size:23px;letter-spacing:-.03em;font-weight:600}
+.wall-table .wall-meta {font-size:13px;margin:5px 0 22px}
+.wall-table table {width:100%;background:var(--bg-surface);border-collapse:collapse;text-align:right;font:14px var(--digits)}
+.wall-table th,.wall-table td {border-bottom:1px solid var(--border-subtle);padding:15px 18px;font-weight:500}
+.wall-table thead th {font:550 12px system-ui,sans-serif;color:var(--text-secondary);background:var(--bg-elevated);padding-block:11px}
+.wall-table th:first-child,.wall-table th:nth-child(4) {text-align:left}
+.wall-table td:nth-child(4) {width:34%}
+.wall-table tbody small {display:none}
+.wall-table tbody tr:hover {background:var(--bg-hover)}
+.wall-table tbody tr:first-child th {color:var(--accent)}
+.wall-table tbody th {font-weight:600}
+.wall-rank {display:inline-block;width:4ch;color:var(--text-muted);font:11px var(--digits)}
+.wall-distance,.wall-table small {color:var(--text-secondary)}
+.wall-table .wall-note {margin:9px 0;font-size:12px}
+@media(max-width:767px) {
+  .v2-nav {order:-2}
+  .v2-terminal [data-testid="workspace-switcher-trigger"] {order:-1}
+  .v2-nav button {padding-inline:6px}
+  .wall-table h2 {font-size:19px}
+  .wall-table table,.wall-meter {font-size:12px}
+  .wall-table th,.wall-table td {padding:12px 6px}
+  .wall-table thead th {font-size:11px}
+  .wall-table .wall-distance,.wall-rank {display:none}
+  .wall-table tbody small {display:block;font-size:10px;margin-top:4px;font-weight:400}
+  .wall-table .wall-meter {display:flex;flex-direction:column-reverse;align-items:flex-start}
+  .wall-table .wall-meter span {width:100%;flex:0 0 4px}
+  .wall-table .wall-meter b {width:auto}
+  .wall-table td:nth-child(4) {width:27%}
 }

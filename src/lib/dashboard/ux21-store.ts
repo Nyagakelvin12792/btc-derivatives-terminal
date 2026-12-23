@@ -70,7 +70,12 @@ export type TerminalThemeMode = 'dark' | 'light';
 export type TerminalDensityMode = 'compact' | 'standard' | 'detailed';
 export type OptionsWallMetricMode = 'GROSS_SIDE_GEX' | 'NET_GEX' | 'OI';
 export type OptionsWallCount = 0 | 1 | 2 | 3;
-export type TopWorkspaceTab = 'CHART' | 'OPTIONS_3D' | 'MACRO' | 'SIMULATOR';
+export type TopWorkspaceTab = 'CHART' | 'CALL_WALLS' | 'MACRO' | 'SIMULATOR';
+
+function restoreTopWorkspace(tab: string): TopWorkspaceTab {
+    if (tab === 'OPTIONS_3D') return 'CALL_WALLS';
+    return tab === 'CALL_WALLS' || tab === 'MACRO' || tab === 'SIMULATOR' ? tab : 'CHART';
+}
 export type IndicatorSettingsModalKind = 'VP' | 'DELTA' | 'TPO' | 'AVWAP' | 'POSITION' | 'SESSIONS' | null;
 export type PersistedTradingTab = 'POSITIONS' | 'ORDERS' | 'FILLS' | 'HISTORY' | 'JOURNAL';
 
@@ -513,7 +518,7 @@ export const useUx21Store = create<Ux21StoreState>()(
                         : (p.amtDeltaSettings ?? DEFAULT_AMT_DELTA_SETTINGS);
                 const rawTab = typeof p.topWorkspace === 'string' ? p.topWorkspace : 'CHART';
                 const topWorkspace: TopWorkspaceTab =
-                    rawTab === 'OPTIONS_3D' || rawTab === 'MACRO' || rawTab === 'SIMULATOR' ? rawTab : 'CHART';
+                    restoreTopWorkspace(rawTab);
                 return {
                     theme: p.theme ?? 'dark',
                     densityMode:
@@ -571,7 +576,7 @@ export const useUx21Store = create<Ux21StoreState>()(
                 const parsedAmt = AmtDeltaSettingsSchema.safeParse(p.amtDeltaSettings);
                 const rawTab = typeof p.topWorkspace === 'string' ? p.topWorkspace : current.topWorkspace;
                 const safeTopWorkspace: TopWorkspaceTab =
-                    rawTab === 'OPTIONS_3D' || rawTab === 'MACRO' || rawTab === 'SIMULATOR' ? rawTab : 'CHART';
+                    restoreTopWorkspace(rawTab);
                 const savedPos =
                     p.savedRiskPosition &&
                     typeof p.savedRiskPosition.drawingId === 'string' &&

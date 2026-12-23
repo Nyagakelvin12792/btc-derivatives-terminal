@@ -293,3 +293,112 @@ test('live fixtures retain tape, liquidations and depth after retired layers are
     await expect(panel).not.toContainText(/footprint|big trades?|bubbles/i);
     expect(errors).toEqual([]);
 });
+
+test('call walls replace the map and keep saved indicator settings across tabs on desktop and mobile', async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1440, height: 910 });
+    await page.routeWebSocket('wss://**/*', (ws) => ws.close());
+    const demo = await (await page.request.get('/api/deribit?mode=demo')).json();
+    await page.route('**/api/**', (route) =>
+        route.fulfill({ json: route.request().url().includes('/api/deribit') ? demo : {} }),
+    );
+    await page.addInitScript(() => {
+        localStorage.setItem(
+            'btc-terminal-ui-v1',
+            JSON.stringify({
+                version: 2,
+                state: { dataMode: 'DEMO', activeOrderFlowStudy: 'TDI', studyPaneOpen: true },
+            }),
+        );
+        localStorage.setItem(
+            'btc-terminal-ux21-v1',
+            JSON.stringify({
+                version: 8,
+                state: {
+                    theme: 'dark',
+                    topWorkspace: 'OPTIONS_3D',
+                    optionsWallMetric: 'OI',
+                    optionsCallWallCount: 3,
+                },
+            }),
+        );
+    });
+    await page.goto('/');
+    const nav = page.getByRole('navigation', { name: 'Terminal views' });
+    const table = page.getByRole('table', { name: 'Call wall strength' });
+    await expect(table).toBeVisible({ timeout: 12000 });
+    await expect(table).toContainText('Call OI');
+    await expect(table.locator('tbody tr').first()).toContainText('100');
+    await expect(table).not.toContainText('Held');
+    await expect(page.locator('body')).not.toContainText(/3D Surface|Gamma surface|Surface map|3D terrain/i);
+    await nav.getByRole('button', { name: 'Chart', exact: true }).click();
+    await expect(page.locator('svg[aria-label="Traders Dynamic Index"] polyline')).toHaveCount(5);
+    const panel = page.getByRole('complementary', { name: 'Call walls beside chart' });
+    await expect(panel.locator('section')).toHaveCount(3);
+    await panel.getByRole('button', { name: 'Compare all strikes' }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(table).toBeVisible();
+    await expect(nav.getByRole('button', { name: 'Call Walls', exact: true })).toBeInViewport();
+    await page.getByRole('button', { name: /Show all .* strikes/ }).click();
+    expect(await table.locator('tbody tr').count()).toBeGreaterThan(8);
+    await page.getByRole('button', { name: 'Show top 8' }).click();
+    expect((await table.boundingBox())!.width).toBeLessThanOrEqual(390);
+    await page.getByTestId('workspace-switcher-trigger').click();
+    await expect(page.getByTestId('workspace-switcher-menu')).toContainText('Macro SVAF');
+    await expect(page.getByTestId('workspace-switcher-menu')).toContainText('Journal');
+    await page.keyboard.press('Escape');
+    await nav.getByRole('button', { name: 'Chart', exact: true }).click();
+    await expect(page.locator('svg[aria-label="Traders Dynamic Index"] polyline')).toHaveCount(5);
+});
+
+test('call wall history shows exact-strike observed holds and excludes proxy events', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.routeWebSocket('wss://**/*', (ws) => ws.close());
+    const demo = await (await page.request.get('/api/deribit?mode=demo')).json();
+    const now = Date.now();
+    const strike = demo.lab.factors.find((r: number[]) => !r[1])[0];
+    demo.lab.factors = demo.lab.factors.filter((r: number[]) => !r[1] && r[0] === strike);
+    demo.lab.asOf = now;
+    const event = {
+        source: 'OBSERVED_OI',
+        wallType: 'CALL_IV_WALL',
+        wallStrike: strike,
+        reaction: 'BOUNCE',
+        touchedAtMs: now - 13_000_000,
+        timestampMs: now - 1000,
+    };
+    await page.route('**/api/**', (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === '/api/deribit') return route.fulfill({ json: { ...demo, dataMode: 'LIVE' } });
+        if (path === '/api/options/iv-walls/history')
+            return route.fulfill({
+                json: {
+                    dteBucket: 'ALL',
+                    reactions: {
+                        events: [
+                            event,
+                            { ...event, source: 'DVOL_CORRIDOR', touchedAtMs: now - 25_000_000 },
+                            { ...event, reaction: 'BREAKOUT_CLOSE', touchedAtMs: now - 50_000_000 },
+                        ],
+                    },
+                },
+            });
+        return route.fulfill({ json: {} });
+    });
+    await page.addInitScript(() => {
+        localStorage.setItem(
+            'btc-terminal-ui-v1',
+            JSON.stringify({
+                version: 2,
+                state: { dataMode: 'LIVE', activeWorkspace: 'SURFACE MAP', dteFilter: 'ALL' },
+            }),
+        );
+    });
+    await page.goto('/');
+    const table = page.getByRole('table', { name: 'Call wall strength' });
+    await expect(table).toContainText('1 of 2', { timeout: 12000 });
+    await expect(table.locator('tbody tr')).toHaveCount(1);
+    const bounds = (await table.boundingBox())!;
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+});
