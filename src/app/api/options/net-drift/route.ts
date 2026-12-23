@@ -1,3 +1,4 @@
+import { strikeFlows } from '../../../../lib/options/wall-confluence';
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchDeribitOptionChain, fetchDeribitOptionTradeHistory } from '../../../../lib/deribit/client.server';
 import {
@@ -102,6 +103,9 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
         {
             ...summary,
+            strikeFlows15m: audit.verified && !audit.rejected && history?.coveredFromMs != null &&
+                history.coveredFromMs <= now.getTime() - 900000 && allowedExpiries?.size && rawTrades.length
+                ? strikeFlows(trades, allowedExpiries, now.getTime()) : null,
             exactExpiry,
             audit,
             requestedStartMs: startMs,

@@ -1217,7 +1217,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
     const d2Rankings = useMemo(() => rankOptionSnapshot(wallLab, optionScope), [wallLab, optionScope]);
     const trend = useWallTrend(d2Rankings, optionScope, deribitState === 'LIVE' ? wallLab?.asOf : undefined);
     const wallProps = {
-        trend,
+        trend, drift: netDrift.data, venue: marketVenue,
         lab: wallLab, rankings: d2Rankings, dteFilter, exactExpiry: exactFlow,
         mode: replayActive ? 'Replay' : deribitState,
     } as const;

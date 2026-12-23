@@ -138,6 +138,7 @@ export interface NetDriftRecentPrint {
 }
 
 export interface NetDriftSummaryV1 {
+  strikeFlows15m?:import('./wall-confluence').StrikeFlow[] | null;
   exactExpiry?:string|null;
   audit?:ReturnType<typeof reconcile> & {duplicates:number;rejected:number;conflicts:number;verified:boolean};
   requestedStartMs?: number;

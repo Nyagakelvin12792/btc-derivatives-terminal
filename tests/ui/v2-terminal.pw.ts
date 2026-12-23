@@ -371,6 +371,18 @@ test('call wall history shows exact-strike observed holds and excludes proxy eve
     await page.route('**/api/**', (route) => {
         const path = new URL(route.request().url()).pathname;
         if (path === '/api/deribit') return route.fulfill({ json: { ...demo, dataMode: 'LIVE' } });
+        if (path === '/api/options/net-drift')
+            return route.fulfill({
+                json: {
+                    dteBucket: 'ALL',
+                    fetchedAt: new Date(now).toISOString(),
+                    netDriftUsd: -900,
+                    strikeFlows15m: [
+                        { strike: strike + 500, netUsd: -1000, grossUsd: 1000, trades: 12, comboUsd: 0 },
+                        { strike, netUsd: 100, grossUsd: 200, trades: 8, comboUsd: 0 },
+                    ],
+                },
+            });
         if (path === '/api/options/iv-walls/history')
             return route.fulfill({
                 json: {
@@ -402,6 +414,15 @@ test('call wall history shows exact-strike observed holds and excludes proxy eve
     await expect(table).toContainText('Lead <1m');
     await expect(table).toContainText('Δ GEX · 15m');
     await expect(table.locator('tbody tr')).toHaveCount(1);
+    const bias = table.getByRole('button', { name: 'Explain ' + strike + ' Flow ↑' });
+    await expect(bias).toBeVisible();
+    await expect(table).toContainText('+$100');
+    await expect(table).not.toContainText('-$1K');
+    await bias.click();
+    await expect(table).toContainText('8 trades');
+    await bias.click();
+    await page.locator('.wall-validation summary').click();
+    await expect(page.locator('.wall-validation')).toContainText('60-minute');
     const bounds = (await table.boundingBox())!;
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
 });

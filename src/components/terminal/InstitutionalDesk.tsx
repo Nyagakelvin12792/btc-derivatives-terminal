@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Activity, ArrowUpRight, ChartBar, ChartCandlestick, PanelRight, X } from 'lucide-react';
 import { useUx21Store, type TopWorkspaceTab } from '../../lib/dashboard/ux21-store';
@@ -8,6 +8,9 @@ import type { DeribitDteFilter } from '../../lib/deribit/dte-filter';
 import type { IndependentRankingsResult, Lab } from '../../lib/options/options-lab';
 import { gexChange, type WallTrend } from '../../lib/options/wall-trend';
 import { callWallRows, observedCallTests } from '../../lib/options/call-walls';
+import type { MarketVenue } from '../../lib/binance/types';
+import type { NetDriftSummaryV1 } from '../../lib/options/net-drift';
+import { useWallBias } from './useWallBias';
 import { validFlow } from '../../lib/options/flow-freshness';
 
 export function DeskNav({
@@ -66,6 +69,8 @@ const dollars = new Intl.NumberFormat('en-US', {
 const labels = { GROSS_SIDE_GEX: 'Call GEX', NET_GEX: 'Net GEX', OI: 'Call OI' };
 type Props = {
     trend: WallTrend | null;
+    drift: NetDriftSummaryV1 | null;
+    venue: MarketVenue;
     lab: Lab | null | undefined;
     rankings: IndependentRankingsResult | null;
     dteFilter: DeribitDteFilter;
@@ -139,6 +144,29 @@ export function CallWalls(props: Props) {
         () => new Map(rankings?.call.grossSideGex.ranked.map((r) => [r.strike, r.value])),
         [rankings],
     );
+    const [expanded, setExpanded] = useState<number | null>(null);
+    const live = mode === 'LIVE';
+    const { signals, stats, delta } = useWallBias({
+        enabled: live && !compact && !message,
+        venue: props.venue,
+        scope: JSON.stringify([metric, dteFilter, exactExpiry]),
+        asOf: lab?.asOf ?? 0,
+        now,
+        drift: props.drift,
+        trend,
+        gross,
+        rows,
+        tests,
+        loadingTests: canCompare && history.isPending,
+    });
+    const score = (direction: 'Breakout' | 'Rejection', agree: boolean) => {
+        const trials =
+            stats?.log.filter(
+                (x) =>
+                    x.direction === direction && x.confirmed === agree && (x.outcome === 'hit' || x.outcome === 'miss'),
+            ) ?? [];
+        return trials.length ? trials.filter((x) => x.outcome === 'hit').length + ' of ' + trials.length : '—';
+    };
     const minutes = trend ? Math.floor((trend.at - trend.since) / 60000) : 0;
     const duration =
         minutes < 1 ? '<1m' : minutes < 60 ? minutes + 'm' : Math.floor(minutes / 60) + 'h ' + (minutes % 60) + 'm';
@@ -240,11 +268,20 @@ export function CallWalls(props: Props) {
                                             Held <small>· 7d</small>
                                         </th>
                                     )}
+                                    {live && (
+                                        <th>
+                                            Bias <small>β</small>
+                                            <span className="wall-detail">Net Drift · 15m</span>
+                                        </th>
+                                    )}
                                 </tr>
                             </thead>
                             <tbody>
                                 {visible.map((r) => {
                                     const test = tests?.get(r.strike);
+                                    const signal = signals.get(r.strike);
+                                    const amount = signal?.flow?.netUsd;
+                                    const opened = expanded === r.strike;
                                     const change = trend ? gexChange(trend, r.strike, gross.get(r.strike)) : null;
                                     const direction =
                                         change === null || Math.abs(change) < 0.05
@@ -253,47 +290,90 @@ export function CallWalls(props: Props) {
                                               ? 'up'
                                               : 'down';
                                     return (
-                                        <tr key={r.strike}>
-                                            <th scope="row">
-                                                <span className="wall-rank">C{r.rank}</span> ${number.format(r.strike)}
-                                                <small>{distance(r.distance)}</small>
-                                                {trend && r.rank === 1 && (
-                                                    <span className="wall-detail">Lead {duration}</span>
-                                                )}
-                                            </th>
-                                            <td className="wall-distance">{distance(r.distance)}</td>
-                                            <td>
-                                                {value(r.value)}
-                                                {mode === 'LIVE' && (
-                                                    <span className="wall-detail" data-move={direction}>
-                                                        {change === null
-                                                            ? '—'
-                                                            : direction === 'flat'
-                                                              ? '0.0%'
-                                                              : (direction === 'up' ? '↑ ' : '↓ ') +
-                                                                Math.abs(change).toFixed(1) +
-                                                                '%'}
-                                                    </span>
-                                                )}
-                                            </td>
-                                            <td>{bar(r.strength)}</td>
-                                            {canCompare && (
+                                        <Fragment key={r.strike}>
+                                            <tr>
+                                                <th scope="row">
+                                                    <span className="wall-rank">C{r.rank}</span> $
+                                                    {number.format(r.strike)}
+                                                    <small>{distance(r.distance)}</small>
+                                                    {trend && r.rank === 1 && (
+                                                        <span className="wall-detail">Lead {duration}</span>
+                                                    )}
+                                                </th>
+                                                <td className="wall-distance">{distance(r.distance)}</td>
                                                 <td>
-                                                    {test ? (
-                                                        <>
-                                                            {number.format((100 * test.held) / test.tests)}%
-                                                            <span className="wall-detail">
-                                                                {test.held} of {test.tests}
-                                                            </span>
-                                                        </>
-                                                    ) : history.isPending ? (
-                                                        '…'
-                                                    ) : (
-                                                        '—'
+                                                    {value(r.value)}
+                                                    {mode === 'LIVE' && (
+                                                        <span className="wall-detail" data-move={direction}>
+                                                            {change === null
+                                                                ? '—'
+                                                                : direction === 'flat'
+                                                                  ? '0.0%'
+                                                                  : (direction === 'up' ? '↑ ' : '↓ ') +
+                                                                    Math.abs(change).toFixed(1) +
+                                                                    '%'}
+                                                        </span>
                                                     )}
                                                 </td>
+                                                <td>{bar(r.strength)}</td>
+                                                {canCompare && (
+                                                    <td>
+                                                        {test ? (
+                                                            <>
+                                                                {number.format((100 * test.held) / test.tests)}%
+                                                                <span className="wall-detail">
+                                                                    {test.held} of {test.tests}
+                                                                </span>
+                                                            </>
+                                                        ) : history.isPending ? (
+                                                            '…'
+                                                        ) : (
+                                                            '—'
+                                                        )}
+                                                    </td>
+                                                )}
+                                                {live && signal && (
+                                                    <td>
+                                                        <button
+                                                            type="button"
+                                                            className="wall-bias"
+                                                            data-state={signal.label}
+                                                            aria-expanded={opened}
+                                                            aria-label={'Explain ' + r.strike + ' ' + signal.label}
+                                                            onClick={() => setExpanded(opened ? null : r.strike)}
+                                                        >
+                                                            {signal.label}
+                                                        </button>
+                                                        <span className="wall-detail">
+                                                            {amount == null
+                                                                ? '—'
+                                                                : (amount > 0 ? '+' : '') + dollars.format(amount)}
+                                                        </span>
+                                                    </td>
+                                                )}
+                                            </tr>
+                                            {live && signal && opened && (
+                                                <tr className="wall-explain">
+                                                    <td colSpan={canCompare ? 6 : 5}>
+                                                        {signal.reason}
+                                                        {signal.flow && (
+                                                            <>
+                                                                {' '}
+                                                                {signal.flow.trades} trades ·{' '}
+                                                                {dollars.format(signal.flow.grossUsd)} gross premium.
+                                                            </>
+                                                        )}
+                                                        {delta != null && (
+                                                            <>
+                                                                {' '}
+                                                                {props.venue === 'BINANCE_PERP' ? 'Perp' : 'Spot'} 15m
+                                                                volume delta {number.format(delta)} BTC.
+                                                            </>
+                                                        )}
+                                                    </td>
+                                                </tr>
                                             )}
-                                        </tr>
+                                        </Fragment>
                                     );
                                 })}
                             </tbody>
@@ -302,6 +382,48 @@ export function CallWalls(props: Props) {
                             <button className="wall-link" type="button" onClick={() => setAll(!all)}>
                                 {all ? 'Show top ' + limit : 'Show all ' + rows.length + ' strikes'}
                             </button>
+                        )}
+                        {live && (
+                            <details className="wall-note wall-validation">
+                                <summary>Experimental bias · Forward test</summary>
+                                <p>
+                                    Tap a badge for its evidence. Flow arrows show signed call premium minus signed put
+                                    premium at this strike and expiry selection. A directional badge requires a test
+                                    from below. It takes at least three trades, less than half the premium in
+                                    combination trades and a net imbalance of at least 20%.
+                                </p>
+                                <p>
+                                    Rejection or Breakout requires two closes beyond the 0.1% band, matching 15m volume
+                                    delta and premium flow, and a 2% rise or fall in call GEX respectively. A leader
+                                    under five minutes old blocks confirmation. With at least five tests, a hold rate of
+                                    70% or higher blocks Breakout and 30% or lower blocks Rejection.
+                                </p>
+                                <p>
+                                    Local observations while this view is open · last 30 days · one test per strike
+                                    every 65 minutes. A hit requires price to move farther in the indicated direction
+                                    and remain on that side of the strike at the 60-minute check.
+                                </p>
+                                {!stats ? (
+                                    <p>Waiting for complete one-minute candles.</p>
+                                ) : !stats.saved ? (
+                                    <p>Local storage unavailable.</p>
+                                ) : (
+                                    <>
+                                        <p>
+                                            Rejection · Drift agreed {score('Rejection', true)} · Disagreed{' '}
+                                            {score('Rejection', false)}
+                                            <br />
+                                            Breakout · Drift agreed {score('Breakout', true)} · Disagreed{' '}
+                                            {score('Breakout', false)}
+                                        </p>
+                                        <p>
+                                            {stats.log.filter((x) => !x.outcome).length} pending ·{' '}
+                                            {stats.log.filter((x) => x.outcome === 'missing').length} missing outcomes.
+                                            These counts do not establish predictive accuracy.
+                                        </p>
+                                    </>
+                                )}
+                            </details>
                         )}
                         {note}
                         {mode === 'LIVE' && (

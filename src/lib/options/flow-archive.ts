@@ -39,7 +39,7 @@ export function archiveSeries(days:TapeDay[],live:NetDriftSummaryV1,span:number)
         series.push({timestampMs,callDriftUsd:calls,putDriftUsd:puts,netDriftUsd:calls-puts,tradeCount:n,callVolumeUsd:0,putVolumeUsd:0,spotPrice:0});
     }
     const complete=series.length===Math.floor(end/minute)-start/minute+1;
-    return {resets,summary:{...live,dteBucket:'ALL',series,historyRange:'archive',bucketMs:minute,coveredFromMs:null,
+    return {resets,summary:{...live,strikeFlows15m:null,dteBucket:'ALL',series,historyRange:'archive',bucketMs:minute,coveredFromMs:null,
         requestedStartMs:start,requestedEndMs:end,historyComplete:complete,sampleStartMs:series[0]?.timestampMs??null,sampleEndMs:last||null,
         tradeCount:count,windowMinutes:series.length,callDriftUsd:calls,putDriftUsd:puts,netDriftUsd:calls-puts,
         coverageStatus:series.length?'MEASURED':'UNAVAILABLE',recent15mDriftUsd:null,recent60mDriftUsd:null,wallLevels:[],recentPrints:[]} satisfies NetDriftSummaryV1};

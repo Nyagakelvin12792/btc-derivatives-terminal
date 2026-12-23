@@ -151,3 +151,18 @@
 .wall-table details {color:var(--text-secondary);line-height:1.5}
 .wall-table summary {cursor:pointer}
 @media(max-width:480px){.wall-table .wall-detail {font-size:10px}.wall-table td:nth-child(4){width:23%}}
+.wall-table .wall-bias {font:550 11px system-ui;color:var(--text-secondary);background:var(--bg-elevated);border-radius:5px;padding:5px 8px;white-space:nowrap}
+.wall-bias[data-state="Rejection"],.wall-bias[data-state="Flow ↓"] {color:var(--bear)}
+.wall-bias[data-state="Breakout"],.wall-bias[data-state="Flow ↑"] {color:var(--bull)}
+.wall-bias[data-state="Mixed"] {color:var(--warning)}
+.wall-table .wall-bias:is(:hover,[aria-expanded=true]) {outline:1px solid currentColor}
+.wall-table .wall-explain td {text-align:left;font:12px/1.6 system-ui;color:var(--text-secondary);background:var(--bg-elevated)}
+.wall-validation p {padding-top:6px}
+.wall-table table:has(.wall-bias) td:nth-child(4) {width:24%}
+@media(max-width:767px) {
+  .wall-table table:has(.wall-bias) td:nth-child(4) {width:17%}
+  .wall-table table:has(.wall-bias) :is(td,th) {padding-inline:3px;font-size:11px}
+  .wall-table .wall-bias {font-size:10px;padding:6px 4px}
+  .wall-table th:nth-child(4) small {display:none}
+  .wall-table .wall-detail {font-size:9px}
+}
