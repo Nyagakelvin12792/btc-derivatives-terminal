@@ -1,6 +1,17 @@
 >>> COMPLETED BY: Codex
 >>> STATUS: REVIEW REQUIRED
 >>> BRANCH: agent/codex-v2-institutional
+>>> COMMIT: a2bd46d0bacfe0aa5183dd3ba4cbffff30d21f06
+>>> TESTS: Production build, 965 Vitest tests, 4 V2 browser checks passed.
+>>> NEXT AGENT: Architect
+>>> ACTION REQUIRED: Review live 15-minute warmup, leader reset on gaps and seven-day sample counts.
+>>> TARGET: Call Walls table and wall-trend
+
+The table tracks gross call GEX per strike in the current browser tab. The selected ranking metric defines the leader. Settlement, scope changes and gaps over 90 seconds reset tracking. Hold rates use the existing observed tests. No Net Drift signal, study settings or execution changes.
+
+>>> COMPLETED BY: Codex
+>>> STATUS: REVIEW REQUIRED
+>>> BRANCH: agent/codex-v2-institutional
 >>> COMMIT: c2ce68a98ea3fd144b596d8d5aa0c152c2044e52
 >>> TESTS: Production build and TypeScript passed. Vitest passed 963 tests in 170 files. Eleven targeted Chromium checks passed including desktop, mobile, saved layout migration, and observed vs proxy wall events.
 >>> NEXT AGENT: Architect
