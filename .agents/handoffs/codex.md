@@ -1,6 +1,19 @@
 >>> COMPLETED BY: Codex
 >>> STATUS: REVIEW REQUIRED
 >>> BRANCH: agent/codex-v2-institutional
+>>> COMMIT: c2ce68a98ea3fd144b596d8d5aa0c152c2044e52
+>>> TESTS: Production build and TypeScript passed. Vitest passed 963 tests in 170 files. Eleven targeted Chromium checks passed including desktop, mobile, saved layout migration, and observed vs proxy wall events.
+>>> NEXT AGENT: Architect
+>>> ACTION REQUIRED: Review Chart and Call Walls, the saved Options Lab metric and count, and historical coverage per strike in the preview. Compare original TDI and CVD and verify order flow access before merge.
+>>> TARGET: src/app, src/components/terminal, src/components/dashboard, src/lib/dashboard, src/lib/options/call-walls.ts, tests/ui
+
+This revision supersedes the surface, footprint, TDI candle and large trade display requests in the previous handoff. TDI and LowerStudyPane match the main baseline. CVD, independent VWAP and volume profile instances, tape, liquidations and depth remain. Volume-at-price data still feeds the existing analytics. The paper-only controls and indicator calculations are unchanged.
+
+The main tabs are Chart and Call Walls. More opens Macro and Journal. Old map selections restore into Call Walls. The compact panel follows the saved count and metric. The expanded table initially compares the eight highest ranked call strikes. Strength divides each value by the leader and scales it to 100. Held uses confirmed, matching call-strike OBSERVED_OI hourly events from the last seven days for the same expiry bucket. Missing history, exact expiries, replay and demo provide no hold estimate. The result is descriptive and has no predictive calibration.
+
+>>> COMPLETED BY: Codex
+>>> STATUS: REVIEW REQUIRED
+>>> BRANCH: agent/codex-v2-institutional
 >>> COMMIT: bb8fb8a94d302b24ea970560d46aa94d4d954b83
 >>> TESTS: TypeScript and production build passed, 967/967 Vitest tests passed. Five Chromium checks passed including D1.12, D1.13, both V2 cases and a local desktop/mobile layout check.
 >>> NEXT AGENT: Architect
