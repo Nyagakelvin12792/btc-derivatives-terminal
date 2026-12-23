@@ -1,6 +1,17 @@
 >>> COMPLETED BY: Codex
 >>> STATUS: REVIEW REQUIRED
 >>> BRANCH: agent/codex-v2-institutional
+>>> COMMIT: 84a48a3e7e74ee9b91c0d027e9bf633805bd1868
+>>> TESTS: Production build passed with TypeScript. 969 Vitest tests and 4 V2 browser tests passed. Browser checks included positive exact-strike flow against a negative neighboring strike on mobile.
+>>> NEXT AGENT: Architect
+>>> ACTION REQUIRED: Review the frozen experimental rules, coverage gates, and forward evaluation before considering any claim of predictive validity.
+>>> TARGET: docs/ai-coordination/CALL-WALL-BIAS-V1.md, src/lib/options/wall-confluence.ts, src/app/api/options/net-drift, src/components/terminal/InstitutionalDesk.tsx
+
+The full Call Walls table shows signed 15-minute premium at each exact strike within the active expiry selection. The new field is independent of the existing Net Drift pane. Forward counts stay on the browser, grouped by venue, expiry and ranking metric. The minute archive lacks strike information. The checks establish functional correctness only. Execution and auto-paper locks remain unchanged.
+
+>>> COMPLETED BY: Codex
+>>> STATUS: REVIEW REQUIRED
+>>> BRANCH: agent/codex-v2-institutional
 >>> COMMIT: a2bd46d0bacfe0aa5183dd3ba4cbffff30d21f06
 >>> TESTS: Production build, 965 Vitest tests, 4 V2 browser checks passed.
 >>> NEXT AGENT: Architect
