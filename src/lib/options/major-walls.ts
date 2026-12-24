@@ -152,11 +152,11 @@ export function wallRead(side: Side, strike: number, flow: WallFlow | null | und
 type RankedRead = { strike: number; side: Side; change?: Changes; read: ReturnType<typeof wallRead> };
 // Nearest displayed major calls and puts only. A shared strike never
 // contributes the same flow twice. A tested move takes priority over pressure.
-export function panelBias(rows: RankedRead[], spot: number) {
+export function panelBias<T extends RankedRead>(rows: T[], spot: number) {
     const near = (side:Side) => rows.filter(r => r.side === side &&
         (r.read.tested || (side === 'call' ? r.strike >= spot : r.strike <= spot)))
         .sort((a,b) => Math.abs(a.strike-spot) - Math.abs(b.strike-spot))[0];
-    const nearest = [near('call'),near('put')].filter((x): x is RankedRead => !!x);
+    const nearest = [near('call'),near('put')].filter((x): x is T => !!x);
     const tested = rows.filter(r=>r.read.tested);
     const focus = tested.length ? tested : nearest;
     const signs = new Set(focus.map(x=>x.read.direction).filter(Boolean));
@@ -169,5 +169,5 @@ export function panelBias(rows: RankedRead[], spot: number) {
         return (r.side === 'call' ? 'Call ' : 'Put ') + r.strike.toLocaleString('en-US') + ' · ' + r.read.label +
             (context === 'Collecting' ? '' : ' · ' + context);
     });
-    return {label, direction, reasons, tested:tested.length>0};
+    return {label, direction, reasons, focus, tested:tested.length>0};
 }
