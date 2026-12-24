@@ -1,6 +1,17 @@
 >>> COMPLETED BY: Codex
 >>> STATUS: REVIEW REQUIRED
 >>> BRANCH: agent/codex-major-walls
+>>> COMMIT: f1866efcf14733206fa97777443896cd55886612
+>>> TESTS: TypeScript production build, 978 unit tests and 5 V2 Chromium tests passed. Checked close button, focus restoration, Escape and backdrop on desktop, sidebar and phone.
+>>> NEXT AGENT: Architect
+>>> ACTION REQUIRED: Review the live wording and liquidity coverage before release. Continue separate prospective validation.
+>>> TARGET: src/components/terminal/MajorWalls.tsx and WallExplanation.tsx
+
+The Why this bias? dialog reads the same focused strikes, completed price bars and flow data as the panel. It explains the recent test, signed flow, positioning changes, loss of two-close confirmation and next displayed level. No external explanation service, model change or execution path is involved. The illustrated scenarios are simulated.
+
+>>> COMPLETED BY: Codex
+>>> STATUS: REVIEW REQUIRED
+>>> BRANCH: agent/codex-major-walls
 >>> COMMIT: a7d04226439fe481cac282882b709026013a6e56
 >>> TESTS: Production build with TypeScript passed. All 978 Vitest tests and 5 Chromium V2 browser tests passed, including a simulated put bounce, desktop, phone and chart rail.
 >>> NEXT AGENT: Architect
