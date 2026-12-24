@@ -1,5 +1,20 @@
 >>> COMPLETED BY: Codex
 >>> STATUS: REVIEW REQUIRED
+>>> BRANCH: agent/codex-major-walls
+>>> COMMIT: a7d04226439fe481cac282882b709026013a6e56
+>>> TESTS: Production build with TypeScript passed. All 978 Vitest tests and 5 Chromium V2 browser tests passed, including a simulated put bounce, desktop, phone and chart rail.
+>>> NEXT AGENT: Architect
+>>> ACTION REQUIRED: Review live feed coverage, then test conditional outcomes prospectively before inferring predictive skill. Keep execution and alerts isolated.
+>>> TARGET: src/lib/options/major-walls.ts, src/components/terminal/MajorWalls.tsx, src/app/api/options/net-drift/route.ts
+
+The live Call Walls entry opens Major Walls. Gross gamma ranks each side separately using the current expiry scope and saved wall counts. The original call comparison and v1 forward test remain under the disclosure. Their results evaluate only the old rules.
+
+The 15-minute options window and Binance CVD change end at the same completed minute. Delta Flow is an estimate using the trade IV, remaining time and index as a zero-carry forward proxy. It omits combos and blocks. Net Drift retains these for premium parity. The panel suppresses incomplete Delta Flow. Exact-strike OI, gross DEX and gross GEX changes require matching snapshots and reset on gaps and settlement. The data stays in memory while the live terminal is open. These positioning measures describe the level and cannot reveal dealer direction.
+
+A tested wall takes priority over pressure, with a correct-side approach and two subsequent one-minute closes beyond a 0.1% band. Otherwise, use the nearest displayed call above and put below spot when available. Conflicts and missing evidence can lead to abstention. The 20% imbalance and three-print minimum are experimental. No predictive accuracy, probability, execution or automation is implied.
+
+>>> COMPLETED BY: Codex
+>>> STATUS: REVIEW REQUIRED
 >>> BRANCH: agent/codex-v2-institutional
 >>> COMMIT: 84a48a3e7e74ee9b91c0d027e9bf633805bd1868
 >>> TESTS: Production build passed with TypeScript. 969 Vitest tests and 4 V2 browser tests passed. Browser checks included positive exact-strike flow against a negative neighboring strike on mobile.
