@@ -1,6 +1,17 @@
 >>> COMPLETED BY: Codex
 >>> STATUS: REVIEW REQUIRED
 >>> BRANCH: agent/codex-major-walls
+>>> COMMIT: d7e17742888aeb44b969b79ec557e87734cc3e4b
+>>> TESTS: Production build with TypeScript, 981 Vitest tests and 5 V2 Chromium browser tests passed. Checked five simulated scenarios at 1050, 390 and 320 px.
+>>> NEXT AGENT: Architect
+>>> ACTION REQUIRED: Review live agreement between selected expiry contracts and the strike totals before merging.
+>>> TARGET: src/lib/options/major-walls.ts, src/components/terminal/MajorWalls.tsx, src/components/terminal/WallExplanation.tsx
+
+Major Walls now shows call and put OI in BTC at the same strike, with independent 15-minute percentage changes. Signed Black-76 delta is OI-weighted within the displayed side across selected expiries. Its change is measured in delta units. Expand a row for both sides by expiry. Missing values and unmatched comparisons display a dash. The bias explanation includes these readings. Scoring, indicator settings and trading locks are unchanged. Checks used fixtures. Live accuracy and predictive power remain unverified.
+
+>>> COMPLETED BY: Codex
+>>> STATUS: REVIEW REQUIRED
+>>> BRANCH: agent/codex-major-walls
 >>> COMMIT: f1866efcf14733206fa97777443896cd55886612
 >>> TESTS: TypeScript production build, 978 unit tests and 5 V2 Chromium tests passed. Checked close button, focus restoration, Escape and backdrop on desktop, sidebar and phone.
 >>> NEXT AGENT: Architect
