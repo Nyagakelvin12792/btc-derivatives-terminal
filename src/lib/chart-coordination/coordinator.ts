@@ -307,6 +307,7 @@ export function aggregateFootprintBarWithConservation(input: {
     minImbalanceVolume?: number;
     stackedThreshold?: number;
     structuralLevels?: readonly number[];
+    optionWalls?: { calls: readonly number[]; puts: readonly number[] };
     provenance: 'LIVE_TAPE' | 'INTRABAR_KLINES';
 }): AggregatedFootprintBar {
     const {
@@ -316,7 +317,7 @@ export function aggregateFootprintBarWithConservation(input: {
         imbalanceRatio = 3.0,
         minImbalanceVolume = 0.25,
         stackedThreshold = 3,
-        structuralLevels = [],
+        optionWalls,
         provenance,
     } = input;
 
@@ -495,12 +496,10 @@ export function aggregateFootprintBarWithConservation(input: {
     }
 
     // Location-Gated Absorption & Exhaustion Candidates
-    const nearStructuralLow =
-        structuralLevels.length === 0 ||
-        structuralLevels.some((lvl) => Math.abs(bar.low - lvl) / Math.max(1, lvl) <= 0.0035);
-    const nearStructuralHigh =
-        structuralLevels.length === 0 ||
-        structuralLevels.some((lvl) => Math.abs(bar.high - lvl) / Math.max(1, lvl) <= 0.0035);
+    // Empty structural context is never permission to scan the entire chart.
+    const touched = (k:number) => Number.isFinite(k) && k > 0 && bar.low <= k*1.001 && bar.high >= k*.999;
+    const nearStructuralLow = optionWalls?.puts.some(touched);
+    const nearStructuralHigh = optionWalls?.calls.some(touched);
 
     let absorptionCandidate: AggregatedFootprintBar['absorptionCandidate'] = null;
     let exhaustionCandidate: AggregatedFootprintBar['exhaustionCandidate'] = null;

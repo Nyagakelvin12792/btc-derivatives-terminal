@@ -17,7 +17,7 @@ export function aggregateMinutes(trades:readonly {timestampMs:number;direction:s
 }
 
 // Never concatenate rolling totals. Replace overlapping minutes with the newer
-// snapshot, then integrate signed increments once, restarting after outages.
+// snapshot, then integrate signed increments once, carrying observed totals across outages.
 export function archiveSeries(days:TapeDay[],live:NetDriftSummaryV1,span:number){
     const end=live.requestedEndMs??Date.parse(live.fetchedAt);
     const start=Math.ceil((end-span*DAY)/minute)*minute;
@@ -31,15 +31,15 @@ export function archiveSeries(days:TapeDay[],live:NetDriftSummaryV1,span:number)
         const items:Row[]=live.series.map((p,i)=>[p.timestampMs,p.callDriftUsd-(live.series[i-1]?.callDriftUsd??0),p.putDriftUsd-(live.series[i-1]?.putDriftUsd??0),p.tradeCount]);
         add(Math.ceil(live.coveredFromMs/minute)*minute,end,items);
     }
-    let calls=0,puts=0,last=0,count=0,resets=0;
+    let calls=0,puts=0,last=0,count=0,gaps=0;
     const series:NetDriftPoint[]=[];
     for(const [timestampMs,c,p,n] of [...rows.values()].sort((a,b)=>a[0]-b[0])){
-        if(last&&timestampMs-last!==minute){calls=puts=0;resets++;}
+        if(last&&timestampMs-last!==minute){gaps++;}
         last=timestampMs;calls+=c;puts+=p;count+=n;
         series.push({timestampMs,callDriftUsd:calls,putDriftUsd:puts,netDriftUsd:calls-puts,tradeCount:n,callVolumeUsd:0,putVolumeUsd:0,spotPrice:0});
     }
     const complete=series.length===Math.floor(end/minute)-start/minute+1;
-    return {resets,summary:{...live,dteBucket:'ALL',series,historyRange:'archive',bucketMs:minute,coveredFromMs:null,
+    return {gaps,summary:{...live,wallFlows15m:null,dteBucket:'ALL',series,historyRange:'archive',bucketMs:minute,coveredFromMs:null,
         requestedStartMs:start,requestedEndMs:end,historyComplete:complete,sampleStartMs:series[0]?.timestampMs??null,sampleEndMs:last||null,
         tradeCount:count,windowMinutes:series.length,callDriftUsd:calls,putDriftUsd:puts,netDriftUsd:calls-puts,
         coverageStatus:series.length?'MEASURED':'UNAVAILABLE',recent15mDriftUsd:null,recent60mDriftUsd:null,wallLevels:[],recentPrints:[]} satisfies NetDriftSummaryV1};

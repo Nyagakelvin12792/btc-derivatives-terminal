@@ -166,9 +166,10 @@ import { wallWatch } from '../drift-view';
 it('requires fresh consecutive rising samples near the same current wall', () => {
     const now = Date.UTC(2026, 0, 1, 12);
     const feed = buildSummary(now - 3600000);
-    feed.wallLevels = [{strike:97500,label:'Put wall'} as NetDriftSummaryV1['wallLevels'][number]];
+    feed.wallLevels = [{id:'PUT_WALL',strike:97500,label:'Put wall'} as NetDriftSummaryV1['wallLevels'][number]];
     feed.series = [0,1].map(i=>({...feed.series[0],timestampMs:now-(1-i)*60000,spotPrice:97500,netDriftUsd:-500+i*50}));
     expect(wallWatch(feed,now)?.delta).toBe(50);
+    expect(wallWatch({...feed,wallLevels:[{...feed.wallLevels[0],id:'GAMMA_FLIP'}]},now)).toBeNull();
     expect(wallWatch(feed,now+121000)).toBeNull();
     expect(wallWatch({...feed,spotPrice:98000},now)).toBeNull();
     feed.series[0].timestampMs-=60000;
@@ -198,4 +199,17 @@ it('holds through a quiet tail only up to the fetched time',()=>{
     expect(plot).toHaveLength(61);
     expect(plot.at(-1)?.timestampMs).toBe(feed.requestedEndMs);
     expect(plot.at(-1)?.tradeCount).toBe(0);
+});
+
+import {plotBalances} from '../drift-view';
+it('draws a continuous balance with no measured hover, price or change in an unknown interval',()=>{
+ const t=Date.UTC(2026,11,12);
+ const feed={...buildSummary(t),historyComplete:false,coveredFromMs:null,bucketMs:60000};
+ const before=structuredClone(feed.series);
+ const series=plotBalances(feed);
+ expect(series).toHaveLength(61);
+ expect(series[1]).toMatchObject({held:true,spotPrice:0,netDriftUsd:series[0].netDriftUsd});
+ expect(driftPoint({...feed,series},t/1000+60)).toBeNull();
+ expect(feed.series).toEqual(before);
+ expect(series.every((p,i)=>p.timestampMs===t+i*60000)).toBe(true);
 });

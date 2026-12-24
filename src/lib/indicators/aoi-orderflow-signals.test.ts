@@ -10,7 +10,7 @@ function makeBar(time: number, open: number, high: number, low: number, close: n
 }
 
 describe('Real-time AOI Absorption, Rejection & Exhaustion Engine', () => {
-    it('deduplicates nearly identical levels on the same side (e.g. Call Wall === +1σ IV)', () => {
+    it('ignores VAH, VAL and sigma bands even if they overlap a real wall', () => {
         const levels = buildDeduplicatedAoiLevels({
             callWall: 70_000,
             upper1Sigma: 70_050, // within 0.15%
@@ -21,14 +21,14 @@ describe('Real-time AOI Absorption, Rejection & Exhaustion Engine', () => {
             spot: 67_000,
         });
 
-        expect(levels).toHaveLength(4);
+        expect(levels).toHaveLength(2);
         const callMerged = levels.find((l) => l.shortTag.includes('CW'));
         const putMerged = levels.find((l) => l.shortTag.includes('PW'));
-        expect(callMerged?.shortTag).toBe('CW/+1σ');
-        expect(putMerged?.shortTag).toBe('PW/-1σ');
+        expect(callMerged?.shortTag).toBe('CW');
+        expect(putMerged?.shortTag).toBe('PW');
     });
 
-    it('detects live Bid Absorption and Bullish Rejection at Put Wall / VAL', () => {
+    it('detects live Bid Absorption and Bullish Rejection at Put Wall', () => {
         const t0 = 1_700_000_000;
         const bars: DemoMarketBar[] = Array.from({ length: 24 }, (_, i) =>
             makeBar(t0 + i * 3600, 65_600, 65_800, 65_400, 65_650, 100),
@@ -99,4 +99,13 @@ describe('Real-time AOI Absorption, Rejection & Exhaustion Engine', () => {
         expect(absAsk.liveSignal?.bias).toBe('BEARISH');
         expect(absAsk.liveSignal?.badgeText).toBe('ABS- CW');
     });
+});
+
+it('refuses non-wall inputs, synthetic levels and a near miss beyond the 0.1% band',()=>{
+ const bars=Array.from({length:22},(_,i)=>makeBar(100+i,69000,69100,68800,69050,100));
+ bars.push(makeBar(122,69700,69900,69600,69800,450));
+ const walls=buildDeduplicatedAoiLevels({spot:69800,callWall:70000});
+ expect(detectAoiOrderflowSignals(bars,walls,200).recentSignals).toEqual([]);
+ expect(detectAoiOrderflowSignals(bars,[{...walls[0],price:69800,id:'VAH'}],200).monitoredLevels).toEqual([]);
+ expect(buildDeduplicatedAoiLevels({spot:69800,upper1Sigma:69800,val:69800})).toEqual([]);
 });

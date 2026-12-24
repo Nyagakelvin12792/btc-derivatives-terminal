@@ -17,7 +17,7 @@ export function useDesk(live:NetDriftSummaryV1|null,enabled:boolean){
     const [tapes,setTapes]=useState<TapeDay[]>([]);
     const [status,setStatus]=useState('');
     const all=useNetDrift('ALL',enabled&&days>0&&(live?.dteBucket!=='ALL'||!!live.exactExpiry));
-    const feed=live?.dteBucket==='ALL'&&!live.exactExpiry?live:all.data;
+    const feed=live?.dteBucket==='ALL'&&!live.exactExpiry?live:all.chart;
     const today=Math.floor((feed?.requestedEndMs??Date.now())/DAY)*DAY;
     useEffect(()=>{
         if(!enabled){setDays(0);return}
@@ -93,13 +93,13 @@ export function useDesk(live:NetDriftSummaryV1|null,enabled:boolean){
         return ()=>controller.abort();
     },[days,today,enabled]);
     const result=useMemo(()=>enabled&&days&&feed?archiveSeries(tapes,feed,days):undefined,[tapes,feed,days,enabled]);
-    return {days:enabled?days:0,select,status:status+(result?.resets?' · '+result.resets+' resets':''),archive:result?.summary};
+    return {days:enabled?days:0,select,status:status+(result?.gaps?' · '+result.gaps+' gaps · totals carried':''),archive:result?.summary};
 }
 export function RangePicker(){
     const desk=useContext(FlowDesk);
     if(!desk)return null;
     return <div className="flex shrink-0 items-center gap-1 text-[11px]">
-        <select aria-label="Flow history" title="Research uses all expiries. Totals restart after missing periods." className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-1 py-1 font-semibold" value={desk.days}
+        <select aria-label="Flow history" title="Research uses all expiries. Totals carry across missing periods. Missing trades are unknown." className="rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-1 py-1 font-semibold" value={desk.days}
             onChange={e=>desk.select(Number(e.target.value))}>
             <option value={0}>Live · 24h</option><option value={7}>7D · ALL</option><option value={30}>30D · ALL</option>
         </select>

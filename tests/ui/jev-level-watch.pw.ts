@@ -12,7 +12,8 @@ test('JEV opens the shared level card and fails closed on demo data', async ({ p
     await page.getByTestId('workspace-switcher-trigger').click();
     await page.getByRole('button', { name: /JEV Assistant/ }).click();
     await expect(page.getByRole('heading', { name: 'JEV Setup Card' })).toBeVisible();
-    await expect(page.getByRole('combobox', { name: 'Watch a chart level' })).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'Watch a call or put wall' })).toBeVisible();
+    await expect(page.locator('#jev-watch-level option')).toHaveCount(1);
     await expect(page.getByTestId('jev-prior-extremes')).toBeVisible();
     await page.getByText('Prior ranges (UTC)', { exact: true }).click();
     await expect(page.getByText('Background context only. No chart lines or additional watch decisions.')).toBeVisible();

@@ -293,6 +293,7 @@ interface MarketStructureChartProps {
     riskSettings?: PositionRiskSettings;
     trueFlowSnapshot?: TrueFlowSnapshotV1 | null;
     netDrift?: NetDriftSummaryV1 | null;
+    driftChart?: NetDriftSummaryV1 | null;
     netDriftLoading?: boolean;
     priceScaleFit?: PriceScaleFitMode;
     overlayDensity?: OverlayDensityMode;
@@ -455,6 +456,7 @@ export default function MarketStructureChart({
     riskSettings: propRiskSettings,
     trueFlowSnapshot,
     netDrift = null,
+    driftChart = netDrift,
     netDriftLoading = false,
     priceScaleFit = 'CANDLE_FIT',
     overlayDensity = 'STANDARD',
@@ -1460,19 +1462,41 @@ export default function MarketStructureChart({
     const localPinActive = !positiveGamma && (localSpotGexVal >= 0 || charmHedgeFlowVal > 10_000_000);
 
     const optionsDegraded = (dataMode === 'LIVE' && data.dataMode !== 'LIVE') || (replayActive && (data.keyContracts?.length ?? 0) === 0);
-    const aoiLevels = useMemo(
-        () =>
-            buildDeduplicatedAoiLevels({
-                callWall: optionsDegraded || hideChartTools ? undefined : callWall,
-                putWall: optionsDegraded || hideChartTools ? undefined : putWall,
-                upper1Sigma: optionsDegraded || hideChartTools ? undefined : ivWallSnapshot.upper1Sigma,
-                lower1Sigma: optionsDegraded || hideChartTools ? undefined : ivWallSnapshot.lower1Sigma,
-                vah: vpVisible ? profileLevels?.vah : undefined,
-                val: vpVisible ? profileLevels?.val : undefined,
-                spot,
-            }),
-        [callWall, hideChartTools, ivWallSnapshot.lower1Sigma, ivWallSnapshot.upper1Sigma, optionsDegraded, profileLevels?.vah, profileLevels?.val, putWall, spot, vpVisible],
-    );
+    const d2WallLevels = useMemo(() => {
+        if (!data.lab || !Array.isArray(data.lab.factors) || data.lab.factors.length === 0) return null;
+        const rankings = computeIndependentRankings(contractsFromLabFactors(data.lab), data.lab.spot, {
+            expiryScope: { label: 'ACTIVE', predicate: () => true },
+            assumption: 'CALL_POS_PUT_NEG_ASSUMPTION',
+        });
+        const callRanking =
+            optionsWallMetric === 'OI'
+                ? rankings.call.oi
+                : optionsWallMetric === 'NET_GEX'
+                  ? rankings.call.netGex
+                  : rankings.call.grossSideGex;
+        const putRanking =
+            optionsWallMetric === 'OI'
+                ? rankings.put.oi
+                : optionsWallMetric === 'NET_GEX'
+                  ? rankings.put.netGex
+                  : rankings.put.grossSideGex;
+        return {
+            calls: selectWallLevels(callRanking, optionsCallWallCount),
+            puts: selectWallLevels(putRanking, optionsPutWallCount),
+            metricTag:
+                optionsWallMetric === 'OI' ? 'OI' : optionsWallMetric === 'NET_GEX' ? 'NET' : 'GEX',
+        };
+    }, [data.lab, optionsCallWallCount, optionsPutWallCount, optionsWallMetric]);
+
+    const aoiLevels = useMemo(() => {
+        if (optionsDegraded || hideChartTools || replayActive || !d2WallLevels || !data.lab ||
+            dataMode !== 'LIVE' || !Number.isFinite(data.lab.asOf) ||
+            observationAsOfMs - data.lab.asOf > 90000 || data.lab.asOf > observationAsOfMs + 15000) return [];
+        return [
+            ...d2WallLevels.calls.flatMap(w => buildDeduplicatedAoiLevels({ callWall: w.strike, spot })),
+            ...d2WallLevels.puts.flatMap(w => buildDeduplicatedAoiLevels({ putWall: w.strike, spot })),
+        ];
+    }, [d2WallLevels, hideChartTools, optionsDegraded, replayActive, spot, data.lab, dataMode, observationAsOfMs]);
 
     const liveTrueFlowDeltaBtc = useMemo(() => {
         if (!trueFlowSnapshot) return undefined;
@@ -2298,32 +2322,6 @@ export default function MarketStructureChart({
         prevBoundsRef.current = { low: lowBound, high: highBound, len: recentBars.length, first: firstT, last: lastT };
         bounds.setData([{ time: recentBars[0].time, value: lowBound }, { time: recentBars[recentBars.length - 1].time, value: highBound }]);
     }, [bars, callWall, gammaFlip, maxPain, priceScaleFit, putWall, secondaryLevels]);
-
-    const d2WallLevels = useMemo(() => {
-        if (!data.lab || !Array.isArray(data.lab.factors) || data.lab.factors.length === 0) return null;
-        const rankings = computeIndependentRankings(contractsFromLabFactors(data.lab), data.lab.spot, {
-            expiryScope: { label: 'ACTIVE', predicate: () => true },
-            assumption: 'CALL_POS_PUT_NEG_ASSUMPTION',
-        });
-        const callRanking =
-            optionsWallMetric === 'OI'
-                ? rankings.call.oi
-                : optionsWallMetric === 'NET_GEX'
-                  ? rankings.call.netGex
-                  : rankings.call.grossSideGex;
-        const putRanking =
-            optionsWallMetric === 'OI'
-                ? rankings.put.oi
-                : optionsWallMetric === 'NET_GEX'
-                  ? rankings.put.netGex
-                  : rankings.put.grossSideGex;
-        return {
-            calls: selectWallLevels(callRanking, optionsCallWallCount),
-            puts: selectWallLevels(putRanking, optionsPutWallCount),
-            metricTag:
-                optionsWallMetric === 'OI' ? 'OI' : optionsWallMetric === 'NET_GEX' ? 'NET' : 'GEX',
-        };
-    }, [data.lab, optionsCallWallCount, optionsPutWallCount, optionsWallMetric]);
 
     useEffect(() => {
         const candles = priceSeriesRef.current;
@@ -3982,9 +3980,13 @@ export default function MarketStructureChart({
         return raw.filter((t) => t.tradeTime <= replayCursorMs);
     }, [amtTradeFeed?.trades, replayActive, replayCursorMs, replayTrades]);
 
+    // Keep chart references available as context/targets without feeding them
+    // to the visit engine, where merging would widen eligible reaction zones.
+    const wallVisits = useMemo(() => amtInputLevels.filter(l =>
+        l.source === 'OPTIONS_CALL' || l.source === 'OPTIONS_PUT'), [amtInputLevels]);
     const amtAnalyzer = useAmtAnalyzer({
         venue: marketVenue,
-        levels: amtInputLevels,
+        levels: wallVisits,
         selectedLevelId: selectedAmtLevelId,
         closedBars: confirmationBars,
         trades: causalReplayTrades,
@@ -3992,7 +3994,7 @@ export default function MarketStructureChart({
         sequenceState: replayActive ? 'OFFLINE' : liquidityFeed.sequence.state,
         resyncRequired: replayActive ? false : liquidityFeed.resyncRequired,
         tradeConnected: replayActive ? replayPrecisionMode === 'TRADE' : Boolean(amtTradeFeed?.connected),
-        resetKey: `${replayActive ? `replay:${replaySessionId ?? 'default'}` : 'LIVE'}:${dteFilter}:${rawAnchorTime}:${range?.startTime ?? ''}:${storeVpSettings.extendRight || vpApproachMode !== 'FREE_HOLD' ? 'developing' : range?.endTime ?? ''}`,
+        resetKey: `${replayActive ? `replay:${replaySessionId ?? 'default'}` : 'LIVE'}:${deskScope}:${wallVisits.map(w=>w.id+w.price).join("/") }:${rawAnchorTime}:${range?.startTime ?? ''}:${storeVpSettings.extendRight || vpApproachMode !== 'FREE_HOLD' ? 'developing' : range?.endTime ?? ''}`,
         asOfMs: observationAsOfMs,
         tradeGapCount: amtTradeFeed?.coverage.gapCount ?? 0,
     });
@@ -4760,7 +4762,7 @@ export default function MarketStructureChart({
         return list[0]?.close ?? null;
     }, []);
 
-    const driftHistory=useDesk(netDrift,dataMode==='LIVE'&&!replayActive);
+    const driftHistory=useDesk(driftChart,dataMode==='LIVE'&&!replayActive);
     const flowVisible=floating||studyPaneOpen&&(activeOrderFlowStudy==='NET_DRIFT'||layout.stack.includes('NET_DRIFT'));
     const minuteFeed=useBinanceMarketFeed('1m',flowVisible&&dataMode==='LIVE'&&!replayActive&&timeframe!=='1m'&&studySettings.style.showPriceOverlay!==false,marketVenue);
     const flowPrices=useMemo(()=>dataMode!=='LIVE'||replayActive?[]:(timeframe==='1m'?bars:minuteFeed.candles)
@@ -4942,7 +4944,7 @@ export default function MarketStructureChart({
                 {extraProfiles.length>0 && <canvas ref={profileCanvas} className="absolute inset-0 z-10 h-full w-full pointer-events-none"/>}
                 {floating&&<DriftWindow prices={plotPrices} venue={getVenueDisplayLabel(marketVenue)} light={theme==='light'}
                     style={studySettings.style} change={patch=>handleUpdateStudySettings({...studySettings,style:{...studySettings.style,...patch}})}
-                    time={sharedCrosshairTimeSec} hover={handleHoverTimeFromLowerPane} bounds={visibleTimeBounds} data={netDrift} unavailable={replayActive?'Historical options unavailable in replay':dataMode!=='LIVE'?'Switch to Live to see Deribit trades':netDriftLoading&&!netDrift?'Loading Deribit trades…':''} onClose={()=>setFloating(false)} onDock={()=>{maximize(null);setActiveOrderFlowStudy('NET_DRIFT');setStudyPaneOpen(true);setFloating(false)}}/>}
+                    time={sharedCrosshairTimeSec} hover={handleHoverTimeFromLowerPane} bounds={visibleTimeBounds} data={driftChart} unavailable={replayActive?'Historical options unavailable in replay':dataMode!=='LIVE'?'Switch to Live to see Deribit trades':netDriftLoading&&!netDrift?'Loading Deribit trades…':''} onClose={()=>setFloating(false)} onDock={()=>{maximize(null);setActiveOrderFlowStudy('NET_DRIFT');setStudyPaneOpen(true);setFloating(false)}}/>}
                 {anchorsReady && !hideChartTools && objectsManagerOpen && (
                     <aside
                         id="objects-manager-panel"
@@ -5230,8 +5232,8 @@ export default function MarketStructureChart({
                             : aoiFlow.liveSignal
                               ? `LIVE ${aoiFlow.liveSignal.badgeText}`
                               : aoiFlow.recentSignals.length > 0
-                                ? `${aoiFlow.recentSignals.length} sigs · ${aoiFlow.monitoredLevels.length} AOIs`
-                                : `Watching ${aoiFlow.monitoredLevels.length} AOIs`
+                                ? `${aoiFlow.recentSignals.length} sigs · ${aoiFlow.monitoredLevels.length} walls`
+                                : `Watching ${aoiFlow.monitoredLevels.length} walls`
                     }
                     extraAvwapItems={extras
                         .filter((x) => !x.deleted && !x.profile && !x.kind && x.venue === marketVenue)
@@ -6655,7 +6657,7 @@ export default function MarketStructureChart({
                     onResizeHeight={h=>{maximize(null);handleResizeStudyPane(h);setLayout(prev=>({...prev,sizes:{...prev.sizes,[pane]:h}}))}}
                     onResetChartAndObjects={resetChartViewAndObjects}
                     trueFlowSnapshot={hasTrueCvd ? trueFlowSnapshot : null}
-                    netDrift={netDrift}
+                    netDrift={driftChart}
                     netDriftLoading={netDriftLoading}
                     theme={theme}
                     timeToX={sharedTimeToX}

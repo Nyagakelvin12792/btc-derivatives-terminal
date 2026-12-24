@@ -107,3 +107,12 @@ describe('Real-Time Deribit Options Net Drift & Wall Flow Confirmation (UX23)', 
     expect(pw.netPutDriftUsd).toBe(27_000);
   });
 });
+
+it('keeps premium at other strikes in total drift without attributing it to a wall',()=>{
+ const r=computeNetDrift([{tradeId:'neighbor',instrumentName:'BTC-24DEC26-50100-C',optionType:'call',direction:'buy',
+ strike:50100,amountBtc:20,priceBtc:.02,expiryStr:'24DEC26',ivPct:50,indexPriceUsd:50000,premiumUsd:20000,timestampMs:Date.now()}],
+ {spotPrice:50000,callWall:50000,putWall:49000,gammaFlip:50100,upper1Sigma:50100,lower1Sigma:48000});
+ expect(r.netDriftUsd).toBe(20000);
+ expect(r.wallLevels.map(w=>w.id)).toEqual(['CALL_WALL','PUT_WALL']);
+ expect(r.wallLevels.every(w=>w.tradeCount===0)).toBe(true);
+});

@@ -13,10 +13,10 @@ it('sums signed increments and does not double count overlapping minutes',()=>{
  expect(s.tradeCount).toBe(2);
  expect(s.series.at(-1)?.netDriftUsd).toBe(140);
 });
-it('restarts after uncovered days, suppresses inference across a gap',()=>{
+it('carries measured totals across uncovered days, suppresses inference across a gap',()=>{
  const r=archiveSeries([{start:start-DAY,from:start-DAY,rows:[[start-DAY,100,0,1]],saved:start}],live,7);
- expect(r.resets).toBe(1);
- expect(r.summary.netDriftUsd).toBe(0);
+ expect(r.gaps).toBe(1);
+ expect(r.summary.netDriftUsd).toBe(100);
  expect(flowReading(r.summary,null,100,[],live.requestedEndMs)).toBeNull();
 });
 it('reports both premiums rising and limits present levels to live observations',()=>{
@@ -24,7 +24,8 @@ it('reports both premiums rising and limits present levels to live observations'
  const series=[0,1].map(i=>({timestampMs:end-(1-i)*900000,callDriftUsd:10*i,putDriftUsd:30*i,netDriftUsd:-20*i,tradeCount:1,callVolumeUsd:10,putVolumeUsd:30,spotPrice:100}));
  const feed={...live,coveredFromMs:end-DAY,series};
  const levels=[{id:'a',source:'VAL' as const,label:'VAL',price:100,anchorLabel:'VP',userSelected:false}];
- expect(flowReading(feed,null,100,levels,end)?.title).toContain('VAL · 15m Calls ↑ Puts ↑ Net ↓');
+ expect(flowReading(feed,null,100,levels,end)?.title).toBe('15m Calls ↑ Puts ↑ Net ↓');
+ expect(flowReading(feed,null,100,[{...levels[0],source:'OPTIONS_PUT',label:'Put wall'}],end)?.title).toContain('Put wall · 15m');
  expect(flowReading(feed,end/1000,100,levels,end)?.title).not.toContain('VAL');
 });
 

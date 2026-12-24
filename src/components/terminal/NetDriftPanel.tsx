@@ -3,7 +3,7 @@
 import {FlowDesk,RangePicker,Reading} from './FlowDesk';
 import { FlowLegend, flowFlags, flowColors, priceAt } from './FlowLegend';
 import type { LowerStudyStyleSettings as FlowStyle } from './study-pane-settings';
-import { availableSnapshot, displayFlow, driftPoint, intervalMs, wallWatch } from './drift-view';
+import { availableSnapshot, plotBalances, driftPoint, intervalMs, wallWatch } from './drift-view';
 import { driftChange } from '../../lib/options/drift-change';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -411,7 +411,7 @@ export default function NetDriftPanel({
         return [...filtered].sort((a, b) => a.timestampMs - b.timestampMs);
     }, [data?.series, replayCursorMs]);
 
-    const plotSeries = useMemo(()=>displayFlow(data),[data]);
+    const plotSeries = useMemo(()=>plotBalances(data),[data]);
     const normalizedPricePoints = useMemo<Array<{ timeSec: number; close: number; step?:number }>>(() => {
         return priceBars.filter(b=>b.time*1000<=Math.min(data?.requestedEndMs??Infinity,replayCursorMs??Infinity)).map(b=>({timeSec:b.time,close:b.close,step:b.step}));
     },[priceBars,replayCursorMs,data?.requestedEndMs]);
@@ -423,11 +423,15 @@ export default function NetDriftPanel({
         return () => clearInterval(timer);
     }, []);
     const [changeWindow, setChangeWindow] = useState(60);
-    const sampledChange = desk?.days ? null : driftChange(permittedSeries, changeWindow, replayCursorMs ?? (data ? Date.parse(data.fetchedAt) : undefined));
+    const sampledChange = desk?.days || data?.displayOnly ? null : driftChange(permittedSeries, changeWindow, replayCursorMs ?? (data ? Date.parse(data.fetchedAt) : undefined));
     const recentChange = sampledChange === null ? null : replayCursorMs !== null ? sampledChange : (changeWindow === 15 ? data?.recent15mDriftUsd : data?.recent60mDriftUsd) ?? sampledChange;
     const relation = useMemo(
-        () => computePriceDriftRelation(permittedSeries.filter(p => p.timestampMs >= (permittedSeries.at(-1)?.timestampMs ?? 0) - changeWindow * 60_000), normalizedPricePoints),
-        [normalizedPricePoints, permittedSeries, changeWindow],
+        () => {
+            const cutoff=(permittedSeries.at(-1)?.timestampMs??0)-changeWindow*60000;
+            const missing=data?.displayOnly || plotSeries.some(p=>p.held && p.timestampMs>=cutoff);
+            return computePriceDriftRelation(missing?[]:permittedSeries.filter(p=>p.timestampMs>=cutoff),normalizedPricePoints);
+        },
+        [normalizedPricePoints, permittedSeries, changeWindow, data, plotSeries],
     );
 
     const autoSpan = useMemo(() => {
@@ -529,10 +533,10 @@ export default function NetDriftPanel({
             const pt=plotSeries[i];
             if(pt.timestampMs>hi)break;
             if(stride>1 && i%stride!==0 && i+1<plotSeries.length &&
-                pt.timestampMs-plotSeries[i-1].timestampMs===cadence&&plotSeries[i+1].timestampMs-pt.timestampMs===cadence)continue;
+                pt.held===plotSeries[i-1].held&&pt.held===plotSeries[i+1].held)continue;
             const x = mapTimeSecToX(pt.timestampMs / 1000);
             if (x !== null && Number.isFinite(x)) {
-                mappedAll.push({ pt, x, gap:i>0&&pt.timestampMs-plotSeries[i-1].timestampMs>cadence });
+                mappedAll.push({ pt, x, gap:!!pt.held });
             }
         }
         let firstVis = mappedAll.findIndex((item) => item.x >= -2);
@@ -601,7 +605,7 @@ export default function NetDriftPanel({
             }
         }
 
-        // Sparse coverage shading across internal gaps > 5 minutes
+        // Shade carried balances independently of the continuous stroke
         if (!data?.historyComplete && showGapShading && plottedPts.length >= 2) {
             ctx.save();
             ctx.fillStyle = isLight ? 'rgba(100, 116, 139, 0.025)' : 'rgba(148, 163, 184, 0.025)';
@@ -655,12 +659,8 @@ export default function NetDriftPanel({
             ctx.rect(0, padTop, plotW, plotH + strip);
             ctx.clip();
 
-            // Primary Net Drift single consistent readable line (keep missing intervals blank)
-            const driftSegments: (typeof inside)[]=[];
-            for(const item of inside){
-                if(!driftSegments.length||item.gap)driftSegments.push([]);
-                driftSegments[driftSegments.length-1].push(item);
-            }
+            // Primary Net Drift single consistent readable line (hold the last balance across shaded gaps)
+            const driftSegments = [plottedPts];
             ctx.strokeStyle = singleDriftColor;
             ctx.fillStyle = singleDriftColor;
             ctx.lineWidth = 2;
@@ -685,7 +685,7 @@ export default function NetDriftPanel({
 
             const changes = stride>1?[]:inside.slice(1).flatMap(({pt, x}, i) => {
                 const prev = inside[i];
-                return pt.timestampMs - prev.pt.timestampMs > cadence ? [] :
+                return pt.held || prev.pt.held || pt.timestampMs - prev.pt.timestampMs > cadence ? [] :
                     [{x, delta: pt.netDriftUsd - prev.pt.netDriftUsd, width: Math.min(26, Math.max(1, (x-prev.x)*0.7))}];
             });
             const peak = Math.max(1, ...changes.filter(v=>v.x>=0 && v.x<=plotW).map(v => Math.abs(v.delta)));
@@ -1096,7 +1096,7 @@ export default function NetDriftPanel({
                 {!desk?.days&&<span style={{color:recentChange===null?undefined:recentChange>0?'var(--bull)':recentChange<0?'var(--bear)':undefined}}>Latest {changeWindow}m {recentChange===null?'N/A':formatUsdSigned(recentChange)}</span>}
                 {!showNet&&!showLegs&&!showPriceOverlay&&<span>Select a series above</span>}
                 {desk?.days?<span>BTC · 1h closes + 1m</span>:<span title="Deribit BTC index sampled with options trades">Index {changeWindow}m {btcChange===null?'N/A':btcChange.toFixed(2)+'%'}</span>}
-                <span className="text-[var(--text-secondary)]">{useFitFlowDisplay?'Fit flow · UTC':'Synced'} · {cadence/60000}m bars · {data?.coveredFromMs!=null?'Flat = unchanged · gaps unknown':'Gaps = unknown'} · {data?.historyComplete?'':'Partial '}{spanLabel}</span>
+                <span className="text-[var(--text-secondary)]">{useFitFlowDisplay?'Fit flow · UTC':'Synced'} · {cadence/60000}m bars · {data?.displayOnly?'Offline · last balance':data?.historyComplete?'Flat = unchanged':'Missing flow · balance carried'} · {data?.historyComplete?'':'Partial '}{spanLabel}</span>
                 {useFitFlowDisplay && flowSpanSec && onZoomToTimeWindow && <button className="text-[var(--accent)]" onClick={()=>{setFitMode('CHART_SYNC');onZoomToTimeWindow(flowSpanSec.fromSec,flowSpanSec.toSec)}}>Zoom both</button>}
             </div>
             <div hidden={!toolsOpen} data-testid="net-drift-controls-bar"
@@ -1249,17 +1249,17 @@ export default function NetDriftPanel({
                                     3. Optional 15-Minute Entry Filter (Simulator Playbook)
                                 </div>
                                 <p className="text-[11.5px] text-[var(--text-secondary)]">
-                                    Step 1: Identify a price setup first (e.g. reclaim of <b>VAL</b> or rejection at <b>VAH</b>). Step 2: Check futures Delta / CVD at the level alongside signed options premium over the preceding 15 minutes, then tag the trade in the ticket to compare Drift-confirmed vs. unconfirmed expectancy in your Journal.
+                                    Step 1: Identify a price setup first (e.g. reclaim of a <b>put wall</b> or rejection at a <b>call wall</b>). Step 2: Check futures Delta / CVD at the level alongside signed options premium over the preceding 15 minutes, then tag the trade in the ticket to compare Drift-confirmed vs. unconfirmed expectancy in your Journal.
                                 </p>
                                 <div className="space-y-1.5 text-[11px]">
                                     <div className="rounded border border-emerald-500/30 bg-emerald-500/10 p-2">
-                                        <b>Aligned Long Example:</b> Price sweeps and reclaims VAL with rising futures CVD (+420 BTC) and 15m Net Drift positive (e.g. +$180K from call buying / put overwriting) → <b>Confirmed Long</b>.
+                                        <b>Aligned Long Example:</b> Price sweeps and reclaims a put wall with rising futures CVD (+420 BTC) and 15m Net Drift positive (e.g. +$180K from call buying / put overwriting) → <b>Confirmed Long</b>.
                                     </div>
                                     <div className="rounded border border-rose-500/30 bg-rose-500/10 p-2">
-                                        <b>Aligned Short Example:</b> Price probes VAH and fails back inside value with negative bar delta and 15m Net Drift negative (e.g. −$220K from put buying / call selling) → <b>Confirmed Short</b>.
+                                        <b>Aligned Short Example:</b> Price probes a call wall and fails back inside value with negative bar delta and 15m Net Drift negative (e.g. −$220K from put buying / call selling) → <b>Confirmed Short</b>.
                                     </div>
                                     <div className="rounded border border-amber-500/30 bg-amber-500/10 p-2">
-                                        <b>Disagreement / Pass Case:</b> Price reclaims VAL cleanly on futures, yet 15m Net Drift stays heavy negative (−$150K put buying). Because options flow disagrees, you may pass or wait rather than forcing the setup. Manual entries always remain enabled even in Replay when historical options prints are unavailable.
+                                        <b>Disagreement / Pass Case:</b> Price reclaims a put wall cleanly on futures, yet 15m Net Drift stays heavy negative (−$150K put buying). Because options flow disagrees, you may pass or wait rather than forcing the setup. Manual entries always remain enabled even in Replay when historical options prints are unavailable.
                                     </div>
                                 </div>
                             </section>
