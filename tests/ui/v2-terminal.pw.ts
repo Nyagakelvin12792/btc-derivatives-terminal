@@ -426,3 +426,54 @@ test('call wall history shows exact-strike observed holds and excludes proxy eve
     const bounds = (await table.boundingBox())!;
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
 });
+
+test('major walls combine puts and calls with venue volume and preserve the original comparison', async ({page})=>{
+    await page.routeWebSocket('wss://**/*', ws=>ws.close());
+    const demo=await (await page.request.get('/api/deribit?mode=demo')).json();
+    const now=Date.now(),end=Math.floor(now/60000)*60000;
+    const expiry=new Date(now+86400000*5);
+    const code=expiry.getUTCDate()+expiry.toLocaleString('en-US',{month:'short',timeZone:'UTC'}).toUpperCase()+String(expiry.getUTCFullYear()).slice(2);
+    const strikes=[52000,51000,50000,49000];
+    const rows=strikes.map((strike,i)=>({strike,trades:7,matched:7,excluded:0,net:80000+i*10000,gross:140000,
+        calls:100000+i*10000,puts:20000,deltaUsd:2550000+i*200000,grossDelta:3100000+i*200000}));
+    const candles=Array.from({length:15},(_,i)=>{
+        const close=i===12?50000:50200;
+        return {time:end/1000-(15-i)*60,closeTime:end-(14-i)*60000-1,low:close-15,high:close+15,
+            close,open:close,delta:12,volume:25,takerBuyVolume:18.5,takerSellVolume:6.5,trades:50,quoteVolume:1250000};
+    });
+    demo.dataMode='LIVE';
+    Object.assign(demo.lab,{asOf:now,spot:50200,terms:[{...demo.lab.terms[0],expiry:code}],
+        factors:strikes.map((k,i)=>[k,Number(i>=2),+expiry,1000+i*500,.52,1,5/365])});
+    await page.route('**/api/**',route=>{
+        const url=new URL(route.request().url());
+        if(url.pathname==='/api/deribit')return route.fulfill({json:demo});
+        if(url.pathname==='/api/options/net-drift')return route.fulfill({json:{
+            fetchedAt:new Date(now).toISOString(),dteBucket:'ALL',wallFlows15m:{end,expiries:[code],rows}
+        }});
+        if(url.pathname==='/api/binance/history'&&url.searchParams.get('limit')==='180')return route.fulfill({json:{
+            symbol:'BTCUSDT',source:url.searchParams.get('venue'),interval:'1m',timestamp:new Date(now).toISOString(),dataMode:'LIVE',candles
+        }});
+        return route.fulfill({json:{}});
+    });
+    await page.addInitScript(()=>{
+        localStorage.setItem('btc-terminal-ui-v1',JSON.stringify({version:2,state:{dataMode:'LIVE',activeWorkspace:'SURFACE MAP',dteFilter:'ALL'}}));
+    });
+    await page.goto('/');
+    const panel=page.locator('.wall-page .mw');
+    await expect(panel).toContainText('Bullish');
+    await expect(panel).toContainText('180.0 BTC');
+    await expect(panel).toContainText('Up pressure');
+    await expect(panel.getByRole('button',{name:'put 50000 Bounced'})).toBeVisible();
+    await expect(panel).toContainText('Collecting');
+    await expect(panel).toContainText('+$2.95M');
+    await page.setViewportSize({width:390,height:844});
+    await panel.getByRole('button',{name:'put 50000 Bounced'}).click();
+    await expect(panel).toContainText('7 of 7 ordinary trades');
+    await expect(panel).toContainText('Gross DEX');
+    expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+    await page.locator('.wall-legacy>summary').click();
+    await expect(page.getByRole('table',{name:'Call wall strength'})).toBeVisible();
+    await page.getByRole('navigation',{name:'Terminal views'}).getByRole('button',{name:'Chart',exact:true}).click();
+    await page.setViewportSize({width:1440,height:900});
+    await expect(page.locator('.mw-small')).toContainText('Bounced');
+});

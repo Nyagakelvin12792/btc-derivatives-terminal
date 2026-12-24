@@ -1,3 +1,4 @@
+import { wallFlows } from '../../../../lib/options/major-walls';
 import { strikeFlows } from '../../../../lib/options/wall-confluence';
 import { NextRequest, NextResponse } from 'next/server';
 import { fetchDeribitOptionChain, fetchDeribitOptionTradeHistory } from '../../../../lib/deribit/client.server';
@@ -100,9 +101,13 @@ export async function GET(request: NextRequest) {
     };
     if (!audit.matched || audit.conflicts)
         return NextResponse.json({ error: 'Options tape reconciliation failed' }, { status: 503 });
+    const cutoff = Math.floor(now.getTime() / 60000) * 60000;
     return NextResponse.json(
         {
             ...summary,
+            wallFlows15m: audit.verified && !audit.rejected && history?.coveredFromMs != null &&
+                history.coveredFromMs <= cutoff - 900000 && allowedExpiries?.size
+                ? wallFlows(trades, allowedExpiries, cutoff) : null,
             strikeFlows15m: audit.verified && !audit.rejected && history?.coveredFromMs != null &&
                 history.coveredFromMs <= now.getTime() - 900000 && allowedExpiries?.size && rawTrades.length
                 ? strikeFlows(trades, allowedExpiries, now.getTime()) : null,

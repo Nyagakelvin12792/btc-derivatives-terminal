@@ -36,12 +36,12 @@ export interface WallTests {
     tests: number;
 }
 
-export function observedCallTests(events: readonly IvWallReactionEventV1[], asOf: number) {
+export function observedCallTests(events: readonly IvWallReactionEventV1[], asOf: number, side: 'call' | 'put' = 'call') {
     const byStrike = new Map<number, WallTests>();
     const seen = new Set<string>();
     const start = asOf - 7 * 86400000;
     for (const event of events) {
-        if (event?.source !== 'OBSERVED_OI' || event.wallType !== 'CALL_IV_WALL') continue;
+        if (event?.source !== 'OBSERVED_OI' || event.wallType !== (side === 'call' ? 'CALL_IV_WALL' : 'PUT_IV_WALL')) continue;
         const { wallStrike, timestampMs, touchedAtMs, reaction } = event;
         // Only completed hourly tests of the exact strike count, once per touch.
         if (

@@ -10,6 +10,8 @@ import { gexChange, type WallTrend } from '../../lib/options/wall-trend';
 import { callWallRows, observedCallTests } from '../../lib/options/call-walls';
 import type { MarketVenue } from '../../lib/binance/types';
 import type { NetDriftSummaryV1 } from '../../lib/options/net-drift';
+import { MajorWalls } from './MajorWalls';
+import type { useWallExposure } from './useWallExposure';
 import { useWallBias } from './useWallBias';
 import { validFlow } from '../../lib/options/flow-freshness';
 
@@ -68,6 +70,7 @@ const dollars = new Intl.NumberFormat('en-US', {
 });
 const labels = { GROSS_SIDE_GEX: 'Call GEX', NET_GEX: 'Net GEX', OI: 'Call OI' };
 type Props = {
+    exposure: ReturnType<typeof useWallExposure>;
     trend: WallTrend | null;
     drift: NetDriftSummaryV1 | null;
     venue: MarketVenue;
@@ -88,6 +91,7 @@ export function CallWalls(props: Props) {
     const { lab, rankings, dteFilter, exactExpiry, mode, compact } = props;
     const metric = useUx21Store((s) => s.optionsWallMetric);
     const count = useUx21Store((s) => s.optionsCallWallCount);
+    const puts = useUx21Store((s) => s.optionsPutWallCount);
     const [all, setAll] = useState(false);
     const [now, setNow] = useState(() => Date.now());
     useEffect(() => {
@@ -114,7 +118,8 @@ export function CallWalls(props: Props) {
                   : !rows.length
                     ? 'No ranked calls for this expiry.'
                     : null;
-    const canCompare = !compact && !message && !exactExpiry && mode === 'LIVE';
+    const ready = !!(mode === 'LIVE' && !stale && lab && rankings && props.exposure.frame);
+    const canCompare = !compact && ready && !exactExpiry;
     const history = useQuery({
         queryKey: ['call-wall-tests', dteFilter],
         enabled: canCompare,
@@ -146,8 +151,9 @@ export function CallWalls(props: Props) {
     );
     const [expanded, setExpanded] = useState<number | null>(null);
     const live = mode === 'LIVE';
-    const { signals, stats, delta } = useWallBias({
-        enabled: live && !compact && !message,
+    const { signals, stats, delta, aligned } = useWallBias({
+        enabled: ready,
+        benchmark: !compact && !message,
         venue: props.venue,
         scope: JSON.stringify([metric, dteFilter, exactExpiry]),
         asOf: lab?.asOf ?? 0,
@@ -159,6 +165,14 @@ export function CallWalls(props: Props) {
         tests,
         loadingTests: canCompare && history.isPending,
     });
+    const major = ready && lab && rankings && props.exposure.frame ? (
+        <MajorWalls key={JSON.stringify([dteFilter,exactExpiry,props.venue])}
+            lab={lab} rankings={rankings} frame={props.exposure.frame} history={props.exposure.history}
+            now={now} tape={aligned} venue={props.venue} drift={props.drift} compact={compact}
+            count={{call:count,put:puts}}
+            tests={{call:tests,put:canCompare && history.isSuccess ? observedCallTests(history.data,lab.asOf,'put') : null}}
+        />
+    ) : null;
     const score = (direction: 'Breakout' | 'Rejection', agree: boolean) => {
         const trials =
             stats?.log.filter(
@@ -173,7 +187,7 @@ export function CallWalls(props: Props) {
     const scopeText = (
         <p className="wall-meta">
             {scope}
-            {!message && Number.isFinite(+time) && (
+            {(!message || major) && Number.isFinite(+time) && (
                 <>
                     {' '}
                     · BTC ${number.format(spot)} · {time.toISOString().slice(11, 16)} UTC
@@ -183,7 +197,7 @@ export function CallWalls(props: Props) {
     );
     const heading = (
         <header>
-            <h2>Call Walls</h2>
+            <h2>{major ? 'Major Walls' : 'Call Walls'}</h2>
             <span className="v2-mode">{stale ? 'Stale' : mode}</span>
             {compact && (
                 <button type="button" aria-label="Close call wall panel" onClick={props.close}>
@@ -216,7 +230,10 @@ export function CallWalls(props: Props) {
             <aside className="v2-insights wall-panel" aria-label="Call walls beside chart">
                 {heading}
                 {scopeText}
-                {message ? (
+                {major ? <>
+                    {major}
+                    <button className="wall-link" type="button" onClick={props.expand}>Compare all strikes <ArrowUpRight size={15} /></button>
+                </> : message ? (
                     <p role="status">{message}</p>
                 ) : (
                     <>
@@ -247,6 +264,9 @@ export function CallWalls(props: Props) {
             <div className="wall-table">
                 {heading}
                 {scopeText}
+                {major}
+                <details className="wall-legacy" open={!major || props.drift?.wallFlows15m === undefined}>
+                    <summary>{major ? 'Call rankings & original forward test' : 'Call rankings'}</summary>
                 {message ? (
                     <p role="status">{message}</p>
                 ) : (
@@ -445,6 +465,7 @@ export function CallWalls(props: Props) {
                         </p>
                     </>
                 )}
+                </details>
             </div>
         </section>
     );

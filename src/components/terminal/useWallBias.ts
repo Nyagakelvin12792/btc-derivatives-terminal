@@ -19,6 +19,7 @@ type Inputs = {
     rows: readonly { strike: number; rank: number }[];
     tests: Map<number, WallTests> | null;
     loadingTests: boolean;
+    benchmark?: boolean;
 };
 export function useWallBias({
     enabled,
@@ -32,6 +33,7 @@ export function useWallBias({
     rows,
     tests,
     loadingTests,
+    benchmark = true,
 }: Inputs) {
     const key = 'beatcoin-shadow-v1:' + venue + ':' + scope;
     const [stats, setStats] = useState<{ key: string; log: Observation[]; saved: boolean } | null>(null);
@@ -90,7 +92,7 @@ export function useWallBias({
         );
     }, [rows, asOf, drift, enabled, gross, loadingTests, now, quotes, tests, trend]);
     useEffect(() => {
-        if (!enabled || !page || !quotes) return;
+        if (!enabled || !benchmark || !page || !quotes) return;
         const at = Date.now();
         const candidates: Observation[] = [];
         for (const [strike, signal] of signals) {
@@ -116,6 +118,10 @@ export function useWallBias({
         } catch {
             setStats((prev) => (prev?.key === key && !prev.saved ? prev : { key, log: [], saved: false }));
         }
-    }, [key, signals, page, quotes, enabled]);
-    return { signals, stats: stats?.key === key ? stats : null, delta: quotes?.delta };
+    }, [key, signals, page, quotes, enabled, benchmark]);
+    const end = drift?.wallFlows15m?.end;
+    const aligned = enabled && page && end && Number.isFinite(end) && end % minute === 0 &&
+        end <= Date.parse(page.timestamp) && end <= now && now - end <= 150000 &&
+        validFlow(page.timestamp, now, true) ? closedMinutes(page.candles, end) : null;
+    return { aligned, signals, stats: stats?.key === key ? stats : null, delta: quotes?.delta };
 }
