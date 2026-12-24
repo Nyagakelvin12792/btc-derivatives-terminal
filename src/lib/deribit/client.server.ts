@@ -227,6 +227,7 @@ export async function fetchDeribitDvolHistory(
 export interface DeribitOptionTrade {
     tradeId: string;
     combo?: boolean;
+    block?: boolean;
     timestampMs: number;
     instrumentName: string;
     strike: number;
@@ -356,6 +357,7 @@ const parseOptionTradePage = (payload: { result?: { trades?: unknown[] } } | nul
             parsed.push({
                 tradeId,
                 combo: Boolean(t.combo_id || t.combo_trade_id),
+                block: Boolean(t.block_trade_id || t.block_rfq_id),
                 timestampMs,
                 instrumentName,
                 strike,
@@ -410,7 +412,7 @@ export async function fetchDeribitOptionTradeHistory(startMs: number, endMs: num
             const prev=byId.get(trade.tradeId);
             if(prev){
                 duplicates++;
-                if(prev.instrumentName!==trade.instrumentName||prev.timestampMs!==trade.timestampMs||prev.direction!==trade.direction||prev.priceBtc!==trade.priceBtc||prev.amountBtc!==trade.amountBtc||prev.indexPriceUsd!==trade.indexPriceUsd){
+                if(prev.instrumentName!==trade.instrumentName||prev.timestampMs!==trade.timestampMs||prev.direction!==trade.direction||prev.priceBtc!==trade.priceBtc||prev.amountBtc!==trade.amountBtc||prev.indexPriceUsd!==trade.indexPriceUsd||prev.ivPct!==trade.ivPct||prev.combo!==trade.combo||prev.block!==trade.block){
                     verified=false; conflicts++;
                 }
                 continue;

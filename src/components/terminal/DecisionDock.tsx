@@ -162,9 +162,15 @@ export default function DecisionDock({
         const footprintBars = trueFlowSnapshot.footprintBars.map((b) => b.footprint);
         const rawAbsorptions = detectAbsorption({
             bars: footprintBars,
-            decisionZones,
+            // A merged profile/IV zone must never widen a wall.
+            decisionZones: decisionZones.flatMap(zone => {
+                if (isError || data.dataMode !== 'LIVE' || orderflowMode !== 'LIVE') return [];
+                const k = zone.kind === 'CALL_WALL' ? data.keyLevels?.callWall?.strike :
+                    zone.kind === 'PUT_WALL' ? data.keyLevels?.putWall?.strike : null;
+                return k && k > 0 ? [{...zone, midPrice:k, priceLow:k*.999, priceHigh:k*1.001, toleranceUsd:k*.001}] : [];
+            }),
             persistentWalls: persistence,
-            isProduction: orderflowMode === 'LIVE',
+            isProduction: true,
         });
 
         const rawAcceptances = detectAcceptance({
@@ -211,7 +217,7 @@ export default function DecisionDock({
         trueFlowSnapshot,
         decisionZones,
         persistence,
-        orderflowMode,
+        orderflowMode, data, isError,
     ]);
 
     const setupAssessment = useMemo(() => {

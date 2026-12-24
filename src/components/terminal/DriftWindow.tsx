@@ -4,7 +4,7 @@ import { useContext, useRef, useId, useEffect, useMemo, useState } from 'react';
 import { Maximize2, Minimize2, PanelBottom, X } from 'lucide-react';
 import type { NetDriftSummaryV1 } from '../../lib/options/net-drift';
 import type { LowerStudyStyleSettings as Style } from './study-pane-settings';
-import { displayFlow, intervalMs, wallWatch } from './drift-view';
+import { plotBalances, intervalMs, wallWatch } from './drift-view';
 import { FlowLegend, flowFlags, flowColors, premium, priceAt, type PriceTick } from './FlowLegend';
 
 const utc = (ms: number) => new Date(ms).toISOString().slice(11, 16);
@@ -55,7 +55,7 @@ export default function DriftWindow({
     }, [desk?.days]);
     const flags = flowFlags(style),
         colors = flowColors(style, light);
-    const series = useMemo(() => displayFlow(data), [data]);
+    const series = useMemo(() => plotBalances(data), [data]);
     const cadence = intervalMs(data);
     const watch = wallWatch(data, Date.now());
     const sync = minutes === -1 && bounds;
@@ -75,7 +75,7 @@ export default function DriftWindow({
     // Use the first plotted balance as the common reference. Never rebase BTC.
     const base = visible[0];
     const acrossGap = useMemo(
-        () => visible.some((p, i) => i && p.timestampMs - visible[i - 1].timestampMs > cadence),
+        () => visible.some((p, i) => p.held || i && p.timestampMs - visible[i - 1].timestampMs > cadence),
         [visible, cadence],
     );
     const points = useMemo(
@@ -131,7 +131,7 @@ export default function DriftWindow({
     const cursor = time === null ? Math.min(last, asOf) : time * 1000;
     const inside = cursor >= first && cursor <= last;
     const p = inside ? resolvePermittedDriftAtTime(points, cursor).point : null;
-    const pt = p && cursor <= asOf && ((time === null && !sync) || cursor - p.timestampMs < cadence) ? p : null;
+    const pt = p && !p.held && cursor <= asOf && ((time === null && !sync) || cursor - p.timestampMs < cadence) ? p : null;
     const quote = inside && cursor <= asOf ? priceAt(ticks, cursor / 1000) : null;
     const stale = data && Date.now() - Date.parse(data.fetchedAt) > 120000;
     const sampled = useMemo(() => {
@@ -141,12 +141,12 @@ export default function DriftWindow({
             (p, i) =>
                 i % stride === 0 ||
                 i === points.length - 1 ||
-                p.timestampMs - points[i - 1].timestampMs > cadence ||
-                points[i + 1].timestampMs - p.timestampMs > cadence,
+                p.held !== points[i-1].held ||
+                points[i+1].held !== p.held,
         );
     }, [points, W, cadence]);
     const starts = useMemo(
-        () => new Set(points.filter((p, i) => !i || p.timestampMs - points[i - 1].timestampMs > cadence)),
+        () => new Set(points.filter((p, i) => !i || p.held !== points[i-1].held)),
         [points, cadence],
     );
     const step = (i: number) => starts.has(sampled[i]);
@@ -382,14 +382,14 @@ export default function DriftWindow({
                                         fill="none"
                                         d={sampled
                                             .map((b, i) =>
-                                                step(i)
+                                                !i
                                                     ? 'M' + x(b.timestampMs) + ' ' + y(b[keys[k]])
                                                     : 'H' + x(b.timestampMs) + 'V' + y(b[keys[k]]),
                                             )
                                             .join(' ')}
                                     />
                                     {sampled.map((b, i) =>
-                                        step(i) ? (
+                                        i > 0 && step(i) ? (
                                             <circle
                                                 key={b.timestampMs}
                                                 cx={x(b.timestampMs)}
@@ -450,7 +450,7 @@ export default function DriftWindow({
                         </span>
                     )}
                     <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
-                        {stale ? 'Stale · ' : ''}Deribit · {data.dteBucket} ·{' '}
+                        {data.displayOnly ? 'Offline · last balance · ' : stale ? 'Stale · ' : ''}{acrossGap && 'Dots mark missing intervals · balance carried · '}Deribit · {data.dteBucket} ·{' '}
                         {windowCovered ? 'Window covered' : data.historyComplete ? 'Range fetched' : 'Partial flow'} ·{' '}
                         {cadence / 60000}m flow{' '}
                         {flags.Price && ' · ' + venue + (desk?.days ? ' 1h closes + 1m' : ' 1m')} · UTC

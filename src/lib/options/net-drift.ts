@@ -87,6 +87,8 @@ export function filterDeribitOptionTradesByDte(
 }
 
 export interface NetDriftPoint {
+  /** Chart-only carry across an unknown interval. */
+  held?: boolean;
   timestampMs: number;
   callDriftUsd: number;
   putDriftUsd: number;
@@ -138,6 +140,8 @@ export interface NetDriftRecentPrint {
 }
 
 export interface NetDriftSummaryV1 {
+  displayOnly?: boolean;
+  wallFlows15m?: ReturnType<typeof import('./major-walls').wallFlows> | null;
   exactExpiry?:string|null;
   audit?:ReturnType<typeof reconcile> & {duplicates:number;rejected:number;conflicts:number;verified:boolean};
   requestedStartMs?: number;
@@ -299,27 +303,11 @@ export function computeNetDrift(
   const candidateLevels: Array<{ id: WallDriftLevelRole; label: string; strike: number }> = [
     { id: 'CALL_WALL', label: 'Call Wall', strike: levels.callWall },
     { id: 'PUT_WALL', label: 'Put Wall', strike: levels.putWall },
-    { id: 'GAMMA_FLIP', label: 'Gamma Flip', strike: levels.gammaFlip },
   ];
-  if (levels.upper1Sigma && Number.isFinite(levels.upper1Sigma)) {
-    candidateLevels.push({
-      id: 'UPPER_1SIGMA',
-      label: '+1σ IV Wall',
-      strike: levels.upper1Sigma,
-    });
-  }
-  if (levels.lower1Sigma && Number.isFinite(levels.lower1Sigma)) {
-    candidateLevels.push({
-      id: 'LOWER_1SIGMA',
-      label: '−1σ IV Wall',
-      strike: levels.lower1Sigma,
-    });
-  }
 
   const wallLevels: WallDriftKeyLevel[] = candidateLevels
     .filter((lvl) => Number.isFinite(lvl.strike) && lvl.strike > 0)
     .map((lvl) => {
-      const tol = Math.max(1_000, lvl.strike * 0.032);
       let lcBuy = 0;
       let lcSell = 0;
       let lpBuy = 0;
@@ -328,7 +316,7 @@ export function computeNetDrift(
 
       for (let i = 0; i < sorted.length; i += 1) {
         const t = sorted[i];
-        if (Math.abs(t.strike - lvl.strike) <= tol) {
+        if (t.strike === lvl.strike) {
           count += 1;
           if (t.optionType === 'call') {
             if (t.direction === 'buy') lcBuy += t.premiumUsd;
@@ -349,7 +337,7 @@ export function computeNetDrift(
       let verdict: WallDriftVerdict = 'NEUTRAL';
       let reason = 'Light / balanced option flow around strike';
 
-      if (lvl.id === 'CALL_WALL' || lvl.id === 'UPPER_1SIGMA') {
+      if (lvl.id === 'CALL_WALL') {
         if (netCall > minThreshold && wallNet > 0) {
           verdict = 'BREAK_RISK';
           reason = 'Aggressive call buying attacking ceiling';
@@ -360,7 +348,7 @@ export function computeNetDrift(
               ? 'Call overwriting / selling capping ceiling'
               : 'Net put hedging / supply defending resistance';
         }
-      } else if (lvl.id === 'PUT_WALL' || lvl.id === 'LOWER_1SIGMA') {
+      } else if (lvl.id === 'PUT_WALL') {
         if (netPut > minThreshold && wallNet < 0) {
           verdict = 'BREAK_RISK';
           reason = 'Aggressive put buying pressuring floor';
@@ -371,22 +359,13 @@ export function computeNetDrift(
               ? 'Aggressive put selling defending floor'
               : 'Call accumulation supporting downside floor';
         }
-      } else {
-        if (wallNet > minThreshold) {
-          verdict = 'SQUEEZE_RISK';
-          reason = 'Bullish call drift lifting through Gamma Flip';
-        } else if (wallNet < -minThreshold) {
-          verdict = 'BREAK_RISK';
-          reason = 'Bearish put drift accelerating across Flip';
-        }
       }
-
       const distPct = spotPrice > 0 ? ((lvl.strike - spotPrice) / spotPrice) * 100 : 0;
 
       return {
         id: lvl.id,
         label: lvl.label,
-        strike: Math.round(lvl.strike),
+        strike: lvl.strike,
         distancePct: Number(distPct.toFixed(2)),
         callBuyUsd: Number(lcBuy.toFixed(2)),
         callSellUsd: Number(lcSell.toFixed(2)),

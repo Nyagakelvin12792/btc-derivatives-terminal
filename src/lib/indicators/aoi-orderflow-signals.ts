@@ -52,11 +52,7 @@ function normalizeSec(rawTime: number): number {
     return rawTime > 1e12 ? Math.floor(rawTime / 1000) : Math.floor(rawTime);
 }
 
-/**
- * Builds deduplicated structural Areas of Interest (Call/Put Wall, +-1 sigma IV, VAH/VAL).
- * Levels within 0.15% on the same market side are collapsed into a unified label (e.g. "CW/+1σ")
- * so overlapping markers never clutter candles.
- */
+// Only actual call and put strikes are eligible for reaction measurements.
 export function buildDeduplicatedAoiLevels(params: {
     callWall?: number;
     putWall?: number;
@@ -79,51 +75,11 @@ export function buildDeduplicatedAoiLevels(params: {
             : null,
     );
     addIfValid(
-        params.upper1Sigma
-            ? { id: 'IV_UPPER', label: '+1σ IV Wall', shortTag: '+1σ', price: params.upper1Sigma, side: 'RESISTANCE' }
-            : null,
-    );
-    addIfValid(
-        params.vah
-            ? { id: 'VAH', label: 'Value Area High', shortTag: 'VAH', price: params.vah, side: 'RESISTANCE' }
-            : null,
-    );
-    addIfValid(
         params.putWall
             ? { id: 'PUT_WALL', label: 'Put Wall', shortTag: 'PW', price: params.putWall, side: 'SUPPORT' }
             : null,
     );
-    addIfValid(
-        params.lower1Sigma
-            ? { id: 'IV_LOWER', label: '-1σ IV Wall', shortTag: '-1σ', price: params.lower1Sigma, side: 'SUPPORT' }
-            : null,
-    );
-    addIfValid(
-        params.val
-            ? { id: 'VAL', label: 'Value Area Low', shortTag: 'VAL', price: params.val, side: 'SUPPORT' }
-            : null,
-    );
-
-    const merged: AoiLevelInput[] = [];
-    for (const candidate of raw) {
-        const existing = merged.find(
-            (m) =>
-                m.side === candidate.side &&
-                Math.abs(m.price - candidate.price) / Math.max(1, m.price) <= 0.0015,
-        );
-        if (existing) {
-            if (!existing.shortTag.split('/').includes(candidate.shortTag)) {
-                existing.shortTag = `${existing.shortTag}/${candidate.shortTag}`;
-                existing.label = `${existing.label} / ${candidate.label}`;
-            }
-        } else {
-            merged.push({ ...candidate });
-        }
-    }
-
-    return merged.sort(
-        (a, b) => Math.abs(a.price - params.spot) - Math.abs(b.price - params.spot),
-    );
+    return raw.sort((a,b)=>Math.abs(a.price-params.spot)-Math.abs(b.price-params.spot));
 }
 
 /**
@@ -133,9 +89,11 @@ export function buildDeduplicatedAoiLevels(params: {
  */
 export function detectAoiOrderflowSignals(
     bars: readonly DemoMarketBar[],
-    levels: readonly AoiLevelInput[],
+    requested: readonly AoiLevelInput[],
     liveTrueFlowDeltaBtc?: number,
 ): AoiOrderflowSummaryV1 {
+    const levels = requested.filter(l => Number.isFinite(l.price) && l.price > 0 &&
+        ((l.id === 'CALL_WALL' && l.side === 'RESISTANCE') || (l.id === 'PUT_WALL' && l.side === 'SUPPORT')));
     if (bars.length < 4 || levels.length === 0) {
         return {
             liveSignal: null,
@@ -162,7 +120,7 @@ export function detectAoiOrderflowSignals(
         atrSum += tr;
     }
     const atr14 = Math.max(spot * 0.001, atrSum / Math.max(1, atrBars));
-    const tol = Math.max(spot * 0.0022, atr14 * 0.35);
+
 
     // Precompute bar volume & signed delta across trailing window (extra lookback for 20-bar averages)
     const scanStart = Math.max(0, bars.length - 60);
@@ -205,7 +163,7 @@ export function detectAoiOrderflowSignals(
         });
     }
 
-    const lastBarIdxByAoi = new Map<AoiLevelKind, number>();
+    const lastBarIdxByAoi = new Map<string, number>();
     const detected: AoiOrderflowSignal[] = [];
 
     for (let i = scanStart; i < bars.length; i += 1) {
@@ -233,11 +191,15 @@ export function detectAoiOrderflowSignals(
         const timeSec = normalizeSec(Number(b.time));
 
         for (const aoi of levels) {
-            const lastHit = lastBarIdxByAoi.get(aoi.id);
+            const key = aoi.id + '/' + aoi.price;
+            const tol = aoi.price * .001;
+            const lastHit = lastBarIdxByAoi.get(key);
             if (lastHit !== undefined && i - lastHit < 4) continue;
 
             const touched = b.low <= aoi.price + tol && b.high >= aoi.price - tol;
             if (!touched) continue;
+            const prior = bars[i-1]?.close;
+            if (prior == null || (aoi.id === 'CALL_WALL' ? prior >= aoi.price : prior <= aoi.price)) continue;
 
             let matched: Omit<AoiOrderflowSignal, 'id' | 'timeSec' | 'aoiId' | 'aoiLabel' | 'aoiShortTag' | 'aoiPrice' | 'volumeRatio' | 'deltaRatio' | 'isLiveDeveloping'> | null = null;
 
@@ -300,7 +262,7 @@ export function detectAoiOrderflowSignals(
                     }
                 }
             } else {
-                // RESISTANCE AOI (Call Wall / +1σ IV / VAH)
+                // RESISTANCE AOI (Call Wall)
                 // 1. Rejection: sweep above/into ceiling + strong upper wick & close back under AOI on healthy participation
                 if (
                     b.high >= aoi.price - tol * 0.45 &&
@@ -361,9 +323,9 @@ export function detectAoiOrderflowSignals(
             }
 
             if (matched) {
-                lastBarIdxByAoi.set(aoi.id, i);
+                lastBarIdxByAoi.set(key, i);
                 detected.push({
-                    id: `${aoi.id}-${matched.kind}-${timeSec}`,
+                    id: `${key}-${matched.kind}-${timeSec}`,
                     timeSec,
                     aoiId: aoi.id,
                     aoiLabel: aoi.label,
@@ -392,7 +354,7 @@ export function detectAoiOrderflowSignals(
         nearestAoi = {
             level: top,
             distancePct: Number(dist.toFixed(2)),
-            insideZone: Math.abs(spot - top.price) <= tol,
+            insideZone: Math.abs(spot - top.price) <= top.price * .001,
         };
     }
 

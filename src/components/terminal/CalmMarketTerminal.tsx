@@ -1,5 +1,6 @@
 'use client';
 import {orderPin,savePin} from '../../lib/options/wall-plans';
+import { WallMonitor } from './WallMonitor';
 import OptionsLab from './OptionsLab';
 import LayoutFile from './LayoutFile';
 import HeaderOhlcReadout from './HeaderOhlcReadout';
@@ -1486,6 +1487,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                         </Popover.Root>
                         )}
 
+                        <WallMonitor live={deribitState === "LIVE" && !replayActive} lab={effectiveOptionsData.lab} venue={marketVenue} trades={jevObservationFeed.trades} scope={exactFlow?dteFilter+" · "+exactFlow:dteFilter} drift={netDrift.data}/>
                         {!focusMode && <OptionsLab data={effectiveOptionsData} replay={replayActive} scope={exactFlow?dteFilter+" · "+exactFlow:dteFilter} drift={netDrift.data} bars={marketFeed.candles} tf={timeframe} venue={marketVenue}/>}
                         {!focusMode && <WorkspaceAccount />}
                         <button
@@ -1714,7 +1716,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                 <div className="flex items-center justify-between px-2 py-1.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
                                     <label className="flex items-center gap-2 cursor-pointer text-[var(--text-primary)]">
                                         <input type="checkbox" checked={showAoiSignals} onChange={(e) => setShowAoiSignals(e.target.checked)} />
-                                        <span>AOI Flow Signals (Abs / Rej / Exh)</span>
+                                        <span>Call &amp; put wall reactions (Abs / Rej / Exh)</span>
                                     </label>
                                 </div>
                             </Popover.Content>
@@ -2036,7 +2038,7 @@ export default function MarketTerminal({ data, isError, trueFlowSnapshot }: Mark
                                             trueFlowSnapshot={activeTrueFlow}
                                             aggregateTradeFeed={aggregateTradeFeed}
                                             observationTradeFeed={jevObservationFeed}
-                                            netDrift={netDrift.data}
+                                            netDrift={netDrift.data} driftChart={netDrift.chart}
                                             netDriftLoading={netDrift.loading}
                                             priceScaleFit={priceScaleFit}
                                             overlayDensity={overlayDensity}

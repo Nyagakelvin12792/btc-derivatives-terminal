@@ -54,14 +54,16 @@ export default function JevAssistantInspector({ data, trueFlowSnapshot, netDrift
     }, []);
     const contextKey = `${venue}:${replayActive ? `REPLAY:${replaySessionId ?? 'default'}` : dataMode}`;
     const matchingFrame = frame?.contextKey === contextKey ? frame : null;
-    const card = evaluateJevLevelCard(matchingFrame, selectedId, replayActive ? replayCursorMs ?? 0 : nowMs, contextKey);
-    const selected = matchingFrame?.levels.find((l) => l.id === selectedId);
+    const watchable = matchingFrame?.levels.filter(l => l.source === 'OPTIONS_CALL' || l.source === 'OPTIONS_PUT') ?? [];
+    const wallId = watchable.some(l => l.id === selectedId) ? selectedId : null;
+    const card = evaluateJevLevelCard(matchingFrame, wallId, replayActive ? replayCursorMs ?? 0 : nowMs, contextKey);
+    const selected = watchable.find((l) => l.id === selectedId);
     const historicalReferences = card.event
         ? card.event.contributingLevels.flatMap((l) => l.historicalReferences ?? [])
         : selected?.historicalReferences ?? [];
     const historicalLabels = compactHistoricalLabels(matchingFrame?.previousExtremes, card.reference ?? selected?.price ?? matchingFrame?.spot ?? null);
     const rows = [
-        ['Location', selected ? `${selected.label} at ${price(card.event?.anchorPrice ?? selected.price)}` : 'Choose a level from your chart studies.'],
+        ['Location', selected ? `${selected.label} at ${price(card.event?.anchorPrice ?? selected.price)}` : 'Choose a call or put wall.'],
         ['Price', price(matchingFrame?.spot)],
         ['Level context', historicalReferences.length || matchingFrame?.previousExtremes?.dayComplete || matchingFrame?.previousExtremes?.weekComplete
             ? describeHistoricalConfluence(historicalReferences, card.event?.type) : 'Prior-range history unavailable. No strength inference is made.'],
@@ -106,11 +108,11 @@ export default function JevAssistantInspector({ data, trueFlowSnapshot, netDrift
                 </button>
             </div>
             <div className="overflow-y-auto p-3 space-y-2.5 text-xs">
-                <label className="block" htmlFor="jev-watch-level">Watch a chart level</label>
+                <label className="block" htmlFor="jev-watch-level">Watch a call or put wall</label>
                 <select id="jev-watch-level" className="w-full p-2 rounded bg-[var(--bg-canvas)] border border-[var(--border-subtle)]"
                     value={selected ? selectedId ?? '' : ''} onChange={(e) => selectLevel(e.target.value || null)}>
                     <option value="">Select a level</option>
-                    {(matchingFrame?.levels ?? []).map((l) => <option key={l.id} value={l.id}>{l.label} · {price(l.price)}</option>)}
+                    {watchable.map((l) => <option key={l.id} value={l.id}>{l.label} · {price(l.price)}</option>)}
                 </select>
                 <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -178,9 +180,9 @@ export default function JevAssistantInspector({ data, trueFlowSnapshot, netDrift
 
                 <button type="button" aria-expanded={showTips} onClick={() => setShowTips((v) => !v)} className="underline">Tips: how to use this card</button>
                 {showTips ? <div className="space-y-2 text-[var(--text-secondary)]">
-                    <p>Anchor VWAP and choose your profile range on the one-hour chart. Select the level to review. A display timeframe change does not change the one-hour VWAP calculation basis.</p>
+                    <p>Choose a call or put wall. Other chart levels remain available as context and potential targets.</p>
                     <p>Possible bid absorption: aggressive sellers transact but downside progress stays limited. Possible ask absorption: aggressive buyers transact but upside progress stays limited.</p>
-                    <p>Call and put walls and the +1/-1/+2/-2 expected-move bands are selectable watches when observed data is current. Their values freeze for an active visit. An expiry change restarts observation. Net Drift adds signed premium-flow context, never an entry trigger or a vote counted twice with the same options data.</p>
+                    <p>Call and put walls are selectable watches when observed data is current. Their values freeze for an active visit. An expiry change restarts observation. Net Drift adds signed premium-flow context, never an entry trigger or a vote counted twice with the same options data.</p>
                     <p>PDH/PDL and PWH/PWL use completed UTC days and Monday-to-Monday weeks on the selected venue. Nearby extremes add structural context to your selected level and observed reaction. They never create an entry, alter the stop or target, or add a confidence score. At most two nearby labels appear here. Expand Prior ranges for all four. Missing hourly history produces no guessed extremes.</p>
                     <p>Exhaustion means declining aggressive participation, not merely CVD divergence. Developing observations require price confirmation. A confirmed acceptance still needs a pullback retest.</p>
                     <p>Visit boundaries freeze at first contact. A moved level does not rewrite an active visit. No historical signals are reconstructed from current levels. Observation restarts after reload or a trade-stream gap.</p>

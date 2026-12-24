@@ -32,20 +32,27 @@ it('does not mix exact expiries or silently widen an unavailable filter', async 
         amountBtc: 1,
         premiumUsd: 500,
         direction: 'buy',
-        timestampMs: Date.now() - 10000,
+        ivPct: 55,
+        timestampMs: Date.now() - 90000,
     }));
     chain.mockResolvedValue({ spotPrice: 50000, options });
-    tape.mockResolvedValue({ trades, verified: true, complete: false });
+    tape.mockResolvedValue({ trades, verified: true, complete: false, coveredFromMs: Date.now() - 1000000 });
     const get = (code: string) =>
         GET(new NextRequest('http://localhost/api/options/net-drift?range=24h&dte=ALL&expiry=' + code));
     expect(await (await get(codes[1])).json()).toMatchObject({
         tradeCount: 1,
         netDriftUsd: 500,
+        wallFlows15m: {
+            expiries: [codes[1]],
+            rows: [{ strike: 50000, trades: 1, matched: 1, deltaUsd: expect.any(Number), net: 500 }],
+        },
         exactExpiry: codes[1],
         historyComplete: false,
         audit: { matched: true, unique: 1 },
     });
     expect(await (await get('3JAN37')).json()).toMatchObject({ tradeCount: 0, wallLevels: [] });
+    tape.mockResolvedValueOnce({ trades, verified: true, coveredFromMs: Date.now() - 1000 });
+    expect(await (await get(codes[1])).json()).toMatchObject({wallFlows15m:null});
     chain.mockRejectedValueOnce(Error('offline'));
     expect((await get(codes[0])).status).toBe(503);
 });
