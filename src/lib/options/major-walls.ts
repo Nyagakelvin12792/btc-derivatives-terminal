@@ -51,7 +51,12 @@ export function wallFlows(trades: readonly DeribitOptionTrade[], expiries: Reado
     return { end, expiries: [...expiries].sort(), rows: [...rows.values()] };
 }
 
-export type Exposure = { oi: number; dex: number; gex: number; contracts: string };
+export type ExpiryReading = { expiry: number; oi: number; delta: number };
+export type Exposure = {
+    oi: number; dex: number; gex: number; contracts: string;
+    optionDelta: number | null;
+    expiries: ExpiryReading[];
+};
 export type Frame = { at: number; scope: string; levels: Record<string, Exposure> };
 export const wallKey = (side: Side, strike: number) => side + '/' + strike;
 
@@ -72,7 +77,10 @@ export function exposureFrame(lab: Lab, rankings: IndependentRankingsResult, sco
         contracts.add(expiry);
         groups.set(id, contracts);
         const { delta } = calculateBlack76Greeks(lab.spot * ratio, strike, tte, iv, 0, side);
-        const row = levels[id] ??= { oi: 0, dex: 0, gex: 0, contracts: '' };
+        const row: Exposure = levels[id] ??= {
+            oi: 0, dex: 0, gex: 0, contracts: '', optionDelta: null, expiries: [],
+        };
+        row.expiries.push({ expiry, oi, delta });
         row.dex += Math.abs(delta) * oi * lab.spot;
         row.oi += oi;
     }
@@ -84,7 +92,12 @@ export function exposureFrame(lab: Lab, rankings: IndependentRankingsResult, sco
     }
     for (const [key, row] of Object.entries(levels)) {
         if (invalid.has(key) || !Number.isFinite(row.dex)) delete levels[key];
-        else row.contracts = [...(groups.get(key) ?? [])].sort().join(',');
+        else {
+            row.expiries.sort((a,b) => a.expiry - b.expiry);
+            row.contracts = row.expiries.map(x => x.expiry).join(',');
+            // Keep the signed Black-76 delta, separate from unsigned dollar exposure.
+            if (row.oi > 0) row.optionDelta = row.expiries.reduce((sum,x) => sum + x.delta * x.oi, 0) / row.oi;
+        }
     }
     return { at: lab.asOf, scope, levels };
 }
@@ -104,10 +117,31 @@ export function compareFrame(now: Frame, frames: Frame[], key: string) {
     const a = prior?.levels[key], b = now.levels[key];
     if (!a || !b || a.contracts !== b.contracts) return null;
     const pct = (v: number, old: number) => old > 0 && Number.isFinite(v / old) ? 100 * (v / old - 1) : null;
-    return { oi: pct(b.oi, a.oi), dex: pct(b.dex, a.dex), gex: pct(b.gex, a.gex) };
+    const optionDelta = a.optionDelta == null || b.optionDelta == null ? null : b.optionDelta - a.optionDelta;
+    return { oi: pct(b.oi, a.oi), dex: pct(b.dex, a.dex), gex: pct(b.gex, a.gex), optionDelta };
 }
 
 export type Changes = ReturnType<typeof compareFrame>;
+
+export function strikeMetrics(frame: Frame, history: Frame[], strike: number) {
+    const sideMetrics = (side: Side) => {
+        const key = wallKey(side, strike);
+        return { level: frame.levels[key] as Exposure | undefined, change: compareFrame(frame, history, key) };
+    };
+    return { call: sideMetrics('call'), put: sideMetrics('put') };
+}
+
+export function formatDelta(value?: number | null) {
+    if (value == null || !Number.isFinite(value)) return '—';
+    const rounded = Number(value.toFixed(3));
+    return (rounded > 0 ? '+' : '') + rounded.toFixed(3);
+}
+
+export function formatOI(value?: number | null) {
+    if (value == null || !Number.isFinite(value)) return '—';
+    if (value > 0 && value < .01) return '<0.01';
+    return value.toLocaleString('en-US', {maximumFractionDigits: 2});
+}
 export function positioning(c: Changes) {
     if (!c || c.oi == null || c.dex == null || c.gex == null) return 'Collecting';
     if (c.oi > 0 && c.dex > 0 && c.gex > 0) return 'Building';

@@ -444,6 +444,7 @@ test('major walls combine puts and calls with venue volume and preserve the orig
     demo.dataMode='LIVE';
     Object.assign(demo.lab,{asOf:now,spot:50200,terms:[{...demo.lab.terms[0],expiry:code}],
         factors:strikes.map((k,i)=>[k,Number(i>=2),+expiry,1000+i*500,.52,1,5/365])});
+    demo.lab.factors.push([50000,0,+expiry,350,.52,1,5/365]);
     await page.route('**/api/**',route=>{
         const url=new URL(route.request().url());
         if(url.pathname==='/api/deribit')return route.fulfill({json:demo});
@@ -466,11 +467,17 @@ test('major walls combine puts and calls with venue volume and preserve the orig
     await expect(panel.getByRole('button',{name:'put 50000 Bounced'})).toBeVisible();
     await expect(panel).toContainText('Collecting');
     await expect(panel).toContainText('+$2.95M');
+    const put = panel.getByRole('button',{name:'put 50000 Bounced'});
+    await expect(put.locator('.mw-delta')).toHaveText(/^-0\.4[0-9]{2}—$/);
+    await expect(put.locator('.mw-call-oi')).toContainText('350');
+    await expect(put.locator('.mw-put-oi')).toContainText('2,000');
     const why = panel.getByRole('button', {name:'Why this bias?'});
     const explanation = page.getByRole('dialog', {name:'Bullish bias'});
     await why.click();
     await expect(explanation).toContainText('bounced off the $50,000 put wall');
     await expect(explanation).toContainText('+$2.95M');
+    await expect(explanation).toContainText('Put delta is -0.');
+    await expect(explanation).toContainText('call OI is 350 BTC and put OI is 2,000 BTC');
     await expect(explanation).toContainText('180.0 BTC');
     await expect(explanation).toContainText('$49,950–$50,050');
     await expect(explanation).toContainText('$51,000');
@@ -486,6 +493,10 @@ test('major walls combine puts and calls with venue volume and preserve the orig
     await panel.getByRole('button',{name:'put 50000 Bounced'}).click();
     await expect(panel).toContainText('7 of 7 ordinary trades');
     await expect(panel).toContainText('Gross DEX');
+    await expect(put.locator('.mw-delta')).toBeVisible();
+    await expect(put.locator('.mw-mini')).toContainText('Call OI 350');
+    await expect(put.locator('.mw-mini')).toContainText('Put OI 2,000');
+    await expect(panel.locator('.mw-expiries')).toContainText(new Date(+expiry).toISOString().slice(0,10));
     expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
     await page.locator('.wall-legacy>summary').click();
     await expect(page.getByRole('table',{name:'Call wall strength'})).toBeVisible();

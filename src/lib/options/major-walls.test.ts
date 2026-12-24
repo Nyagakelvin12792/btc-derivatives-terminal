@@ -2,7 +2,8 @@ import { it, expect } from 'vitest';
 import type { DeribitOptionTrade } from '../deribit/client.server';
 import type { Lab } from './options-lab';
 import { rankOptionSnapshot, observedCallTests } from './call-walls';
-import { wallFlows, wallRead, sampleFrames, exposureFrame, compareFrame, panelBias, positioning, type Side } from './major-walls';
+import { calculateBlack76Greeks } from '../quant/engine';
+import { strikeMetrics, formatDelta, formatOI, wallFlows, wallRead, sampleFrames, exposureFrame, compareFrame, panelBias, positioning, type Side } from './major-walls';
 
 const end=Date.UTC(2026,11,23,14), expiry='25DEC26', exp=new Set([expiry]);
 const print:DeribitOptionTrade={tradeId:'1',optionType:'call',direction:'buy',premiumUsd:1000,priceBtc:.02,
@@ -90,4 +91,50 @@ it('does not mix put history into call history',()=>{
         timestampMs:end,wallStrike:50000,movePct:2} as const;
     expect(observedCallTests([e],end,'put').get(50000)).toEqual({held:1,tests:1});
     expect(observedCallTests([e],end).size).toBe(0);
+});
+
+it('weights Black-76 deltas by OI within side and strike and keeps expiry details in UTC order',()=>{
+    const expiry1=Date.UTC(2026,11,25,8), expiry2=Date.UTC(2027,0,8,8);
+    const factors=[
+        [50000,0,expiry2,30,.6,1.04,16/365],
+        [50000,1,expiry1,17,.5,1,2/365],
+        [50000,0,expiry1,10,.5,1,2/365],
+        [51000,1,expiry1,55,.5,1,2/365],
+    ];
+    const lab={spot:50000,factors,asOf:end} as Lab;
+    const f=exposureFrame(lab,rankOptionSnapshot(lab,'ALL')!,'ALL');
+    const {call,put}=strikeMetrics(f,[],50000);
+    const d1=calculateBlack76Greeks(50000,50000,2/365,.5,0,'call').delta;
+    const d2=calculateBlack76Greeks(52000,50000,16/365,.6,0,'call').delta;
+    expect(call.level?.optionDelta).toBeCloseTo(.25*d1+.75*d2,10);
+    expect(call.level?.expiries.map(x=>x.expiry)).toEqual([expiry1,expiry2]);
+    expect(call.level?.oi).toBe(40);
+    expect(put.level?.optionDelta).toBeCloseTo(d1-1,10);
+    expect(put.level?.oi).toBe(17);
+    expect(strikeMetrics(f,[],51000).call.level).toBeUndefined();
+    expect(put.change).toBeNull();
+});
+it('compares delta in signed units and each side of OI in percent',()=>{
+    const old=snapshot(0),latest=snapshot(15,'ALL',12);
+    old.levels['put/50000'].optionDelta=-.41;
+    latest.levels['put/50000'].optionDelta=-.47;
+    const pair=strikeMetrics(latest,[old],50000);
+    expect(pair.put.change?.optionDelta).toBeCloseTo(-.06);
+    expect(pair.call.change?.optionDelta).toBeCloseTo(0);
+    expect(pair.call.change?.oi).toBeCloseTo(20);
+    expect(pair.put.change?.oi).toBe(0);
+    latest.levels['put/50000'].contracts='roll';
+    const rolled=strikeMetrics(latest,[old],50000);
+    expect(rolled.put.change).toBeNull();
+    expect(rolled.call.change?.oi).toBeCloseTo(20);
+});
+it('distinguishes zero OI from missing OI, suppresses undefined weights and formats signed decimals',()=>{
+    const first=snapshot(0,'ALL',0),later=snapshot(15);
+    const c=first.levels['call/50000'];
+    expect(c.oi).toBe(0);
+    expect(c.optionDelta).toBeNull();
+    expect(compareFrame(later,[first],'call/50000')?.optionDelta).toBeNull();
+    expect(compareFrame(later,[first],'call/50000')?.oi).toBeNull();
+    expect([formatOI(0),formatOI(undefined),formatOI(12.4)]).toEqual(['0','—','12.4']);
+    expect([.325,-.473,0,null,-.000001].map(formatDelta)).toEqual(['+0.325','-0.473','0.000','—','0.000']);
 });

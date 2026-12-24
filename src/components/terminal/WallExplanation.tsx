@@ -1,12 +1,13 @@
 import { useId, useRef } from 'react';
 import { Activity, ChartNoAxesColumn, MessageSquareText, ScanLine, X } from 'lucide-react';
 import type { MarketVenue } from '../../lib/binance/types';
-import { panelBias, positioning, type Changes, type Side, type Tape, type WallFlow, type wallRead } from '../../lib/options/major-walls';
+import { formatDelta, formatOI, type strikeMetrics, panelBias, positioning, type Changes, type Side, type Tape, type WallFlow, type wallRead } from '../../lib/options/major-walls';
 
 type Row = {
     side: Side;
     strike: number;
     change: Changes;
+    pair: ReturnType<typeof strikeMetrics>;
     flow: WallFlow | null | undefined;
     read: ReturnType<typeof wallRead>;
 };
@@ -31,13 +32,23 @@ function describe(r: Row, tape: Tape) {
 
 function structure(r: Row) {
     const c = r.change;
+    const side = r.pair[r.side].level;
+    const delta = side?.optionDelta == null ? '' :
+        (side.expiries.length > 1 ? 'OI-weighted ' : '') + r.side + ' delta is ' + formatDelta(side.optionDelta) +
+        (c?.optionDelta == null ? '' : ' (' + formatDelta(c.optionDelta) + ' over 15 min)') + '. ';
+    const oiText = (kind: Side) => {
+        const {level, change} = r.pair[kind];
+        if (!level) return kind + ' OI is unavailable';
+        return kind + ' OI is ' + formatOI(level.oi) + ' BTC' + (change?.oi == null ? '' : ' (' + pct(change.oi) + ')');
+    };
+    const detail = 'At ' + price(r.strike) + ', ' + oiText('call') + ' and ' + oiText('put') + '. ' +
+        delta.charAt(0).toUpperCase() + delta.slice(1);
     if (!c || c.oi == null || c.dex == null || c.gex == null)
-        return 'A comparable 15-minute snapshot is missing. Positioning cannot be assessed yet.';
+        return detail + 'A comparable 15-minute snapshot is missing. Positioning cannot be assessed yet.';
     const context = positioning(c);
     const lead = context === 'Building' ? 'Exposure is building' : context === 'Unwinding' ? 'Exposure is unwinding' :
         context === 'Diverging' ? 'Positioning is split' : 'Open interest is flat';
-    return lead + ' at ' + price(r.strike) + ' (' + r.side + '). OI ' + pct(c.oi) +
-        ', gross DEX ' + pct(c.dex) + ' and gross GEX ' + pct(c.gex) + '.';
+    return detail + lead + ' on the ' + r.side + ' side. Gross DEX ' + pct(c.dex) + ' and gross GEX ' + pct(c.gex) + '.';
 }
 
 export function WallExplanation({summary, rows, tape, venue, end}: {
