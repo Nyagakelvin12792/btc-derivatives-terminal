@@ -1,5 +1,16 @@
 >>> COMPLETED BY: Codex
 >>> STATUS: COMPLETE
+>>> BRANCH: agent/wall-validation
+>>> COMMIT: e12a794d2273c6df8de6815209d5923ec4829f72
+>>> TESTS: 990 Vitest tests across 172 files, production build with TypeScript, and three Chromium tests passed.
+>>> NEXT AGENT: Architect
+>>> ACTION REQUIRED: Review live coverage and prospective outcomes before considering changes to the directional rule. No promotion or execution is enabled.
+>>> TARGET: docs/ai-coordination/WALL-VALIDATION.md, Major Walls and Net Drift
+
+Reviewed the wall-specific integration against main. Retained footprint workspaces, chart studies and paper-only locks. The browser test exercises a pending put touch across reloads, a subsequent two-close hold and deduplication. Missing observations are excluded from modeling. Local IndexedDB collection is session-dependent. Net Drift carries the last observed balance only for display across unknown intervals. All predictive and paper-return estimates remain unvalidated until live data accumulates.
+
+>>> COMPLETED BY: Codex
+>>> STATUS: COMPLETE
 >>> BRANCH: agent/codex-drift-interaction
 >>> COMMIT: 9550428
 >>> TESTS: 618 passed, production build passed. Chromium verified both cursor directions and intrabar price guide placement.
