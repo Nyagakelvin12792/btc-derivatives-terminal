@@ -1,6 +1,17 @@
 >>> COMPLETED BY: Codex
 >>> STATUS: BLOCKED
 >>> BRANCH: agent/codex-cloud-walls
+>>> COMMIT: 2547fab7189fce15ba092c894c242b8b3f31586f
+>>> TESTS: 998 Vitest, 6 desktop/mobile Chromium cases, production build, focused ESLint and PGlite migration with simulated HTTP passed.
+>>> NEXT AGENT: Architect
+>>> ACTION REQUIRED: Resolve Vercel DEPLOYMENT_DISABLED and connect Supabase before activating and verifying independent minute writes.
+>>> TARGET: PR #37, docs/ai-coordination/WALL-VALIDATION.md
+
+Cloud validation uses the nearest active expiry within 24 hours. The default 60-minute view shows repeated in-band absorption diagnostics alongside initial touches. The 15-minute forecast remains the primary comparison. No automatic promotion or execution.
+
+>>> COMPLETED BY: Codex
+>>> STATUS: BLOCKED
+>>> BRANCH: agent/codex-cloud-walls
 >>> COMMIT: fd9b309d1f5be3ef3e1ca49109ef1ef17601e93b
 >>> TESTS: Production build, 995 Vitest tests, 6 desktop/mobile Chromium cases and targeted ESLint passed. PGlite migration and ticket lifecycle passed with outbound HTTP stubbed.
 >>> NEXT AGENT: Architect
