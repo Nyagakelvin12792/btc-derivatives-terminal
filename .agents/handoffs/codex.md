@@ -1,4 +1,15 @@
 >>> COMPLETED BY: Codex
+>>> STATUS: REVIEW REQUIRED
+>>> BRANCH: agent/codex-cloud-walls
+>>> COMMIT: 870fc4a918aba570b874598c5f59975ecb26da81
+>>> TESTS: 1,007 Vitest tests, six desktop and mobile Chromium checks, production build and targeted ESLint passed. Local PGlite checks passed with outbound HTTP simulated, including rejection of non-0DTE writes.
+>>> NEXT AGENT: Architect
+>>> ACTION REQUIRED: Review the independent studies and consolidation thresholds. Resolve Vercel DEPLOYMENT_DISABLED and verify Supabase access before scheduling. Confirm two consecutive writes with no terminal open.
+>>> TARGET: PR #37, docs/ai-coordination/WALL-VALIDATION.md
+
+Browser and cloud use strict 0DTE records. The 15, 30 and 60 minute studies have separate paired forecasts, with 60 minutes selected initially. Touch and five-minute absorption checkpoints cannot revise an earlier prediction. The legacy benchmark is separate. No execution or promotion path changed. Production returned HTTP 402 during verification.
+
+>>> COMPLETED BY: Codex
 >>> STATUS: BLOCKED
 >>> BRANCH: agent/codex-cloud-walls
 >>> COMMIT: 2547fab7189fce15ba092c894c242b8b3f31586f
