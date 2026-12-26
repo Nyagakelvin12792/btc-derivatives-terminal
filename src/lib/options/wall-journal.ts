@@ -49,7 +49,7 @@ export async function journal(key: string, tick?: Tick) {
                     book.trained = today;
                 }
                 const forecasts = freeze(rows, at, chainAt, book.fit ?? null);
-                advance(book, bars, end, forecasts, at, trades, venue);
+                advance(book, bars, end, forecasts, at, trades, venue, rows);
                 books.put(book, key);
                 if (rows.length) {
                     minutes.put({ at, chainAt, rows, bar: bars.find((b) => b.closeTime === end - 1) }, [key, end]);

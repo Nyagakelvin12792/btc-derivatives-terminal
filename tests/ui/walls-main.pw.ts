@@ -256,13 +256,20 @@ test('cloud report survives an empty browser and separates delayed samples from 
     await page.routeWebSocket('wss://**/*', socket => socket.close());
     await page.route('**/api/**', route => route.fulfill({ json: {} }));
     await page.route('**/api/cron/wall-validation', route => route.fulfill({
-        json: { last, started: last - 9 * 60000, minutes: 10, flows: 8, missed: 3, events: [], total: 0, fit: null },
+        json: { scope: '0D', last, started: last - 9 * 60000, minutes: 10, flows: 8, missed: 3, events: [], total: 0, fit: null },
     }));
     await page.goto('/');
     await page.getByRole('button', { name: 'Major Walls', exact: true }).click();
     await page.getByRole('button', { name: 'Validation', exact: true }).click();
     const report = page.locator('.wm-panel');
     await report.getByRole('button', {name: 'Cloud', exact: true}).click();
+    await expect(report).toContainText('0DTE · BTC perpetual · 2 calls + 2 puts');
+    await expect(report.getByLabel('Nearest expiry')).toHaveCount(0);
+    await expect(report.getByLabel('Outcome horizon')).toHaveValue('2');
+    for (const [index, horizon] of [15, 30, 60].entries()) {
+        await report.getByLabel('Outcome horizon').selectOption(String(index));
+        await expect(report).toContainText('Repeat absorption · ' + horizon + 'm');
+    }
     await expect(report).toContainText('Delayed');
     await expect(report).toContainText('10 samples · 8 verified flow windows · 3 missed minutes');
     await expect(report).toContainText('Server observations');

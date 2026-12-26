@@ -29,8 +29,10 @@ it('serves only committed reports and rejects invalid page boundaries', async ()
     expect((await GET(new Request(url + '?before=bad'))).status).toBe(400);
     rpc.mockResolvedValueOnce({ last: null, events: [] });
     expect((await GET(new Request(url))).status).toBe(503);
-    rpc.mockResolvedValueOnce({ last: 123, events: [] });
-    expect(await (await GET(new Request(url))).json()).toEqual({last: 123, events: []});
+    rpc.mockResolvedValueOnce({ scope: 'ALL', last: 123, events: [] });
+    expect((await GET(new Request(url))).status).toBe(503);
+    rpc.mockResolvedValueOnce({ scope: '0D', last: 123, events: [] });
+    expect(await (await GET(new Request(url))).json()).toEqual({scope: '0D', last: 123, events: []});
 });
 
 it('writes the closed minute once, skips unrelated aggressor prints and fails closed on demo data', async () => {
@@ -48,7 +50,12 @@ it('writes the closed minute once, skips unrelated aggressor prints and fails cl
             high: 49910, low: 49890, close: 49900, delta: 4, volume: 10,
         })),
     };
-    chain.mockResolvedValue({ spotPrice: 49900, options });
+    const next = normalizeDeribitOptions(normalizeBookSummaryPayload({
+        result: ['C', 'P'].map(side => ({
+            instrument_name: 'BTC-26DEC26-50000-' + side, mark_iv: 55, open_interest: 50000, volume: 5,
+        })),
+    }), new Date());
+    chain.mockResolvedValue({ spotPrice: 49900, options: [...next, ...options] });
     bars.mockResolvedValue(page);
     tape.mockResolvedValue({ verified: true, coveredFromMs: slot - 900000, trades: [] });
     rpc.mockResolvedValueOnce({slot, state: {}, history: [], events: []}).mockResolvedValueOnce(true);
@@ -58,8 +65,15 @@ it('writes the closed minute once, skips unrelated aggressor prints and fails cl
     expect(rpc.mock.calls[1][1].payload).toMatchObject({
         flow: true, observation: {cvd: 60, close: 49900}, state: {last: slot}, events: [],
     });
+    const saved = rpc.mock.calls[1][1].payload;
+    expect(saved.frame.scope).toBe('0D');
+    expect(saved.frame.levels['call/50000'].oi).toBe(100);
+    expect(saved.observation.expiry).toBe(Date.UTC(2026, 11, 25, 8));
+    chain.mockResolvedValueOnce({spotPrice: 49900, options: next});
+    rpc.mockResolvedValueOnce({slot, state: {}, history: [], events: []});
+    expect((await post()).status).toBe(503);
     bars.mockResolvedValue({...page, dataMode: 'DEMO'});
     rpc.mockResolvedValueOnce({slot, state: {}, history: [], events: []});
     expect((await post()).status).toBe(503);
-    expect(rpc).toHaveBeenCalledTimes(3);
+    expect(rpc).toHaveBeenCalledTimes(4);
 });

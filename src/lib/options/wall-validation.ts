@@ -32,6 +32,8 @@ export type Forecast = Wall & {
 export type Interaction = Forecast & {
     touchDelta: number | null;
     absorptionProxy: boolean | null;
+    // Offsets from the touch. null means there was no verified in-band tape.
+    retests?: { offset: number; absorption: boolean | null }[];
     outcomes: Outcome[];
     swept: boolean;
     reclaim: boolean;
@@ -42,7 +44,8 @@ export type Interaction = Forecast & {
     entry?: number;
     exits?: number[];
 };
-export type Book = { queue: Forecast[]; events: Interaction[]; last: number; blocked: Record<string, number> };
+type Monitored = Pick<Wall, 'side' | 'strike' | 'expiry'>;
+export type Book = { monitored?: Monitored[]; queue: Forecast[]; events: Interaction[]; last: number; blocked: Record<string, number> };
 export const emptyBook = (): Book => ({ queue: [], events: [], last: 0, blocked: {} });
 const approach = (side: Side, k: number, price: number) => ((side === 'call' ? 1 : -1) * (k - price)) / k;
 const touches = (bar: Bar, k: number) => bar.high >= k * 0.999 && bar.low <= k * 1.001;
@@ -197,7 +200,35 @@ export function freeze(rows: Wall[], captured: number, chainAt: number, fit: Fit
         });
 }
 
-function follow(e: Interaction, bars: Map<number, Bar>, end: number) {
+export function activeRetest(
+    event: Interaction, prior: Pick<Book, 'monitored'> & Partial<Pick<Book, 'last'>>,
+    end: number, bar: Bar | undefined,
+) {
+    const start = end - minute;
+    return !!bar && bar.time * 1000 === start && prior.last === start &&
+        event.forMinute < start && start <= event.forMinute + 60 * minute &&
+        event.checked < 60 && end <= event.expiry && touches(bar, event.strike) &&
+        !!prior.monitored?.some(w => w.expiry === event.expiry && w.side === event.side && w.strike === event.strike);
+}
+
+function absorption(wall: Monitored, bar: Bar, trades: readonly ClassifiedTradeV1[], venue: MarketVenue) {
+    const v = localVolume(trades, venue, bar.time * 1000, wall.strike);
+    const dir = wall.side === 'call' ? 1 : -1;
+    return {
+        touchDelta: v?.delta ?? null,
+        absorptionProxy: v ? dir * v.delta >= 0.2 * v.total && dir * (bar.close - wall.strike) <= 0 : null,
+    };
+}
+
+export function retestStats(events: Interaction[], horizon: number) {
+    const minutes = events.flatMap(e => (e.retests ?? []).filter(r => r.offset <= horizon));
+    return { possible: minutes.filter(r => r.absorption).length,
+        verified: minutes.filter(r => r.absorption != null).length,
+        unknown: minutes.filter(r => r.absorption == null).length };
+}
+
+function follow(e: Interaction, bars: Map<number, Bar>, end: number, prior: Book,
+    trades: readonly ClassifiedTradeV1[], venue: MarketVenue) {
     if (e.checked >= 60) return;
     for (let i = e.checked + 1; i <= 60 && e.forMinute + (i + 1) * minute <= end; i++) {
         const b = e.forMinute + (i + 1) * minute <= e.expiry ? bars.get(e.forMinute + i * minute) : undefined;
@@ -205,6 +236,11 @@ function follow(e: Interaction, bars: Map<number, Bar>, end: number) {
             e.outcomes = e.outcomes.map((o) => (o === 'Pending' ? 'Missing' : o));
             e.checked = 60;
             return;
+        }
+        // Diagnostics use only the latest closed minute with a known wall rank.
+        // They never change the forecast, its first outcome or the test count.
+        if (activeRetest(e, prior, end, b)) {
+            (e.retests ??= []).push({ offset: i, absorption: absorption(e, b, trades, venue).absorptionProxy });
         }
         // Cost sensitivity only. No orders. First post-touch open must still
         // be in the wall zone. Use a fixed exit even on unresolved forecasts.
@@ -286,6 +322,7 @@ export function advance(
     now: number,
     trades: readonly ClassifiedTradeV1[] = [],
     venue: MarketVenue = 'BINANCE_PERP',
+    monitored: readonly Monitored[] = [],
 ) {
     if (end > now || end % minute || end < book.last) return;
     const bars = new Map<number, Bar>();
@@ -338,12 +375,9 @@ export function advance(
         const dir = f.side === 'call' ? 1 : -1;
         const swept = dir > 0 ? b.high > k * 1.001 : b.low < k * 0.999;
         // Touch-candle taker imbalance against a failed advance. A proxy only.
-        const local = localVolume(trades, venue, t, k);
-        const absorptionProxy = local ? dir * local.delta >= 0.2 * local.total && dir * (b.close - k) <= 0 : null;
         book.events.push({
             ...f,
-            touchDelta: local?.delta ?? null,
-            absorptionProxy,
+            ...absorption(f, b, trades, venue),
             outcomes: ['Pending', 'Pending', 'Pending'],
             swept,
             reclaim: false,
@@ -353,7 +387,8 @@ export function advance(
         });
         book.blocked[k] = t;
     }
-    for (const e of book.events) follow(e, bars, end);
+    for (const e of book.events) follow(e, bars, end, book, trades, venue);
+    book.monitored = monitored.map(({ side, strike, expiry }) => ({ side, strike, expiry }));
     book.events = book.events.slice(-5000);
     book.queue = book.queue.filter((f) => f.forMinute >= end);
     if (end === Math.floor(now / minute) * minute) {
@@ -441,7 +476,7 @@ function bootstrap(days: { total: number; gain: number }[]) {
 
 // Screen the combined model against A before manual review. Sparse or
 // conflicting subgroups stay inconclusive. No model can promote itself.
-export function review(events: Interaction[], stats: ReturnType<typeof report>) {
+export function review(events: Interaction[], stats: ReturnType<typeof report>, zeroDte = false) {
     const a = stats.stats[0],
         d = stats.stats[3];
     if (stats.paired < 500) return 'Collecting · ' + stats.paired + ' / 500 paired tests';
@@ -455,7 +490,7 @@ export function review(events: Interaction[], stats: ReturnType<typeof report>) 
         for (const key of [
             e.side,
             e.volatility >= 0.005 ? 'high' : 'low',
-            e.expiry - e.forMinute <= 86400000 ? 'short' : 'long',
+            ...(zeroDte ? [] : [e.expiry - e.forMinute <= 86400000 ? 'short' : 'long']),
         ]) {
             const row = groups.get(key) ?? { n: 0, gain: 0 };
             row.n++;
@@ -463,7 +498,7 @@ export function review(events: Interaction[], stats: ReturnType<typeof report>) 
             groups.set(key, row);
         }
     }
-    if (groups.size < 6 || [...groups.values()].some((g) => g.n < 30 || g.gain <= 0))
+    if (groups.size < (zeroDte ? 4 : 6) || [...groups.values()].some((g) => g.n < 30 || g.gain <= 0))
         return 'Keep current bias · incomplete or inconsistent subgroups';
     return 'Ready for manual review · scoring remains unchanged';
 }

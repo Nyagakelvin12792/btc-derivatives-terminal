@@ -7,6 +7,8 @@ import {
     freeze,
     localVolume,
     report,
+    retestStats,
+    review,
     train,
     snapshot,
     type Interaction,
@@ -187,4 +189,47 @@ it('counts paper returns only for a fill inside the touched wall, including cost
     expect(stats.stats[0].meanBps).toBeCloseTo(6);
     expect(stats.stats[3].meanBps).toBeCloseTo(-34);
     expect(report([{ ...e, entry: undefined }]).paper).toBe(0);
+});
+
+it('checks repeat absorption through minute 60 only at the monitored side, strike and expiry', () => {
+    const b = book();
+    advance(b, touched, t + minute, [], t + minute, [], 'BINANCE_PERP', [call]);
+    const monitored = [call];
+    for (let i = 1; i <= 61; i++) {
+        const at = t + i * minute;
+        const next = i === 16 ? [put] : i === 17 ? [{ ...call, expiry: call.expiry + day }] : monitored;
+        const prints = [-5, 100, 60001].map((offset, id) => ({
+            tradeTime: at + offset, price: k, quantityBtc: 1, aggressor: 'BUY',
+            aggregateTradeId: id, venue: 'BINANCE_PERP',
+        }) as Trade);
+        const candle = [15, 17, 18, 30, 59, 60, 61].includes(i) ? bar(i, k) : bar(i, k - 100);
+        advance(b, [bar(i - 1), candle], at + minute, [], at + minute,
+            i === 59 ? [] : prints, 'BINANCE_PERP', next);
+    }
+    expect(b.events).toHaveLength(1);
+    expect(b.events[0].outcomes).toEqual(['Hold','Hold','Hold']);
+    expect(b.events[0].retests?.map(x => x.offset)).toEqual([15, 30, 59, 60]);
+    expect(retestStats(b.events, 15)).toEqual({ possible: 1, verified: 1, unknown: 0 });
+    expect(retestStats(b.events, 30)).toEqual({ possible: 2, verified: 2, unknown: 0 });
+    expect(retestStats(b.events, 60)).toEqual({ possible: 3, verified: 3, unknown: 1 });
+});
+
+it('stops at expiry and leaves an unfinished long window missing', () => {
+    const soon = { ...call, expiry: t + 21 * minute };
+    const bars = Array.from({ length: 22 }, (_, i) => bar(i + 1, k));
+    expect(score(book(soon), [...touched, ...bars])[0].outcomes).toEqual(['Unresolved', 'Missing', 'Missing']);
+});
+
+it('reviews a 0DTE cohort without requiring a second maturity', () => {
+    const example = score()[0];
+    const events = Array.from({length: 500}, (_, i): Interaction => ({
+        ...example, side: i % 2 ? 'call' : 'put', volatility: i % 4 < 2 ? 0.006 : 0.003,
+        baseline: -1, outcomes: ['Hold','Hold','Hold'], probabilities: [.4,.4,.4,.8,.4],
+        forMinute: t - i * day, expiry: t - i * day + 60 * minute,
+    }));
+    const stats = report(events);
+    stats.stats[3].meanBps = 2;
+    expect(review(events, stats, true)).toMatch(/Ready for manual review/);
+    expect(review(events, stats)).toMatch(/subgroups/);
+    expect(review(events.map(e => ({...e, side: 'call'})), stats, true)).toMatch(/subgroups/);
 });

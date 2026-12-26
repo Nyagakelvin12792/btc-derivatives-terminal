@@ -1,6 +1,7 @@
 import { fetchBinanceHistoricalAggTrades, fetchBinanceHistoryPage } from '../../../../lib/binance/client.server';
 import { fetchDeribitOptionChain, fetchDeribitOptionTradeHistory } from '../../../../lib/deribit/client.server';
-import { collectMinute, type Claim, type CloudReport } from '../../../../lib/options/cloud-walls';
+import { cloudDte, collectMinute, type Claim, type CloudReport } from '../../../../lib/options/cloud-walls';
+import { activeRetest } from '../../../../lib/options/wall-validation';
 import { wallFlows } from '../../../../lib/options/major-walls';
 import { optionsLab } from '../../../../lib/options/options-lab';
 import { minute } from '../../../../lib/options/wall-confluence';
@@ -14,7 +15,7 @@ export async function GET(request: Request) {
     if (before !== null && !/^\d{13}$/.test(before)) return new Response(null, { status: 400 });
     try {
         const report = await wallRpc<CloudReport>('wall_report_v1', { before_ms: before ? Number(before) : null });
-        if (report?.last && Array.isArray(report.events)) {
+        if (report?.scope === cloudDte && report.last && Array.isArray(report.events)) {
             return Response.json(report, { headers: { 'Cache-Control': 'public, max-age=10, s-maxage=30' } });
         }
     } catch { /* Never substitute local or synthetic observations. */ }
@@ -40,7 +41,11 @@ export async function POST(request: Request) {
         ]);
         if (page.dataMode !== 'LIVE' || page.source !== 'BINANCE_PERP' ||
             page.interval !== '1m' || page.symbol !== 'BTCUSDT') throw Error('Unexpected venue');
-        const lab = optionsLab(chain.options.map(o => calculateContractExposure(o, chain.spotPrice)), chain.spotPrice, +now);
+        // The chart can fall back to a later expiry. The research sample must never widen.
+        const front = Math.min(...chain.options.map(o => +o.expiryDate).filter(t => t > +now && t <= +now + 86400000));
+        if (!Number.isFinite(front)) throw Error('No 0DTE contracts');
+        const options = chain.options.filter(o => +o.expiryDate === front);
+        const lab = optionsLab(options.map(o => calculateContractExposure(o, chain.spotPrice)), chain.spotPrice, +now);
         const expiries = new Set(lab.terms.map(t => t.expiry.toUpperCase()));
         const flows = history?.verified && !history.conflicts && !history.rejected &&
             history.coveredFromMs != null && history.coveredFromMs <= start
@@ -51,9 +56,12 @@ export async function POST(request: Request) {
         const touches = (state.queue ?? []).filter(f => f.forMinute + minute <= slot && page.candles.some(
             b => b.time * 1000 === f.forMinute && b.high >= f.strike * .999 && b.low <= f.strike * 1.001,
         ));
-        const trades = touches.length ? await fetchBinanceHistoricalAggTrades({
-            startTime: Math.min(...touches.map(f => f.forMinute)) - 3000,
-            endTime: Math.max(...touches.map(f => f.forMinute)) + minute + 3000,
+        const minutes = touches.map(f => f.forMinute);
+        const latest = page.candles.find(b => b.time * 1000 === slot - minute);
+        if (claim.events.some(e => activeRetest(e, state, slot, latest))) minutes.push(slot - minute);
+        const trades = minutes.length ? await fetchBinanceHistoricalAggTrades({
+            startTime: Math.min(...minutes) - 3000,
+            endTime: Math.max(...minutes) + minute + 3000,
             venue: 'BINANCE_PERP', maxChunks: 4,
         }).catch(() => []) : [];
         const payload = collectMinute(claim, lab, page.candles, flows, trades, Date.now());

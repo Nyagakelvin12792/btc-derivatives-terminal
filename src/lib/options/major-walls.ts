@@ -4,6 +4,12 @@ import { parseDeribitExpiryToUtcMs } from './net-drift';
 import type { Lab, IndependentRankingsResult } from './options-lab';
 import { minute, type closedMinutes } from './wall-confluence';
 
+export function isZeroDteLab(lab: Lab, at: number) {
+    const expiry = lab.factors[0]?.[2];
+    return Number.isFinite(expiry) && expiry > at && expiry <= at + 86400000 &&
+        lab.factors.every(f => f[2] === expiry);
+}
+
 export type Side = 'call' | 'put';
 export type Tape = ReturnType<typeof closedMinutes>;
 export type WallFlow = {

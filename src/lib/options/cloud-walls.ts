@@ -1,12 +1,13 @@
 import type { BinanceMarketBar } from '../binance/types';
 import type { ClassifiedTradeV1 } from '../orderflow/contracts';
 import { rankOptionSnapshot } from './call-walls';
-import { exposureFrame, type Frame, type WallFlow } from './major-walls';
+import { exposureFrame, isZeroDteLab, type Frame, type WallFlow } from './major-walls';
 import type { Lab } from './options-lab';
 import { closedMinutes, minute } from './wall-confluence';
 import { advance, emptyBook, freeze, snapshot, train, type Book, type Fit } from './wall-validation';
 
-type State = Omit<Book, 'events'> & { trained: number; fit: Fit; chainAt: number };
+export const cloudDte = '0D' as const;
+type State = Omit<Book, 'events'> & { scope: typeof cloudDte; trained: number; fit: Fit; chainAt: number };
 export type Claim = {
     slot: number;
     state: Partial<State>;
@@ -14,6 +15,7 @@ export type Claim = {
     events: Book['events'];
 };
 export type CloudReport = Pick<State, 'fit' | 'last'> & {
+    scope: typeof cloudDte;
     started: number;
     missed: number;
     total: number;
@@ -29,10 +31,14 @@ export function collectMinute(
     const { slot, state, events } = claim;
     if (slot % minute || captured < slot || captured >= slot + minute || (state.last ?? 0) >= slot ||
         !Number.isFinite(lab.asOf) || lab.asOf < slot || lab.asOf > captured) throw Error('Stale observation');
+    const expiry = lab.factors[0]?.[2];
+    if (!isZeroDteLab(lab, captured) || (state.last && state.scope !== cloudDte)) {
+        throw Error('Expected one live 0DTE expiry');
+    }
     const tape = closedMinutes(bars, slot);
-    const rankings = rankOptionSnapshot(lab, 'ALL');
+    const rankings = rankOptionSnapshot(lab, cloudDte);
     if (!tape || !rankings) throw Error('Missing closed bars or rankings');
-    const frame = exposureFrame(lab, rankings, 'ALL');
+    const frame = exposureFrame(lab, rankings, cloudDte);
     const elapsed = frame.at - (state.chainAt ?? 0);
     const session = (t: number) => Math.floor((t - 28800000) / 86400000);
     const history = state.last === slot - minute && elapsed >= 30000 && elapsed <= 90000 &&
@@ -45,7 +51,7 @@ export function collectMinute(
     const fit = state.trained === trained ? state.fit ?? null : train(events, captured);
     const pending = events.filter(e => e.checked < 60);
     const book: Book = { ...emptyBook(), ...state, events: pending };
-    advance(book, bars, slot, freeze(rows, captured, frame.at, fit), captured, trades);
+    advance(book, bars, slot, freeze(rows, captured, frame.at, fit), captured, trades, 'BINANCE_PERP', rows);
     const { last, queue, blocked } = book;
     // Keep both sides of monitored strikes for exact 5/15m comparisons.
     // New ranks without a matching historical frame warm up from scratch.
@@ -57,10 +63,10 @@ export function collectMinute(
         }
     }
     return {
-        state: { last, queue, blocked, trained, fit, chainAt: frame.at },
+        state: { scope: cloudDte, monitored: book.monitored, last, queue, blocked, trained, fit, chainAt: frame.at },
         frame: { ...frame, levels }, events: book.events, flow: flows !== null,
         observation: {
-            captured, cvd: tape.delta, close: tape.close, spot: lab.spot,
+            captured, expiry, cvd: tape.delta, close: tape.close, spot: lab.spot,
             walls: rows.map(({ side, strike, strength, flow, baseline }) => ({ side, strike, strength, flow, baseline })),
         },
     };

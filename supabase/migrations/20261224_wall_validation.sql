@@ -56,6 +56,8 @@ declare w wall_private.worker;
 begin
     select * into w from wall_private.worker where ticket=token and claimed for update;
     if not found or w.slot<>floor(extract(epoch from clock_timestamp())/60)::bigint*60000
+        or payload#>>'{state,scope}' is distinct from '0D'
+        or payload#>>'{frame,scope}' is distinct from '0D'
         or (payload#>>'{state,last}')::bigint is distinct from w.slot then return false; end if;
     insert into wall_private.samples values(w.slot, payload->'frame', (payload->>'flow')::boolean, payload->'observation');
     insert into wall_private.tests
@@ -83,7 +85,7 @@ language sql stable security definer set search_path = '' as $$
             count(*) filter (where slot<current_slot) as completed
         from wall_private.samples, boundary where slot>current_slot-86400000
     )
-    select jsonb_build_object('last',(state->>'last')::bigint,'fit',state->'fit',
+    select jsonb_build_object('scope',state->>'scope','last',(state->>'last')::bigint,'fit',state->'fit',
         'started',started,'minutes',minutes,'flows',flows,
         'missed',greatest(0,least(1439,(current_slot-started)/60000)-completed),
         'total',(select count(*) from wall_private.tests),
