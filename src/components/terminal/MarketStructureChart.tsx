@@ -1,4 +1,5 @@
 'use client';
+import {useStableWalls} from './useStableWalls';
 import { syncCrosshair } from '../../lib/chart-coordination/sync-crosshair';
 import {matchesCandle} from '../../lib/orderflow/desk-metrics';
 import FlowResearch from './FlowResearch';
@@ -1481,12 +1482,22 @@ export default function MarketStructureChart({
                   ? rankings.put.netGex
                   : rankings.put.grossSideGex;
         return {
+            rawCalls: callRanking.ranked,
+            rawPuts: putRanking.ranked,
             calls: selectWallLevels(callRanking, optionsCallWallCount),
             puts: selectWallLevels(putRanking, optionsPutWallCount),
             metricTag:
                 optionsWallMetric === 'OI' ? 'OI' : optionsWallMetric === 'NET_GEX' ? 'NET' : 'GEX',
         };
     }, [data.lab, optionsCallWallCount, optionsPutWallCount, optionsWallMetric]);
+
+    // Only the line renderer receives stabilized ranks. AOI and validation stay raw.
+    const lineKey = useMemo(()=>[dteFilter,optionsWallMetric,optionsCallWallCount,optionsPutWallCount,
+        ...Array.from(new Set(data.lab?.factors.map(f=>f[2]))).sort()].join('/'),
+        [data.lab,dteFilter,optionsWallMetric,optionsCallWallCount,optionsPutWallCount]);
+    const liveLines=dataMode==='LIVE' && !optionsDegraded && !replayActive;
+    const shownCalls=useStableWalls(d2WallLevels?.rawCalls??[],d2WallLevels?.calls.length??0,lineKey,data.lab?.asOf??NaN,liveLines);
+    const shownPuts=useStableWalls(d2WallLevels?.rawPuts??[],d2WallLevels?.puts.length??0,lineKey,data.lab?.asOf??NaN,liveLines);
 
     const aoiLevels = useMemo(() => {
         if (optionsDegraded || hideChartTools || replayActive || !d2WallLevels || !data.lab ||
@@ -2344,7 +2355,7 @@ export default function MarketStructureChart({
         } else {
             if (chartLayers.walls) {
                 if (d2WallLevels) {
-                    d2WallLevels.calls.forEach((lvl) => {
+                    shownCalls.forEach((lvl) => {
                         const pctLabel =
                             lvl.concentrationPct != null ? ` ${Math.round(lvl.concentrationPct)}%` : '';
                         lines.push(
@@ -2358,7 +2369,7 @@ export default function MarketStructureChart({
                             }),
                         );
                     });
-                    d2WallLevels.puts.forEach((lvl) => {
+                    shownPuts.forEach((lvl) => {
                         const pctLabel =
                             lvl.concentrationPct != null ? ` ${Math.round(lvl.concentrationPct)}%` : '';
                         lines.push(
@@ -2373,7 +2384,7 @@ export default function MarketStructureChart({
                         );
                     });
                     if (optionsShowOriginalWall) {
-                        if (callWall > 0 && d2WallLevels.calls[0] && Math.abs(callWall - d2WallLevels.calls[0].strike) > 1) {
+                        if (callWall > 0 && shownCalls[0] && Math.abs(callWall - shownCalls[0].strike) > 1) {
                             lines.push(
                                 candles.createPriceLine({
                                     price: callWall,
@@ -2385,7 +2396,7 @@ export default function MarketStructureChart({
                                 }),
                             );
                         }
-                        if (putWall > 0 && d2WallLevels.puts[0] && Math.abs(putWall - d2WallLevels.puts[0].strike) > 1) {
+                        if (putWall > 0 && shownPuts[0] && Math.abs(putWall - shownPuts[0].strike) > 1) {
                             lines.push(
                                 candles.createPriceLine({
                                     price: putWall,
@@ -2416,7 +2427,7 @@ export default function MarketStructureChart({
         }
         priceLinesRef.current = lines;
         requestAnimationFrame(() => updateOverlayRef.current());
-    }, [callWall, chartLayers.gammaFlip, chartLayers.maxPain, chartLayers.secondaryWalls, chartLayers.walls, d2WallLevels, gammaFlip, hideChartTools, ivWallSnapshot, ivWallsOnlyMode, maxPain, optionsDegraded, optionsShowOriginalWall, putWall, secondaryLevels, showHistoricalIvWalls]);
+    }, [shownCalls, shownPuts, callWall, chartLayers.gammaFlip, chartLayers.maxPain, chartLayers.secondaryWalls, chartLayers.walls, d2WallLevels, gammaFlip, hideChartTools, ivWallSnapshot, ivWallsOnlyMode, maxPain, optionsDegraded, optionsShowOriginalWall, putWall, secondaryLevels, showHistoricalIvWalls]);
 
     useEffect(() => {
         const showAvwap = chartLayers.avwap && !ivWallsOnlyMode && !hideChartTools;

@@ -1,3 +1,5 @@
+import { rankSample } from './wall-motion';
+import { observeRanks } from './wall-validation';
 import { trainResearch, validResearchRow } from './wall-research';
 import type { BinanceMarketBar, BinanceDepthSnapshot } from '../binance/types';
 import type { ClassifiedTradeV1 } from '../orderflow/contracts';
@@ -81,6 +83,8 @@ export function collectMinute(
         research,
         events: pending,
     };
+    const rawRanks = rankSample(frame,expiry);
+    observeRanks(book,rows,rawRanks);
     advance(
         book,
         bars,
@@ -105,6 +109,7 @@ export function collectMinute(
     return {
         state: {
             scope: cloudDte,
+            ranks:book.ranks,
             monitored: book.monitored,
             last,
             queue,
@@ -119,6 +124,7 @@ export function collectMinute(
         events: book.events,
         flow: flows !== null,
         observation: {
+            rawRanks,
             captured,
             expiry,
             cvd: tape.delta,

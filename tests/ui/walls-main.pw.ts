@@ -135,6 +135,12 @@ test('major walls combine puts and calls with venue volume and validate only pro
     await sheet.getByLabel('Outcome horizon').selectOption('2');
     await sheet.getByLabel('Validation study').selectOption('absorption');
     await expect(sheet).toContainText('Matched frequency');
+    await sheet.getByLabel('Validation study').selectOption('persistence');
+    await expect(sheet).toContainText('Top-two presence');
+    await sheet.getByLabel('Validation study').selectOption('dominance');
+    await expect(sheet).toContainText('percentage lead');
+    await sheet.getByLabel('Validation study').selectOption('migration');
+    await expect(sheet).toContainText('OI-weighted average strikes');
     await sheet.getByLabel('Validation study').selectOption('range');
     await sheet.getByText('Consolidation calibration', {exact:false}).click();
     await expect(sheet.getByText('Forecast band')).toBeVisible();

@@ -1,3 +1,4 @@
+import type { Motion } from './wall-motion';
 // Matched, out-of-sample studies. No entry points for changing live bias or orders.
 import type { Forecast, Interaction } from './wall-validation';
 import { minute } from './wall-confluence';
@@ -10,6 +11,7 @@ export function expiryBand(row: Forecast) {
     return m < 30 ? 0 : m < 120 ? 1 : m < 360 ? 2 : m < 720 ? 3 : 4;
 }
 export type Signals = {
+    motion?: Motion;
     oiShare: number;
     gexShare: number;
     gexPercentile?: number;
@@ -38,6 +40,9 @@ export const studies = [
     ['position', 'G · Add delta + OI', 'F · Three flows', 'pre'],
     ['exposure', 'H · Add GEX + DEX', 'G · Positioning', 'pre'],
     ['ratio', 'I · Add flow / GEX', 'H · Exposures', 'pre'],
+    ['persistence', 'Wall persistence', 'A · Frequency', 'pre'],
+    ['dominance', 'Dominance gap', 'A · Frequency', 'pre'],
+    ['migration', 'Strike migration', 'A · Frequency', 'pre'],
     ['strength', 'Wall strength alone', 'A · Frequency', 'pre'],
     ['structure', 'Add wall strength', 'F · Three flows', 'pre'],
     ['context', 'Add pace + volume', 'F · Three flows', 'pre'],
@@ -107,6 +112,17 @@ export function features(row: Forecast, id: Study): Inputs | null {
             return pair([], base);
         case 'flow':
             return pair(base, delta);
+        case 'persistence':
+            return pair([], s.motion?.coverage === 30 ? [s.motion.hits / 30] : null);
+        case 'dominance':
+            return pair([], s.motion?.gap == null ? null : [Math.tanh(s.motion.gap)]);
+        case 'migration':
+            return pair(
+                [],
+                s.motion?.gexShift == null || s.motion.oiShift == null
+                    ? null
+                    : [Math.tanh((sign * s.motion.gexShift) / 500), Math.tanh((sign * s.motion.oiShift) / 500)],
+            );
         case 'strength':
             return pair([], strength);
         case 'range':
@@ -281,6 +297,8 @@ export function trainResearch(events: Interaction[], at: number): ResearchFit {
     }
     for (const [id] of studies) {
         const samples = prior.flatMap((e) => {
+            // Persistence looks back 30 minutes, twice the original window.
+            if (id === 'persistence' && e.forMinute + 91 * minute > day) return [];
             const x = features(e, id);
             return x ? [{ e, x }] : [];
         });

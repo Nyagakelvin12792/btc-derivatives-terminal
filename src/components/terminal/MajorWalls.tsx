@@ -28,7 +28,9 @@ const money = (n?: number | null, signed = false) =>
     n == null ? '—' : (signed && n > 0 ? '+' : '') + usd.format(n);
 const pct = (x?: number | null) => (x == null ? '—' : (x > 0 ? '+' : '') + x.toFixed(1) + '%');
 const tone = (n?: number | null) => (!n ? 'flat' : n > 0 ? 'up' : 'down');
+import { motion,motionText,type RankSample } from '../../lib/options/wall-motion';
 type Props = {
+    ranks?:RankSample[];
     lab: Lab;
     rankings: IndependentRankingsResult;
     drift: NetDriftSummaryV1 | null;
@@ -45,6 +47,7 @@ export function MajorWalls({
     lab,
     rankings,
     drift,
+    ranks,
     frame,
     history,
     now,
@@ -132,6 +135,7 @@ export function MajorWalls({
             </div>
             {rows.map(({ side, strike, id, level, read, flow, change, strength, held, pair }) => {
                 const expanded = open === id;
+                const movement=ranks && motion(ranks,side,strike);
                 return (
                     <div key={id} className="mw-row" data-focus={summary.focus.some((r) => r.id === id)}>
                         <button
@@ -194,6 +198,7 @@ export function MajorWalls({
                         {expanded && (
                             <div className="mw-details">
                                 <p>{read.reason}</p>
+                                {movement && <p>{motionText(movement)}</p>}
                                 <p>
                                     {side === 'call' ? 'Call' : 'Put'} option Δ {formatDelta(level?.optionDelta)} ·
                                     15m change {formatDelta(change?.optionDelta)} in delta units

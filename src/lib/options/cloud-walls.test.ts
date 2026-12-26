@@ -68,3 +68,15 @@ it('keeps the first 15 minutes of the final day out of flow tests while collecti
     expect(tick(15,undefined,false,true,86400000).flow).toBe(true);
     expect(()=>tick(0,undefined,false,true,86460000)).toThrow('0DTE');
 });
+
+it('carries unsmoothed minute ranks across worker restarts and freezes the pre-touch sample',()=>{
+    let prior:Claim|undefined;
+    for(let n=0;n<31;n++){
+        const result=tick(n,prior,true);
+        expect(result.observation.rawRanks?.call?.top[0].strike).toBe(50000);
+        expect(result.state.ranks).toHaveLength(Math.min(n+1,30));
+        if(n>=2)expect(result.events[0].signals?.motion).toMatchObject({coverage:1,hits:1,gap:null});
+        expect(result.state.queue.at(-1)?.signals?.motion?.coverage).toBe(Math.min(n+1,30));
+        prior=JSON.parse(JSON.stringify({...result,history:[result.frame]}));
+    }
+});

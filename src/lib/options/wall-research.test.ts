@@ -70,6 +70,7 @@ function visit(i: number, minutes = 480): Interaction {
         },
         signals: {
             cohort: 'Divergent',
+            motion: { coverage: 30, hits: 27, gap: 0.01, gexShift: 100, oiShift: 15, leader: k },
             oiShare: 0.2,
             gexShare: 0.3,
             ratio: 2,
@@ -251,4 +252,17 @@ it('only samples depth from a fresh, covered book on the correct side of a monit
     expect(wallDepth([{ ...e, side: 'put' }], snap, 'BINANCE_PERP', start, start + 3)).toEqual({});
     expect(wallDepth([e], snap, 'BINANCE_PERP', start + 3, start + 4)).toEqual({});
     expect(wallDepth([], snap, 'BINANCE_PERP', start, start + 3)).toEqual({});
+});
+
+it('keeps independent raw rank studies out of existing flow and strength features', () => {
+    const e = visit(0);
+    const original = features(e, 'strength'),
+        flow = features(e, 'flow');
+    expect(features(e, 'persistence')).toEqual([[], [0.9]]);
+    expect(features(e, 'dominance')).toEqual([[], [Math.tanh(0.01)]]);
+    expect(features(e, 'migration')).toEqual([[], [Math.tanh(0.2), Math.tanh(0.03)]]);
+    Object.assign(e.signals!.motion!, { coverage: 29, gap: null, oiShift: null });
+    for (const id of ['persistence', 'dominance', 'migration'] as const) expect(features(e, id)).toBeNull();
+    expect(features(e, 'strength')).toEqual(original);
+    expect(features(e, 'flow')).toEqual(flow);
 });

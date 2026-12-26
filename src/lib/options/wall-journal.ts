@@ -1,12 +1,14 @@
+import type { RankSample } from './wall-motion';
 import { trainResearch } from './wall-research';
 import type { BinanceMarketBar, MarketVenue } from '../binance/types';
 import type { ClassifiedTradeV1 } from '../orderflow/contracts';
-import { advance, emptyBook, freeze, train, type Book, type Fit, type Wall } from './wall-validation';
+import { observeRanks, advance, emptyBook, freeze, train, type Book, type Fit, type Wall } from './wall-validation';
 import { minute } from './wall-confluence';
 
 const day = 86400000;
 type Ledger = Book & { fit?: Fit; trained?: number };
 type Tick = {
+    rawRanks?:RankSample;
     at: number;
     end: number;
     chainAt: number;
@@ -61,11 +63,12 @@ export async function journal(key: string, tick?: Tick) {
                     book.research = trainResearch(book.events, at);
                     book.trained = today;
                 }
+                observeRanks(book,rows,tick.rawRanks);
                 const forecasts = freeze(rows, at, chainAt, book.fit ?? null, book.research);
                 advance(book, bars, end, forecasts, at, trades, venue, rows);
                 books.put(book, key);
                 if (rows.length) {
-                    minutes.put({ at, chainAt, rows, bar: bars.find((b) => b.closeTime === end - 1) }, [key, end]);
+                    minutes.put({ at, chainAt, rows, rawRanks:tick.rawRanks, bar: bars.find((b) => b.closeTime === end - 1) }, [key, end]);
                     minutes.delete(IDBKeyRange.bound([key, 0], [key, end - 1440 * minute]));
                 }
             };

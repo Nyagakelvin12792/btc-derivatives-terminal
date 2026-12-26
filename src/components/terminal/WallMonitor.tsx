@@ -1,3 +1,4 @@
+import { rankSample } from '../../lib/options/wall-motion';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { X } from 'lucide-react';
@@ -416,6 +417,7 @@ export function WallMonitor({ scope, live, lab, drift, venue, trades }: Props) {
                 : [];
         let active = true;
         void journal(key, {
+            rawRanks: rows.length && frame ? rankSample(frame,rows[0].expiry) : undefined,
             at: captured,
             end,
             rows,
@@ -508,6 +510,7 @@ export function WallMonitor({ scope, live, lab, drift, venue, trades }: Props) {
                         <MajorWalls
                             lab={lab}
                             rankings={rankings}
+                            ranks={zeroDte && book?.ranks?.at(-1)?.at===frame.at ? book.ranks : undefined}
                             frame={frame}
                             history={history}
                             now={at}

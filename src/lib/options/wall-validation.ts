@@ -1,3 +1,4 @@
+import { motion, recordRanks, type RankSample } from './wall-motion';
 import type { ClassifiedTradeV1 } from '../orderflow/contracts';
 import type { MarketVenue } from '../binance/types';
 import type { BinanceMarketBar as Bar } from '../binance/types';
@@ -63,6 +64,7 @@ export type Interaction = Forecast & {
 };
 type Monitored = Pick<Wall, 'side' | 'strike' | 'expiry'>;
 export type Book = {
+    ranks?: RankSample[];
     research?: ResearchFit;
     depth?: Record<string, number>;
     monitored?: Monitored[];
@@ -245,6 +247,15 @@ export function train(events: Interaction[], at: number) {
     return { up, down, weights, n: samples.length };
 }
 export type Fit = ReturnType<typeof train>;
+export function observeRanks(book:Book,rows:Wall[],sample?:RankSample) {
+    if (!sample || sample.at < (book.ranks?.at(-1)?.at ?? 0)) return;
+    book.ranks=recordRanks(book.ranks,sample);
+    for (const row of rows) {
+        if (row.signals && row.expiry===sample.expiry)
+            row.signals.motion=motion(book.ranks,row.side,row.strike);
+    }
+}
+
 export function freeze(
     rows: Wall[],
     captured: number,

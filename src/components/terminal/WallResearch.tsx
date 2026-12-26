@@ -1,3 +1,4 @@
+import { motionText } from '../../lib/options/wall-motion';
 import { useMemo, useState } from 'react';
 import { compareStudy, labels, studies, target, windows, type Study } from '../../lib/options/wall-research';
 import type { Interaction } from '../../lib/options/wall-validation';
@@ -46,6 +47,13 @@ export function WallResearch({ events, h }: { events: Interaction[]; h: number }
                     Latest visit · {new Date(latest.forMinute).toISOString().slice(0, 16).replace('T', ' ')} UTC ·{' '}
                     {latest.side} {number(latest.strike)} · {s?.cohort}
                 </p>
+            )}
+            {id === 'persistence' && (
+                <p>Top-two presence over 30 sampled minutes. Scoring requires full coverage.</p>
+            )}
+            {id === 'dominance' && <p>Raw leader’s percentage lead over the second strike on this side.</p>}
+            {id === 'migration' && (
+                <p>15-minute movement of the GEX-weighted and OI-weighted average strikes on this side.</p>
             )}
             <div className="wv-scroll">
                 <table aria-label="Outcome probabilities">
@@ -126,6 +134,7 @@ export function WallResearch({ events, h }: { events: Interaction[]; h: number }
             {latest && s && (
                 <details>
                     <summary>Measurements at the latest wall visit</summary>
+                    {s.motion && <p>{motionText(s.motion)}</p>}
                     <p>
                         Gross GEX USD {number(latest.pair[latest.side].level?.gex)} · {number(latest.strength)}% of
                         leader · {pct(s.gexShare)} of side GEX · {pct(s.oiShare)} of side OI · historical
