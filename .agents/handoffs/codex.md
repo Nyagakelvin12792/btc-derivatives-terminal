@@ -1,6 +1,17 @@
 >>> COMPLETED BY: Codex
 >>> STATUS: REVIEW REQUIRED
 >>> BRANCH: agent/codex-cloud-walls
+>>> COMMIT: b77a5cca2e6a5e94ec5f4b8f08698361644c9d12
+>>> TESTS: Production build, 1,013 Vitest tests and six desktop/mobile Chromium tests passed. ESLint flagged 119 errors and 48 warnings on unchanged lines of MarketStructureChart.tsx.
+>>> NEXT AGENT: Architect
+>>> ACTION REQUIRED: Review the three-minute and 10% chart thresholds. Verify cloud collection after Vercel activation and Supabase setup.
+>>> TARGET: PR #37 and docs/ai-coordination/WALL-VALIDATION.md
+
+Live ranked lines have display-only stabilization. Persistence, side dominance and GEX/OI migration use unsmoothed 0DTE samples and independent frequency controls. Bias and order execution remain unchanged.
+
+>>> COMPLETED BY: Codex
+>>> STATUS: REVIEW REQUIRED
+>>> BRANCH: agent/codex-cloud-walls
 >>> COMMIT: 870fc4a918aba570b874598c5f59975ecb26da81
 >>> TESTS: 1,007 Vitest tests, six desktop and mobile Chromium checks, production build and targeted ESLint passed. Local PGlite checks passed with outbound HTTP simulated, including rejection of non-0DTE writes.
 >>> NEXT AGENT: Architect
