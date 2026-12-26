@@ -1,3 +1,4 @@
+import { trainResearch } from './wall-research';
 import type { BinanceMarketBar, MarketVenue } from '../binance/types';
 import type { ClassifiedTradeV1 } from '../orderflow/contracts';
 import { advance, emptyBook, freeze, train, type Book, type Fit, type Wall } from './wall-validation';
@@ -31,6 +32,17 @@ async function open() {
 // Serial read-modify-write keeps the forecasts, outcomes and minute source
 // together, including when two tabs collect the same scope.
 export async function journal(key: string, tick?: Tick) {
+    if (
+        tick &&
+        tick.rows.some(
+            (r) =>
+                !r.signals ||
+                r.expiry <= tick.at ||
+                r.expiry > tick.chainAt + day ||
+                [r.pair.call.level, r.pair.put.level].some((l) => l && l.contracts !== String(r.expiry)),
+        )
+    )
+        throw Error('Expected 0DTE walls');
     const db = await open();
     try {
         return await new Promise<Ledger>((resolve, reject) => {
@@ -46,9 +58,10 @@ export async function journal(key: string, tick?: Tick) {
                 const today = Math.floor(at / day);
                 if (book.trained !== today) {
                     book.fit = train(book.events, at);
+                    book.research = trainResearch(book.events, at);
                     book.trained = today;
                 }
-                const forecasts = freeze(rows, at, chainAt, book.fit ?? null);
+                const forecasts = freeze(rows, at, chainAt, book.fit ?? null, book.research);
                 advance(book, bars, end, forecasts, at, trades, venue, rows);
                 books.put(book, key);
                 if (rows.length) {

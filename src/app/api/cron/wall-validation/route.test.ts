@@ -10,7 +10,7 @@ vi.mock('../../../../lib/deribit/client.server', () => ({
     fetchDeribitOptionChain: chain, fetchDeribitOptionTradeHistory: tape,
 }));
 vi.mock('../../../../lib/binance/client.server', () => ({
-    fetchBinanceHistoryPage: bars, fetchBinanceHistoricalAggTrades: prints,
+    fetchBinanceDepthSnapshot: async () => undefined, fetchBinanceHistoryPage: bars, fetchBinanceHistoricalAggTrades: prints,
 }));
 const url = 'https://example.test/api/cron/wall-validation';
 const token = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';

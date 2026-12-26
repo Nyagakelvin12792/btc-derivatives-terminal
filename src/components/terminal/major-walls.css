@@ -155,3 +155,6 @@
 .wv-source button {padding:6px 10px;border:1px solid var(--border-subtle);border-radius:6px;background:var(--bg-surface);color:var(--text-secondary);cursor:pointer}
 .wv-source button[aria-pressed=true] {border-color:var(--accent);color:var(--accent)}
 .wv-source span {flex:1 1 260px;line-height:1.5}
+.wv-research {padding-bottom:10px;border-bottom:1px solid var(--border-subtle);line-height:1.5}
+.wv-research .wv-controls {margin:10px 0;color:var(--text-secondary)}
+.wv-research select {max-width:100%}

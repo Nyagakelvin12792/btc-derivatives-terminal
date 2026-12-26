@@ -2,16 +2,27 @@ import type { ClassifiedTradeV1 } from '../orderflow/contracts';
 import type { MarketVenue } from '../binance/types';
 import type { BinanceMarketBar as Bar } from '../binance/types';
 import type { IndependentRankingsResult } from './options-lab';
-import { strikeMetrics, wallRead, type Frame, type Side, type Tape, type WallFlow } from './major-walls';
+import { issue, windows, type Signals, type Predictions, type ResearchFit, type Defence } from './wall-research';
+import type { BinanceDepthSnapshot } from '../binance/types';
+import {
+    decomposeGex,
+    strikeMetrics,
+    wallRead,
+    type Frame,
+    type Side,
+    type Tape,
+    type WallFlow,
+} from './major-walls';
 import { minute } from './wall-confluence';
 
 export const models = ['A · Current', 'B · Delta', 'C · OI', 'D · Delta + OI', 'E · All'] as const;
-export const horizons = [15, 30, 60] as const;
+export const horizons = windows;
 export type Outcome = 'Hold' | 'Break' | 'Unresolved' | 'Missing' | 'Pending';
 export type Wall = {
     side: Side;
     strike: number;
     strength: number;
+    signals?: Signals;
     expiry: number;
     distance: number;
     volatility: number;
@@ -28,12 +39,18 @@ export type Forecast = Wall & {
     forMinute: number;
     chainAt: number;
     probabilities: number[] | null;
+    predictions?: Predictions;
 };
 export type Interaction = Forecast & {
     touchDelta: number | null;
+    defence?: Defence;
+    incompleteRetests?: boolean;
+    checkpoint?: { at: number; visits: number; absorbed: number; inside: number };
+    inside?: number;
+    windows?: ({ inside: number; endedInside: boolean; high: number; low: number } | null)[];
     absorptionProxy: boolean | null;
     // Offsets from the touch. null means there was no verified in-band tape.
-    retests?: { offset: number; absorption: boolean | null }[];
+    retests?: { offset: number; absorption: boolean | null; replenishmentBtc?: number | null }[];
     outcomes: Outcome[];
     swept: boolean;
     reclaim: boolean;
@@ -45,7 +62,15 @@ export type Interaction = Forecast & {
     exits?: number[];
 };
 type Monitored = Pick<Wall, 'side' | 'strike' | 'expiry'>;
-export type Book = { monitored?: Monitored[]; queue: Forecast[]; events: Interaction[]; last: number; blocked: Record<string, number> };
+export type Book = {
+    research?: ResearchFit;
+    depth?: Record<string, number>;
+    monitored?: Monitored[];
+    queue: Forecast[];
+    events: Interaction[];
+    last: number;
+    blocked: Record<string, number>;
+};
 export const emptyBook = (): Book => ({ queue: [], events: [], last: 0, blocked: {} });
 const approach = (side: Side, k: number, price: number) => ((side === 'call' ? 1 : -1) * (k - price)) / k;
 const touches = (bar: Bar, k: number) => bar.high >= k * 0.999 && bar.low <= k * 1.001;
@@ -59,12 +84,23 @@ export function snapshot(
     tape: NonNullable<Tape>,
     flows: WallFlow[] | null,
 ) {
+    if (frame.scope === '0D') {
+        history = history.filter(
+            (f) =>
+                f.scope === '0D' &&
+                Object.values(f.levels).every(
+                    (level) => Number(level.contracts) > f.at && Number(level.contracts) <= f.at + 86400000,
+                ),
+        );
+    }
     const past = history.findLast(
         (f) => f.scope === frame.scope && frame.at - f.at >= 5 * minute && frame.at - f.at <= 6 * minute,
     );
     const volatility = Math.sqrt(
         tape.bars.slice(1).reduce((s, b, i) => s + Math.log(b.close / tape.bars[i].close) ** 2, 0),
     );
+    const volume = tape.bars.reduce((sum, b) => sum + b.volume, 0);
+    const recent = tape.bars.slice(-5).reduce((sum, b) => sum + b.volume, 0);
     const rows: Wall[] = [];
     for (const side of ['call', 'put'] as const) {
         const rank = rankings[side].grossSideGex;
@@ -79,10 +115,34 @@ export function snapshot(
                     ? b.optionDelta - a.optionDelta
                     : null;
             };
-            const flow = flows?.find((f) => f.strike === strike) ?? null;
+            // Never use prints from before the contract entered its last 24 hours.
+            const inScope =
+                frame.scope !== '0D' || level.expiries[0].expiry <= tape.bars[0].time * 1000 + 86400000;
+            const flow = inScope ? (flows?.find((f) => f.strike === strike) ?? null) : null;
             const read = wallRead(side, strike, flow, tape);
             const baseline = read.tested ? 0 : read.direction * (side === 'call' ? -1 : 1);
+            const totals = rankings.aggregation[side];
+            const signs = [flow?.net, flow?.deltaUsd, tape.delta];
+            const cohort = signs.some((v) => v == null)
+                ? 'Unavailable'
+                : signs.some((v) => !v)
+                  ? 'Neutral'
+                  : signs.every((v) => Math.sign(v!) === Math.sign(tape.delta))
+                    ? 'Aligned'
+                    : 'Divergent';
             rows.push({
+                signals:
+                    frame.scope === '0D'
+                        ? {
+                              oiShare: level.oi / totals.totalOi,
+                              gexShare: value / totals.totalGrossGexUsd,
+                              ratio: flow?.deltaUsd == null ? null : Math.abs(flow.deltaUsd) / value,
+                              relativeVolume: volume > recent ? (2 * recent) / (volume - recent) : null,
+                              displacementBps: (tape.close / tape.bars[0].close - 1) * 10000,
+                              attribution: decomposeGex(frame, history, strike, side),
+                              cohort,
+                          }
+                        : undefined,
                 side,
                 strike,
                 strength: (100 * value) / rank.leader.value,
@@ -185,7 +245,13 @@ export function train(events: Interaction[], at: number) {
     return { up, down, weights, n: samples.length };
 }
 export type Fit = ReturnType<typeof train>;
-export function freeze(rows: Wall[], captured: number, chainAt: number, fit: Fit): Forecast[] {
+export function freeze(
+    rows: Wall[],
+    captured: number,
+    chainAt: number,
+    fit: Fit,
+    research?: ResearchFit,
+): Forecast[] {
     const forMinute = (Math.floor(captured / minute) + 1) * minute;
     if (!Number.isFinite(chainAt) || chainAt > captured || captured - chainAt > 90000) return [];
     return rows
@@ -196,39 +262,118 @@ export function freeze(rows: Wall[], captured: number, chainAt: number, fit: Fit
                 fit && x
                     ? fit.weights.map((w, m) => sigmoid((r.baseline > 0 ? fit.up : fit.down) + dot(w, x[m])))
                     : null;
-            return { ...r, captured, chainAt, forMinute, probabilities };
+            const forecast = { ...r, captured, chainAt, forMinute, probabilities };
+            issue(forecast, research, 'pre', captured);
+            return forecast;
         });
 }
 
 export function activeRetest(
-    event: Interaction, prior: Pick<Book, 'monitored'> & Partial<Pick<Book, 'last'>>,
-    end: number, bar: Bar | undefined,
+    event: Interaction,
+    prior: Pick<Book, 'monitored'> & Partial<Pick<Book, 'last'>>,
+    end: number,
+    bar: Bar | undefined,
 ) {
     const start = end - minute;
-    return !!bar && bar.time * 1000 === start && prior.last === start &&
-        event.forMinute < start && start <= event.forMinute + 60 * minute &&
-        event.checked < 60 && end <= event.expiry && touches(bar, event.strike) &&
-        !!prior.monitored?.some(w => w.expiry === event.expiry && w.side === event.side && w.strike === event.strike);
+    return (
+        !!bar &&
+        bar.time * 1000 === start &&
+        prior.last === start &&
+        event.forMinute < start &&
+        start <= event.forMinute + 60 * minute &&
+        event.checked < 60 &&
+        end <= event.expiry &&
+        touches(bar, event.strike) &&
+        !!prior.monitored?.some(
+            (w) => w.expiry === event.expiry && w.side === event.side && w.strike === event.strike,
+        )
+    );
 }
 
-function absorption(wall: Monitored, bar: Bar, trades: readonly ClassifiedTradeV1[], venue: MarketVenue) {
+const depthKey = (r: Monitored) => [r.side, r.strike, r.expiry].join('/');
+export function wallDepth(
+    walls: readonly Monitored[],
+    snapshot: BinanceDepthSnapshot | undefined,
+    venue: MarketVenue,
+    end: number,
+    now: number,
+) {
+    const depth: Record<string, number> = {};
+    if (
+        !snapshot ||
+        snapshot.source !== venue ||
+        snapshot.dataMode !== 'LIVE' ||
+        snapshot.symbol !== 'BTCUSDT' ||
+        !(Date.parse(snapshot.timestamp) >= end && Date.parse(snapshot.timestamp) <= now)
+    )
+        return depth;
+    for (const wall of walls) {
+        const call = wall.side === 'call';
+        const levels = call ? snapshot.book.asks : snapshot.book.bids;
+        const k = wall.strike;
+        if (!levels?.length || (call ? levels.at(-1)!.price < k * 1.001 : levels.at(-1)!.price > k * 0.999))
+            continue;
+        const amount = levels.reduce((s, l) => s + (Math.abs(l.price / k - 1) <= 0.001 ? l.quantity : 0), 0);
+        if (Number.isFinite(amount)) depth[depthKey(wall)] = amount;
+    }
+    return depth;
+}
+function absorption(
+    wall: Monitored,
+    bar: Bar,
+    trades: readonly ClassifiedTradeV1[],
+    venue: MarketVenue,
+    at: number,
+    prior: Book,
+    depth: Record<string, number>,
+) {
     const v = localVolume(trades, venue, bar.time * 1000, wall.strike);
     const dir = wall.side === 'call' ? 1 : -1;
+    const key = depthKey(wall);
+    const closeBps = dir * (bar.close / wall.strike - 1) * 10000;
+    const defence: Defence = {
+        at,
+        closeBps,
+        volume: v?.total ?? null,
+        imbalance: v ? (dir * v.delta) / v.total : null,
+        progressPerBtc: v && v.prints >= 2 ? (dir * (v.last / v.first - 1) * 10000) / v.total : null,
+        failedPenetration:
+            (dir === 1 ? bar.high > wall.strike * 1.001 : bar.low < wall.strike * 0.999) && closeBps <= 0,
+        replenishmentBtc:
+            v &&
+            v.delta * dir > 0 &&
+            prior.last === bar.time * 1000 &&
+            prior.depth?.[key] != null &&
+            depth[key] != null
+                ? Math.max(0, depth[key] - prior.depth[key])
+                : null,
+    };
     return {
+        defence,
         touchDelta: v?.delta ?? null,
         absorptionProxy: v ? dir * v.delta >= 0.2 * v.total && dir * (bar.close - wall.strike) <= 0 : null,
     };
 }
 
 export function retestStats(events: Interaction[], horizon: number) {
-    const minutes = events.flatMap(e => (e.retests ?? []).filter(r => r.offset <= horizon));
-    return { possible: minutes.filter(r => r.absorption).length,
-        verified: minutes.filter(r => r.absorption != null).length,
-        unknown: minutes.filter(r => r.absorption == null).length };
+    const minutes = events.flatMap((e) => (e.retests ?? []).filter((r) => r.offset <= horizon));
+    return {
+        possible: minutes.filter((r) => r.absorption).length,
+        verified: minutes.filter((r) => r.absorption != null).length,
+        unknown: minutes.filter((r) => r.absorption == null).length,
+    };
 }
 
-function follow(e: Interaction, bars: Map<number, Bar>, end: number, prior: Book,
-    trades: readonly ClassifiedTradeV1[], venue: MarketVenue) {
+function follow(
+    e: Interaction,
+    bars: Map<number, Bar>,
+    end: number,
+    prior: Book,
+    trades: readonly ClassifiedTradeV1[],
+    venue: MarketVenue,
+    now: number,
+    depth: Record<string, number>,
+) {
     if (e.checked >= 60) return;
     for (let i = e.checked + 1; i <= 60 && e.forMinute + (i + 1) * minute <= end; i++) {
         const b = e.forMinute + (i + 1) * minute <= e.expiry ? bars.get(e.forMinute + i * minute) : undefined;
@@ -240,8 +385,15 @@ function follow(e: Interaction, bars: Map<number, Bar>, end: number, prior: Book
         // Diagnostics use only the latest closed minute with a known wall rank.
         // They never change the forecast, its first outcome or the test count.
         if (activeRetest(e, prior, end, b)) {
-            (e.retests ??= []).push({ offset: i, absorption: absorption(e, b, trades, venue).absorptionProxy });
-        }
+            const result = absorption(e, b, trades, venue, now, prior, depth);
+            (e.retests ??= []).push({
+                offset: i,
+                absorption: result.absorptionProxy,
+                replenishmentBtc: result.defence.replenishmentBtc,
+            });
+        } else if (i <= 5 && touches(b, e.strike)) e.incompleteRetests = true;
+        const endedInside = b.close >= e.strike * 0.999 && b.close <= e.strike * 1.001;
+        e.inside = (e.inside ?? 0) + Number(endedInside);
         // Cost sensitivity only. No orders. First post-touch open must still
         // be in the wall zone. Use a fixed exit even on unresolved forecasts.
         if (
@@ -281,8 +433,27 @@ function follow(e: Interaction, bars: Map<number, Bar>, end: number, prior: Book
             }
         }
         horizons.forEach((h, j) => {
-            if (i === h && e.outcomes[j] === 'Pending') e.outcomes[j] = 'Unresolved';
+            if (i !== h) return;
+            if (e.outcomes[j] === 'Pending') e.outcomes[j] = 'Unresolved';
+            (e.windows ??= [])[j] = { inside: e.inside!, endedInside, high: e.high, low: e.low };
         });
+        if (
+            i === 5 &&
+            !e.first &&
+            !e.incompleteRetests &&
+            now >= e.forMinute + 6 * minute &&
+            now < e.forMinute + 7 * minute &&
+            e.retests?.length &&
+            e.retests.every((r) => r.absorption != null)
+        ) {
+            e.checkpoint = {
+                at: now,
+                visits: e.retests.length,
+                absorbed: e.retests.filter((r) => r.absorption).length,
+                inside: e.inside,
+            };
+            issue(e, prior.research, 'five', now);
+        }
         e.checked = i;
     }
 }
@@ -293,7 +464,10 @@ export function localVolume(trades: readonly ClassifiedTradeV1[], venue: MarketV
     const start = trades.findLastIndex((x) => x.tradeTime < t);
     if (start < 0) return null;
     let total = 0,
-        delta = 0;
+        delta = 0,
+        prints = 0,
+        first = 0,
+        last = 0;
     for (let i = start + 1; i < trades.length; i++) {
         const x = trades[i],
             prev = trades[i - 1];
@@ -304,8 +478,17 @@ export function localVolume(trades: readonly ClassifiedTradeV1[], venue: MarketV
             x.tradeTime < prev.tradeTime
         )
             return null;
-        if (x.tradeTime >= t + minute) return total > 0 ? { total, delta } : null;
+        if (x.tradeTime >= t + minute) return total > 0 ? { total, delta, prints, first, last } : null;
         if (x.price < k * 0.999 || x.price > k * 1.001) continue;
+        if (
+            !Number.isFinite(x.quantityBtc) ||
+            x.quantityBtc <= 0 ||
+            !Number.isFinite(x.price) ||
+            (x.aggressor !== 'BUY' && x.aggressor !== 'SELL')
+        )
+            return null;
+        if (!prints++) first = x.price;
+        last = x.price;
         total += x.quantityBtc;
         delta += x.quantityBtc * (x.aggressor === 'BUY' ? 1 : -1);
     }
@@ -323,8 +506,10 @@ export function advance(
     trades: readonly ClassifiedTradeV1[] = [],
     venue: MarketVenue = 'BINANCE_PERP',
     monitored: readonly Monitored[] = [],
+    snapshot?: BinanceDepthSnapshot,
 ) {
     if (end > now || end % minute || end < book.last) return;
+    const depth = wallDepth(monitored, snapshot, venue, end, now);
     const bars = new Map<number, Bar>();
     const duplicate = new Set<number>();
     for (const b of candles) {
@@ -375,19 +560,23 @@ export function advance(
         const dir = f.side === 'call' ? 1 : -1;
         const swept = dir > 0 ? b.high > k * 1.001 : b.low < k * 0.999;
         // Touch-candle taker imbalance against a failed advance. A proxy only.
-        book.events.push({
+        const event: Interaction = {
             ...f,
-            ...absorption(f, b, trades, venue),
+            predictions: { ...f.predictions },
+            ...absorption(f, b, trades, venue, now, book, depth),
             outcomes: ['Pending', 'Pending', 'Pending'],
             swept,
             reclaim: false,
             high: b.high,
             low: b.low,
             checked: 0,
-        });
+        };
+        issue(event, book.research, 'touch', now);
+        book.events.push(event);
         book.blocked[k] = t;
     }
-    for (const e of book.events) follow(e, bars, end, book, trades, venue);
+    for (const e of book.events) follow(e, bars, end, book, trades, venue, now, depth);
+    book.depth = depth;
     book.monitored = monitored.map(({ side, strike, expiry }) => ({ side, strike, expiry }));
     book.events = book.events.slice(-5000);
     book.queue = book.queue.filter((f) => f.forMinute >= end);

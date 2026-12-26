@@ -1,4 +1,4 @@
-import { fetchBinanceHistoricalAggTrades, fetchBinanceHistoryPage } from '../../../../lib/binance/client.server';
+import { fetchBinanceDepthSnapshot, fetchBinanceHistoricalAggTrades, fetchBinanceHistoryPage } from '../../../../lib/binance/client.server';
 import { fetchDeribitOptionChain, fetchDeribitOptionTradeHistory } from '../../../../lib/deribit/client.server';
 import { cloudDte, collectMinute, type Claim, type CloudReport } from '../../../../lib/options/cloud-walls';
 import { activeRetest } from '../../../../lib/options/wall-validation';
@@ -59,12 +59,18 @@ export async function POST(request: Request) {
         const minutes = touches.map(f => f.forMinute);
         const latest = page.candles.find(b => b.time * 1000 === slot - minute);
         if (claim.events.some(e => activeRetest(e, state, slot, latest))) minutes.push(slot - minute);
-        const trades = minutes.length ? await fetchBinanceHistoricalAggTrades({
-            startTime: Math.min(...minutes) - 3000,
-            endTime: Math.max(...minutes) + minute + 3000,
-            venue: 'BINANCE_PERP', maxChunks: 4,
-        }).catch(() => []) : [];
-        const payload = collectMinute(claim, lab, page.candles, flows, trades, Date.now());
+        const nearWall = (state.monitored ?? []).some(w => w.expiry === front && latest &&
+            Math.abs(latest.close / w.strike - 1) <= .003);
+        const [depth, trades] = await Promise.all([
+            nearWall || minutes.length ? fetchBinanceDepthSnapshot(1000, new Date(), 'BINANCE_PERP')
+                .catch(() => undefined) : undefined,
+            minutes.length ? fetchBinanceHistoricalAggTrades({
+                startTime: Math.min(...minutes) - 3000,
+                endTime: Math.max(...minutes) + minute + 3000,
+                venue: 'BINANCE_PERP', maxChunks: 4,
+            }).catch(() => []) : [],
+        ]);
+        const payload = collectMinute(claim, lab, page.candles, flows, trades, Date.now(), depth);
         const saved = await wallRpc<boolean>('wall_commit_v1', { token, payload });
         return new Response(null, { status: saved ? 204 : 409 });
     } catch {

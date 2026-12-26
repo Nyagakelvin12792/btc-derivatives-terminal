@@ -45,7 +45,9 @@ begin
     return jsonb_build_object('slot',w.slot,'state',w.state,
         'history',coalesce((select jsonb_agg(frame order by slot) from wall_private.samples
             where slot>=w.contiguous and slot in (w.slot-300000,w.slot-360000,w.slot-900000,w.slot-960000)), '[]'),
-        'events',coalesce((select jsonb_agg(event order by touched,strike) from wall_private.tests
+        'events',coalesce((select jsonb_agg(
+            case when (event->>'checked')::int >= 60 then event - 'predictions' - 'probabilities' - 'retests'
+                 else event end order by touched,strike) from wall_private.tests
             where (w.state->>'trained')::bigint is distinct from (w.slot/86400000)
                or (event->>'checked')::int < 60), '[]'));
 end $$;
@@ -59,6 +61,20 @@ begin
         or payload#>>'{state,scope}' is distinct from '0D'
         or payload#>>'{frame,scope}' is distinct from '0D'
         or (payload#>>'{state,last}')::bigint is distinct from w.slot then return false; end if;
+    -- Treat both the chain and every carried forecast as untrusted at this boundary.
+    if not coalesce((payload#>>'{observation,expiry}')::bigint - (payload#>>'{frame,at}')::bigint
+            between 1 and 86400000, false) or exists (
+        select 1 from jsonb_array_elements((payload->'events') || coalesce(payload#>'{state,queue}', '[]')) e
+        where not coalesce(
+            (e->>'expiry')::bigint - (e->>'chainAt')::bigint between 1 and 86400000
+            and (e->>'captured')::bigint >= (e->>'chainAt')::bigint
+            and (e->>'captured')::bigint < (e->>'forMinute')::bigint
+            and (e->>'expiry')::bigint > (e->>'forMinute')::bigint + 60000
+            and e#>>array['pair',e->>'side','level','contracts'] = e->>'expiry'
+            and coalesce(e#>>'{pair,call,level,contracts}',e->>'expiry') = e->>'expiry'
+            and coalesce(e#>>'{pair,put,level,contracts}',e->>'expiry') = e->>'expiry'
+            and jsonb_typeof(e->'signals')='object',false)
+    ) then return false; end if;
     insert into wall_private.samples values(w.slot, payload->'frame', (payload->>'flow')::boolean, payload->'observation');
     insert into wall_private.tests
         select (e->>'forMinute')::bigint,(e->>'strike')::numeric,e

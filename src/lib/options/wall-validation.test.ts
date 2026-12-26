@@ -148,12 +148,12 @@ it('requires a continuous trade sequence around the touch minute, counting only 
             }) as Trade,
     );
     const v = (xs: Trade[]) => localVolume(xs, 'BINANCE_PERP', t, k);
-    expect(v(trades)).toEqual({ total: 2, delta: 2 });
+    expect(v(trades)).toEqual({ total: 2, delta: 2, prints:2, first:k, last:k });
     expect(v(trades.slice(1))).toBeNull();
     expect(v(trades.filter((_, i) => i !== 2))).toBeNull();
     const b = book();
     advance(b, touched, t + minute, [], t + minute, trades);
-    expect(b.events[0]).toMatchObject({ touchDelta: 2, absorptionProxy: true });
+    expect(b.events[0]).toMatchObject({ touchDelta: 2, absorptionProxy: true, defence:{progressPerBtc:0} });
 });
 it('purges future outcomes and only compares paired forecasts made after training', () => {
     const ex = score()[0];
