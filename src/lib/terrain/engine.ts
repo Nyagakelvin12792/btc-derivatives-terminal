@@ -301,7 +301,7 @@ export function buildDemoTerrainDataContract(spotPrice: number, now: Date): Terr
     });
 }
 
-function calculateContractExposure(option: NormalizedDeribitOption, spotPrice: number): ContractExposure {
+export function calculateContractExposure(option: NormalizedDeribitOption, spotPrice: number): ContractExposure {
     const forward = option.underlyingPrice ?? spotPrice;
     const greeks = calculateBlack76Greeks(forward, option.strike, option.tte, option.ivDecimal, DERIBIT_BLACK76_RATE, option.type);
     return {

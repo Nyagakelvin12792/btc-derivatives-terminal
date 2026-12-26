@@ -7,7 +7,7 @@ test('major walls combine puts and calls with venue volume and validate only pro
     const now = Math.floor(Date.now() / 60000) * 60000 + 20000,
         end = now - 20000;
     await page.clock.setFixedTime(new Date(now));
-    const expiry = new Date(now + 86400000 * 5);
+    const expiry = new Date(now + 43200000);
     const code =
         expiry.getUTCDate() +
         expiry.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' }).toUpperCase() +
@@ -47,9 +47,9 @@ test('major walls combine puts and calls with venue volume and validate only pro
         asOf: now,
         spot: 50200,
         terms: [{ ...demo.lab.terms[0], expiry: code }],
-        factors: strikes.map((k, i) => [k, Number(i >= 2), +expiry, 1000 + i * 500, 0.52, 1, 5 / 365]),
+        factors: strikes.map((k, i) => [k, Number(i >= 2), +expiry, 1000 + i * 500, 0.52, 1, 0.5 / 365]),
     });
-    demo.lab.factors.push([50000, 0, +expiry, 350, 0.52, 1, 5 / 365]);
+    demo.lab.factors.push([50000, 0, +expiry, 350, 0.52, 1, 0.5 / 365]);
     await page.route('**/api/**', (route) => {
         const url = new URL(route.request().url());
         if (url.pathname === '/api/deribit') return route.fulfill({ json: demo });
@@ -57,7 +57,7 @@ test('major walls combine puts and calls with venue volume and validate only pro
             return route.fulfill({
                 json: {
                     fetchedAt: new Date(now).toISOString(),
-                    dteBucket: 'ALL',
+                    dteBucket: '0D',
                     wallFlows15m: { end, expiries: [code], rows },
                 },
             });
@@ -79,7 +79,7 @@ test('major walls combine puts and calls with venue volume and validate only pro
             'btc-terminal-ui-v1',
             JSON.stringify({
                 version: 2,
-                state: { dataMode: 'LIVE', activeWorkspace: 'MARKET STRUCTURE', dteFilter: 'ALL' },
+                state: { dataMode: 'LIVE', activeWorkspace: 'MARKET STRUCTURE', dteFilter: '0D' },
             }),
         );
     });
@@ -133,6 +133,21 @@ test('major walls combine puts and calls with venue volume and validate only pro
     await expect(sheet.getByRole('button', { name: 'Export tests' })).toBeDisabled();
     await sheet.getByLabel('Wall side').selectOption('put');
     await sheet.getByLabel('Outcome horizon').selectOption('2');
+    await sheet.getByLabel('Validation study').selectOption('absorption');
+    await expect(sheet).toContainText('Matched frequency');
+    await sheet.getByLabel('Validation study').selectOption('persistence');
+    await expect(sheet).toContainText('Top-two presence');
+    await sheet.getByLabel('Validation study').selectOption('dominance');
+    await expect(sheet).toContainText('percentage lead');
+    await sheet.getByLabel('Validation study').selectOption('migration');
+    await expect(sheet).toContainText('OI-weighted average strikes');
+    await sheet.getByLabel('Validation study').selectOption('range');
+    await sheet.getByText('Consolidation calibration', {exact:false}).click();
+    await expect(sheet.getByText('Forecast band')).toBeVisible();
+    await sheet.getByLabel('Validation study').selectOption('strength');
+    await sheet.getByLabel('Flow agreement').selectOption('Divergent');
+    await sheet.getByLabel('Time to expiry').selectOption('2');
+    await sheet.getByText('Original 15m directional benchmark').click();
     await sheet.getByText('Hold probability calibration').click();
     await expect(sheet.getByLabel('Calibration model')).toBeVisible();
     expect(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
@@ -160,7 +175,7 @@ test('a forward put-wall test survives a reload and is logged once, with no simu
             'btc-terminal-ui-v1',
             JSON.stringify({
                 version: 2,
-                state: { dataMode: 'LIVE', activeWorkspace: 'MARKET STRUCTURE', dteFilter: 'ALL' },
+                state: { dataMode: 'LIVE', activeWorkspace: 'MARKET STRUCTURE', dteFilter: '0D' },
             }),
         ),
     );
@@ -179,15 +194,15 @@ test('a forward put-wall test survives a reload and is logged once, with no simu
                         ...demo.lab,
                         asOf: now,
                         spot: 50100,
-                        terms: [{ ...demo.lab.terms[0], expiry: '30DEC26' }],
+                        terms: [{ ...demo.lab.terms[0], expiry: '25DEC26' }],
                         factors: [0, 1].map((put) => [
                             50000,
                             put,
-                            Date.UTC(2026, 11, 30, 8),
+                            Date.UTC(2026, 11, 25, 8),
                             1400,
                             0.52,
                             1,
-                            6 / 365,
+                            19 / 8760,
                         ]),
                     },
                 },
@@ -196,8 +211,8 @@ test('a forward put-wall test survives a reload and is logged once, with no simu
             return route.fulfill({
                 json: {
                     fetchedAt: stamp,
-                    dteBucket: 'ALL',
-                    wallFlows15m: { end, expiries: ['30DEC26'], rows: [] },
+                    dteBucket: '0D',
+                    wallFlows15m: { end, expiries: ['25DEC26'], rows: [] },
                 },
             });
         if (url.pathname === '/api/binance/history' && url.searchParams.get('limit') === '180') {
@@ -249,4 +264,32 @@ test('a forward put-wall test survives a reload and is logged once, with no simu
             await expect(sheet).toContainText('13:01 · put 50,000 · Hold');
         }
     }
+});
+
+test('cloud report survives an empty browser and separates delayed samples from local tests', async ({ page }) => {
+    const last = Math.floor(Date.now() / 60000) * 60000 - 4 * 60000;
+    await page.routeWebSocket('wss://**/*', socket => socket.close());
+    await page.route('**/api/**', route => route.fulfill({ json: {} }));
+    await page.route('**/api/cron/wall-validation', route => route.fulfill({
+        json: { scope: '0D', last, started: last - 9 * 60000, minutes: 10, flows: 8, missed: 3, events: [], total: 0, fit: null },
+    }));
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Major Walls', exact: true }).click();
+    await page.getByRole('button', { name: 'Validation', exact: true }).click();
+    const report = page.locator('.wm-panel');
+    await report.getByRole('button', {name: 'Cloud', exact: true}).click();
+    await expect(report).toContainText('0DTE · BTC perpetual · 2 calls + 2 puts');
+    await expect(report.getByLabel('Nearest expiry')).toHaveCount(0);
+    await expect(report.getByLabel('Outcome horizon')).toHaveValue('2');
+    for (const [index, horizon] of [15, 30, 60].entries()) {
+        await report.getByLabel('Outcome horizon').selectOption(String(index));
+        await expect(report).toContainText('Repeat absorption · ' + horizon + 'm');
+    }
+    await expect(report).toContainText('Delayed');
+    await expect(report).toContainText('10 samples · 8 verified flow windows · 3 missed minutes');
+    await expect(report).toContainText('Server observations');
+    await report.getByRole('button', {name: 'This browser'}).click();
+    await expect(report).toContainText('Live terminal sessions on this browser');
+    await expect(report).not.toContainText('Server observations');
+    await expect(report).toContainText('Collection paused · validation requires 0DTE');
 });

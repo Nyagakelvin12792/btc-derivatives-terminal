@@ -311,3 +311,22 @@ export async function insertJevLedgerEvent(
 
     return { written: true, backend: 'MEMORY_FALLBACK' };
 }
+
+// The wall worker has no service-role privileges. Only the database scheduler
+// can issue the single-use minute ticket accepted by the two protected RPCs.
+export async function wallRpc<T>(
+    name: 'wall_claim_v1' | 'wall_commit_v1' | 'wall_report_v1',
+    body: Record<string, unknown> = {},
+): Promise<T> {
+    const { url, anonKey } = getSupabaseConfig();
+    const res = await fetch(url + '/rest/v1/rpc/' + name, {
+        method: 'POST',
+        headers: { apikey: anonKey, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) throw Error('Wall store unavailable');
+    return res.json();
+}

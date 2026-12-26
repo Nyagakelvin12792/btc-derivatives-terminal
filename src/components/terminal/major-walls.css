@@ -151,3 +151,10 @@
 @media(max-width:520px){.wm-panel{padding:8px;width:calc(100vw - 8px)}.wm-bar h2{font-size:16px}.wm-bar p{font-size:10px}.wm-bar{gap:5px;margin:5px 0 10px}.wv{padding:9px}.wv-controls{gap:5px}.wv-summary{gap:12px;font-size:11px}.wv select,.wv button{padding:7px 5px}.wv-summary b{font-size:17px}}
 .wv input {width:72px;padding:4px 6px;color:var(--text-primary);border:1px solid var(--border-strong);border-radius:6px}
 .wv strong {color:var(--accent)}
+.wv-source {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 12px;color:var(--text-secondary);font:12px system-ui}
+.wv-source button {padding:6px 10px;border:1px solid var(--border-subtle);border-radius:6px;background:var(--bg-surface);color:var(--text-secondary);cursor:pointer}
+.wv-source button[aria-pressed=true] {border-color:var(--accent);color:var(--accent)}
+.wv-source span {flex:1 1 260px;line-height:1.5}
+.wv-research {padding-bottom:10px;border-bottom:1px solid var(--border-subtle);line-height:1.5}
+.wv-research .wv-controls {margin:10px 0;color:var(--text-secondary)}
+.wv-research select {max-width:100%}

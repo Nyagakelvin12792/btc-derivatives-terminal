@@ -1,4 +1,48 @@
 >>> COMPLETED BY: Codex
+>>> STATUS: REVIEW REQUIRED
+>>> BRANCH: agent/codex-cloud-walls
+>>> COMMIT: b77a5cca2e6a5e94ec5f4b8f08698361644c9d12
+>>> TESTS: Production build, 1,013 Vitest tests and six desktop/mobile Chromium tests passed. ESLint flagged 119 errors and 48 warnings on unchanged lines of MarketStructureChart.tsx.
+>>> NEXT AGENT: Architect
+>>> ACTION REQUIRED: Review the three-minute and 10% chart thresholds. Verify cloud collection after Vercel activation and Supabase setup.
+>>> TARGET: PR #37 and docs/ai-coordination/WALL-VALIDATION.md
+
+Live ranked lines have display-only stabilization. Persistence, side dominance and GEX/OI migration use unsmoothed 0DTE samples and independent frequency controls. Bias and order execution remain unchanged.
+
+>>> COMPLETED BY: Codex
+>>> STATUS: REVIEW REQUIRED
+>>> BRANCH: agent/codex-cloud-walls
+>>> COMMIT: 870fc4a918aba570b874598c5f59975ecb26da81
+>>> TESTS: 1,007 Vitest tests, six desktop and mobile Chromium checks, production build and targeted ESLint passed. Local PGlite checks passed with outbound HTTP simulated, including rejection of non-0DTE writes.
+>>> NEXT AGENT: Architect
+>>> ACTION REQUIRED: Review the independent studies and consolidation thresholds. Resolve Vercel DEPLOYMENT_DISABLED and verify Supabase access before scheduling. Confirm two consecutive writes with no terminal open.
+>>> TARGET: PR #37, docs/ai-coordination/WALL-VALIDATION.md
+
+Browser and cloud use strict 0DTE records. The 15, 30 and 60 minute studies have separate paired forecasts, with 60 minutes selected initially. Touch and five-minute absorption checkpoints cannot revise an earlier prediction. The legacy benchmark is separate. No execution or promotion path changed. Production returned HTTP 402 during verification.
+
+>>> COMPLETED BY: Codex
+>>> STATUS: BLOCKED
+>>> BRANCH: agent/codex-cloud-walls
+>>> COMMIT: 2547fab7189fce15ba092c894c242b8b3f31586f
+>>> TESTS: 998 Vitest, 6 desktop/mobile Chromium cases, production build, focused ESLint and PGlite migration with simulated HTTP passed.
+>>> NEXT AGENT: Architect
+>>> ACTION REQUIRED: Resolve Vercel DEPLOYMENT_DISABLED and connect Supabase before activating and verifying independent minute writes.
+>>> TARGET: PR #37, docs/ai-coordination/WALL-VALIDATION.md
+
+Cloud validation uses the nearest active expiry within 24 hours. The default 60-minute view shows repeated in-band absorption diagnostics alongside initial touches. The 15-minute forecast remains the primary comparison. No automatic promotion or execution.
+
+>>> COMPLETED BY: Codex
+>>> STATUS: BLOCKED
+>>> BRANCH: agent/codex-cloud-walls
+>>> COMMIT: fd9b309d1f5be3ef3e1ca49109ef1ef17601e93b
+>>> TESTS: Production build, 995 Vitest tests, 6 desktop/mobile Chromium cases and targeted ESLint passed. PGlite migration and ticket lifecycle passed with outbound HTTP stubbed.
+>>> NEXT AGENT: Architect
+>>> ACTION REQUIRED: Verify project quotas and apply the migration, verify the production worker, activate the minute schedule and confirm two independent writes without a browser.
+>>> TARGET: docs/ai-coordination/WALL-VALIDATION.md, supabase/migrations/20261224_wall_validation.sql, scripts/activate-wall-validation.sql
+
+The browser journal remains independent. Supabase management access is required for live activation. The public report exposes only derived market observations. No trade execution or automatic model promotion.
+
+>>> COMPLETED BY: Codex
 >>> STATUS: COMPLETE
 >>> BRANCH: agent/wall-validation
 >>> COMMIT: e12a794d2273c6df8de6815209d5923ec4829f72

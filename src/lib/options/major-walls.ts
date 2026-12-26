@@ -4,12 +4,18 @@ import { parseDeribitExpiryToUtcMs } from './net-drift';
 import type { Lab, IndependentRankingsResult } from './options-lab';
 import { minute, type closedMinutes } from './wall-confluence';
 
+export function isZeroDteLab(lab: Lab, at: number) {
+    const expiry = lab.factors[0]?.[2];
+    return Number.isFinite(expiry) && lab.asOf <= at && expiry > at && expiry <= lab.asOf + 86400000 &&
+        lab.factors.every(f => f[2] === expiry);
+}
+
 export type Side = 'call' | 'put';
 export type Tape = ReturnType<typeof closedMinutes>;
 export type WallFlow = {
     strike: number; net: number; gross: number; calls: number; puts: number;
     excluded: number; trades: number; matched: number;
-    deltaUsd: number | null; grossDelta: number;
+    deltaUsd: number | null; grossDelta: number; acceleration?: number | null;
 };
 
 // Only the reconciled tape, using the same closed minute boundary as Binance.
@@ -21,7 +27,7 @@ export function wallFlows(trades: readonly DeribitOptionTrade[], expiries: Reado
             !expiries.has(t.expiryStr.toUpperCase())) continue;
         const r: WallFlow = rows.get(t.strike) ?? {
             strike: t.strike, net: 0, gross: 0, calls: 0, puts: 0,
-            excluded: 0, trades: 0, matched: 0, deltaUsd: 0, grossDelta: 0,
+            excluded: 0, trades: 0, matched: 0, deltaUsd: 0, grossDelta: 0, acceleration: 0,
         };
         rows.set(t.strike, r);
         const sign = t.direction === 'buy' ? 1 : -1;
@@ -46,8 +52,11 @@ export function wallFlows(trades: readonly DeribitOptionTrade[], expiries: Reado
         r.matched++;
         r.deltaUsd = (r.deltaUsd ?? 0) + value;
         r.grossDelta += Math.abs(value);
+        // Change in signed flow between adjacent five-minute windows.
+        if (t.timestampMs >= end - 10 * minute)
+            r.acceleration = (r.acceleration ?? 0) + (t.timestampMs >= end - 5 * minute ? value : -value);
     }
-    for (const r of rows.values()) if (!r.trades || r.matched !== r.trades) r.deltaUsd = null;
+    for (const r of rows.values()) if (!r.trades || r.matched !== r.trades) r.acceleration = r.deltaUsd = null;
     return { end, expiries: [...expiries].sort(), rows: [...rows.values()] };
 }
 
@@ -56,6 +65,7 @@ export type Exposure = {
     oi: number; dex: number; gex: number; contracts: string;
     optionDelta: number | null;
     expiries: ExpiryReading[];
+    pricing?: { spot: number; forward: number; iv: number; tte: number };
 };
 export type Frame = { at: number; scope: string; levels: Record<string, Exposure> };
 export const wallKey = (side: Side, strike: number) => side + '/' + strike;
@@ -80,6 +90,7 @@ export function exposureFrame(lab: Lab, rankings: IndependentRankingsResult, sco
         const row: Exposure = levels[id] ??= {
             oi: 0, dex: 0, gex: 0, contracts: '', optionDelta: null, expiries: [],
         };
+        if (scope === '0D') row.pricing = {spot: lab.spot, forward: lab.spot * ratio, iv, tte};
         row.expiries.push({ expiry, oi, delta });
         row.dex += Math.abs(delta) * oi * lab.spot;
         row.oi += oi;
@@ -204,4 +215,20 @@ export function panelBias<T extends RankedRead>(rows: T[], spot: number) {
             (context === 'Collecting' ? '' : ' · ' + context);
     });
     return {label, direction, reasons, focus, tested:tested.length>0};
+}
+
+// Reprice using the same spot-squared units as the major-wall ranking.
+// The fixed waterfall assigns interactions to the later step.
+export function decomposeGex(now: Frame, history: Frame[], strike: number, side: Side) {
+    const key = wallKey(side,strike);
+    const prior = history.findLast(f => f.scope === now.scope && now.at-f.at>=15*minute && now.at-f.at<=16*minute);
+    const a = prior?.levels[key], b = now.levels[key];
+    if (!a?.pricing || !b?.pricing || a.contracts!==b.contracts) return null;
+    const x=a.pricing, y=b.pricing;
+    const calc=(spot:number,forward:number,iv:number,tte:number)=>
+        calculateBlack76Greeks(forward,strike,tte,iv,0,side).gamma*b.oi*spot*spot*.01;
+    const oi=calc(x.spot,x.forward,x.iv,x.tte);
+    const price=calc(y.spot,y.forward,x.iv,x.tte);
+    const iv=calc(y.spot,y.forward,y.iv,x.tte);
+    return {oi:oi-a.gex, price:price-oi,iv:iv-price,time:b.gex-iv};
 }

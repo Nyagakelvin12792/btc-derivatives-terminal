@@ -138,3 +138,9 @@ it('distinguishes zero OI from missing OI, suppresses undefined weights and form
     expect([formatOI(0),formatOI(undefined),formatOI(12.4)]).toEqual(['0','—','12.4']);
     expect([.325,-.473,0,null,-.000001].map(formatDelta)).toEqual(['+0.325','-0.473','0.000','—','0.000']);
 });
+
+it('tracks signed delta pace in adjacent closed five minute buckets and rejects partial Greeks',()=>{
+    const prior={timestampMs:end-6*60000};
+    expect(flow({},prior).acceleration).toBeCloseTo(flow({}).deltaUsd!-flow(prior).deltaUsd!);
+    expect(flow({ivPct:0},prior).acceleration).toBeNull();
+});

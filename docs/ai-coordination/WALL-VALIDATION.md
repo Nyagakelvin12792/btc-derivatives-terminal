@@ -1,6 +1,22 @@
 # Forward testing BTC call and put walls
 
-Open **Major Walls** in the terminal header, then **Validation**. The scanner runs while the live terminal receives fresh data, even with the dialog closed. Browser suspension, closed tabs, offline sessions, demo and replay cannot supply new forecasts. No central service is provisioned. IndexedDB keeps the latest 24 hours of minute samples and up to 5,000 touched events per venue, expiry selection and wall-count pair. Export the filtered tests as JSON before clearing browser data. A reload needs new matching snapshots before changes are available.
+Open **Major Walls** in the terminal header, then **Validation**. The **This browser** scanner runs with the 0D filter and fresh live data, even with the dialog closed. Other selections pause local sampling. A separate version 2 journal keeps prior mixed-expiry and older model records out of this study. The chart and Net Drift can still display other maturities. Browser suspension, closed tabs, offline sessions, demo and replay cannot supply new forecasts. IndexedDB keeps the latest 24 hours of minute samples and up to 5,000 touched events per venue, expiry selection and wall-count pair. Export the filtered tests as JSON before clearing browser data. A reload needs new matching snapshots before changes are available.
+
+## Cloud collection
+
+**Cloud** has one fixed scope, BTCUSDT Binance perpetual with the two largest call and two largest put walls by gross side GEX at the nearest live Deribit expiry within 24 hours (0DTE). The worker filters both the chain and the options prints to that expiry before calculating wall metrics. If there is no qualifying contract it skips the minute. The cloud report opens when available, independently of the browser's DTE setting. **Switch terminal to 0DTE** selects the corresponding local view. Both sources remain selectable, and exports identify the source. Cloud tests never import local samples or count a local test twice.
+
+Supabase Cron calls the production worker once per UTC minute, five seconds after the minute starts. Only the database can issue a ticket. It expires at the minute boundary and can be claimed and committed once. The worker reads closed price bars and live options data. Only forecast wall touches and later visits to the monitored wall request aggressor prints. The database stores the latest 24 hours of minute observations, a rolling 5,000 wall tests, the prediction queue, cooldowns and the daily fit. The public report contains derived market tests and coverage. No user data, orders or account settings enter it.
+
+The last sample is the UTC minute boundary. The panel flags delays beyond 150 seconds and reports samples, verified 15-minute flow windows and missed completed minutes since startup within the trailing day. A missing flow window suppresses only comparisons requiring flow. During the first 15 minutes of a contract's final 24 hours the flow window could contain earlier prints, so it stays unavailable. Price and wall observations can still qualify. A failed minute never produces a forecast retroactively. The next successful run can settle earlier forecasts from up to 180 recent closed bars. Missing bars censor outcomes. Exposure changes warm up after interruptions, expiry rollover or a newly ranked strike without matching stored levels.
+
+### Activation and recovery
+
+1. Verify the existing Supabase project matches the terminal configuration. Apply `supabase/migrations/20261224_wall_validation.sql` once as database owner. Confirm that the private schema is excluded from PostgREST and the public RPC functions are available.
+2. Deploy the terminal and confirm a ticketless POST to `/api/cron/wall-validation` returns 401. Check the production origin in `wall_private.dispatch()` before enabling the job. The endpoint uses the project's publishable key. It needs no service-role key.
+3. Run `scripts/activate-wall-validation.sql` on that same project. This is separate from the daily Vercel snapshot. Budget for 1,440 attempts per day and check remaining project quotas before enabling it.
+4. With no terminal open, verify two successive minute advances via `select public.wall_report_v1()->>'last';` and confirm the public report mirrors them. Verify the flow count increases separately. Check the last 15 minutes after warm-up. A successful cron dispatch alone cannot confirm the market data was saved.
+5. For missed samples inspect the job's run history, pg_net responses and the Vercel route logs. Never include request credentials in diagnostics. Pause using `select cron.unschedule('btc-wall-validation-v1');` and resume with the activation script. A pause preserves the research history.
 
 ## What counts
 
@@ -8,10 +24,50 @@ The Major Walls panel and its journal use gross gamma exposure ranked separately
 
 1. At each refresh record the current chain, 5- and 15-minute delta changes, paired OI, gross exposures, exact-strike premium, estimated delta flow and 15 closed one-minute bars of selected-venue volume delta. Estimates use Black-76, with signed delta weighted by OI on each side. Expiry changes, gaps and zero denominators suppress invalid comparisons.
 2. Freeze the last available forecast before the next minute starts. Require the last available close and the immediately preceding completed candle close to be outside the 0.10% band but within 0.30%, below calls or above puts. The intervening bar must not touch. Score only when the designated next candle intersects the band. Count one test per strike, then wait at least 60 minutes and for a move beyond 0.30% before rearming.
-3. Measure a possible absorption only from aggressor trades inside the band during the touch minute, bracketed by a continuous sequence on the same venue. Require at least 20% imbalance into the wall and a close on the approach side or at the strike. Missing coverage is unknown. This diagnostic is excluded from prediction features.
-4. Starting after the touch minute, the first pair of consecutive closes outside the same edge determines hold or break. A penetration through the far edge followed by a hold is a sweep reclaim. Report 15, 30 and 60 minutes separately. Incomplete windows remain pending, missing bars or expiry censor undecided outcomes, and no confirmation by the horizon is unresolved.
+3. Measure a possible absorption only from aggressor trades inside the band during the touch minute, bracketed by a continuous sequence on the same venue. Require at least 20% imbalance into the wall and a close on the approach side or at the strike. After the initial touch, check each subsequent closed minute through minute 60 only when the same strike, side and expiry was still monitored at the preceding sample and the bar intersected its band. The selected horizon includes repeat minutes up to and including its cutoff. The panel reports verified in-band minutes, possible absorption and unavailable tape separately. Missing minutes are never reconstructed from candle volume. Repeat minutes never add visits to the sample. Only verified visits through the fixed five-minute checkpoint can enter the separate repeat study.
+4. Starting after the touch minute, the first pair of consecutive closes outside the same edge determines hold or break. A penetration through the far edge followed by a hold is a sweep reclaim. Report 15, 30 and 60 minutes separately. The 0DTE report opens at 60 minutes. Monitoring for repeat absorption continues after a confirmed outcome, stopping at expiry or the end of the hour. Incomplete windows remain pending, missing bars or expiry censor undecided outcomes, and no confirmation by the horizon is unresolved.
 
-## Comparing forecasts
+## Chart stability and raw 0DTE ranks
+
+Live ranked lines use separate display slots on each side. A challenger replaces the current strike after leading for three consecutive sampled minutes or immediately with a lead of at least 10% on the selected chart metric. Repeated updates in one minute cannot increment the streak. Missing strikes drop immediately. Scope changes, a gap in sampled minutes, replay or a chart remount reset display history. The original reference overlay, chart observation levels, Major Walls rankings and bias remain raw. A chart slot can differ from the current raw rank.
+
+Expand a 0DTE wall for the raw readings. Under Validation select one of three independent comparisons against matched historical frequency. Each uses the original pre-touch forecast and separate 15, 30 and 60 minute outcomes.
+
+- **Wall persistence** measures how often this strike ranked in its side's top two by gross GEX. Each UTC minute contributes the latest available chain snapshot. Partial coverage is displayed, but scoring needs all 30 minutes from the same expiry and a 91-minute training embargo.
+- **Dominance gap** measures the raw side leader's lead over the runner-up as a percentage of the runner-up. The same side-wide gap applies to both ranks. A missing runner-up leaves it unknown.
+- **Strike migration** measures the dollar change in the full side's GEX-weighted and OI-weighted average strikes versus the minute 15 minutes earlier. Positive dollar changes mean higher strikes. The study orients shifts toward the break side for puts and calls. Missing endpoints leave migration unknown. A change in GEX alone cannot establish that contracts moved.
+
+The browser journal and cloud state keep independent rolling histories. Expiry changes clear the window. Raw top-two values and weighted centers are stored alongside minute samples, and the frozen measurements travel with the exported visit. No stability feature feeds the trading bias.
+
+## Independent 0DTE studies
+
+The default view is 60 minutes. A single visit can supply one result at each of 15, 30 and 60 minutes. Each horizon has a separate fit and a separate denominator. Never sum those counts. The time-to-expiry filter uses the forecast timestamp. Its five bands are below 30 minutes, 30 minutes to two hours, two to six hours, six to twelve hours and twelve to 24 hours. The side, flow agreement and volatility filters narrow reports and JSON exports without refitting the model. A horizon must finish by expiry.
+
+**Outcome rules.** Wait for the full set of subsequent one-minute bars, even for early exits. Confirmed exits retain their first direction. If there is no confirmed exit, consolidation requires at least 60% of subsequent closes in the ±0.10% band and the final close in that band. Other includes the remaining complete unconfirmed paths. Missing bars, expiry before completion and pending visits contribute no result. These thresholds are research choices. The first-exit counter can show a hold or break before the full window is eligible for scoring.
+
+| Selection | Candidate and matched control |
+| --- | --- |
+| B, C, D | Strike Net Drift, estimated delta flow or venue CVD individually against A, a smoothed historical distribution |
+| E and F | E combines drift and CVD against A. F adds signed dollar delta flow and net-to-gross delta flow to E, including divergent cases |
+| G, H, I | G adds both option deltas, call and put OI, their changes and OI imbalance to F. H adds changes in gross side GEX and DEX to G. I adds absolute signed delta flow divided by gross side GEX to H |
+| Wall strength alone and Add wall strength | Strength versus A and strength added to F. Inputs include gross GEX relative to the leader, side GEX and OI shares, and log gross GEX and DEX |
+| Add pace + volume | F plus the difference in signed flow between consecutive five-minute windows, relative volume and price displacement |
+| Consolidation probability | Wall strength, time to expiry, realized volatility, relative volume, absolute displacement and approach distance versus A. This study also works without options prints |
+| Absorption alone | In-band absorption flag against frequency on the same verified touches |
+| Add absorption | Flag, directed imbalance, volume and price progress per BTC added to touch close, failed penetration and approach distance |
+| Repeat absorption | Fraction of verified repeat minutes showing absorption added to visit count and time in band through minute five |
+
+**Timing.** Predictions through the consolidation study freeze before the touch. The first two absorption studies freeze after the touch minute closes, before the following bar closes. The repeat study freezes after five further closes and before the sixth. It requires an undecided wall, at least one repeat and complete tape and monitoring for each intersected minute. It still uses the original 15, 30 or 60 minute endpoint. Late observations cannot reconstruct missed predictions. No later observation changes a frozen prediction.
+
+**Measurements.** Estimated delta flow uses signed Black-76 trade delta, BTC amount and the trade-time index, with that index serving as a forward proxy. Block and combo prints are excluded from delta flow. Incomplete ordinary-trade Greeks suppress delta features. Relative volume compares the last five minutes with half the preceding ten-minute total. The panel shows the historical gross GEX percentile after 20 previous visits on that side. Fifteen-minute GEX attribution changes OI, spot and forward, then IV, assigning the residual to time and repricing differences. This attribution depends on the order of changes. Gross exposures cannot reveal dealer inventory.
+
+Only verified in-band trades contribute to price progress per BTC. It needs at least two prints. Cloud depth increases compare successive same-wall snapshots during incoming aggression, with the book covering the outer band edge. The increase is a proxy for displayed liquidity. Cancellations, order placement and price movement can all affect it. Depth remains unknown without coverage and is excluded from model inputs.
+
+**Scoring.** Fit regularized four-class logistic models daily using data from before the UTC day with a 76-minute embargo. Both arms train on the same eligible examples. Require 40 cases including ten holds, ten breaks and five consolidations for each pair and horizon. Score only subsequent frozen pairs. The panel reports the sum of squared probability errors across the four classes and separately the squared consolidation probability error. Gain is control error minus candidate error. The 95% intervals resample whole UTC days 1,000 times after ten days of pairs. The five calibration bands compare predicted and observed consolidation rates. The JSON export preserves both arms, label order, timestamps, checkpoints and window counts.
+
+Use 500 pairs as a review point per comparison. Subgroups can be sparse and consecutive days may be dependent. Examine the fixed F versus E comparison first for incremental delta flow. Treat multiple subgroup findings as exploratory and confirm them on new visits before drawing conclusions. A positive gain alone does not establish a profitable strategy. No forecast changes orders or panel bias.
+
+## Original directional benchmark
 
 A preserves the direction of the pre-touch Net Drift, estimated Delta Flow and CVD rule. Positive pressure implies a call break or a put hold. No directional agreement means abstention. B adds both delta levels and changes. C adds both OI levels, imbalance and changes. D combines B and C. E also adds GEX and DEX changes. All use the same cases with complete features. The primary comparison is D versus A over 15 minutes. Longer windows rescore those frozen probabilities as sensitivity checks.
 
@@ -19,7 +75,7 @@ Train once per UTC day on prior resolved 15-minute tests with a 76-minute embarg
 
 The paper return illustration assumes entry at the next one-minute open only if still inside the band and exit at the horizon close. Unresolved tests with both prices count. Subtract the selected round-trip cost in basis points, initially 14 as an illustrative assumption. No fill, fee schedule or performance is guaranteed.
 
-Review D after 500 paired tests, at least five points of accuracy lift with a positive lower confidence bound, lower Brier score, positive mean return after assumed costs and positive lift across calls, puts, near/far nearest maturity and low/high realized volatility with 30 tests per group. The volatility split is 0.5% root sum of squared log returns across the last 15 closes. Sparse subgroups stay inconclusive. These are research thresholds. No model automatically changes the bias, places an order or enables auto-paper.
+Review D after 500 paired tests, at least five points of accuracy lift with a positive lower confidence bound, lower Brier score, positive mean return after assumed costs and positive lift across calls, puts, and low/high realized volatility with 30 tests per group. The volatility split is 0.5% root sum of squared log returns across the last 15 closes. Sparse subgroups stay inconclusive. These are research thresholds. No model automatically changes the bias, places an order or enables auto-paper.
 
 ## Net Drift
 

@@ -1,3 +1,4 @@
+import { rankSample } from '../../lib/options/wall-motion';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { X } from 'lucide-react';
@@ -8,11 +9,15 @@ import type { Lab } from '../../lib/options/options-lab';
 import { rankOptionSnapshot, observedCallTests } from '../../lib/options/call-walls';
 import { closedMinutes, minute } from '../../lib/options/wall-confluence';
 import { validFlow } from '../../lib/options/flow-freshness';
-import { snapshot, report, review, horizons, models, type Interaction } from '../../lib/options/wall-validation';
+import { isZeroDteLab } from '../../lib/options/major-walls';
+import { snapshot, report, review, horizons, models, retestStats } from '../../lib/options/wall-validation';
+import type { CloudReport } from '../../lib/options/cloud-walls';
 import { journal } from '../../lib/options/wall-journal';
-import { useUx21Store } from '../../lib/dashboard/store';
+import { useTerminalStore, useUx21Store } from '../../lib/dashboard/store';
 import { useWallExposure } from './useWallExposure';
 import { MajorWalls } from './MajorWalls';
+import { expiryBands, expiryBand, labels, studies, validResearchRow } from '../../lib/options/wall-research';
+import { WallResearch } from './WallResearch';
 import './major-walls.css';
 
 type Props = {
@@ -26,8 +31,40 @@ type Props = {
 type RecordBook = Awaited<ReturnType<typeof journal>>;
 const pct = (v: number | null) => (v == null ? '—' : (v * 100).toFixed(1) + '%');
 
-function Validation({ book, scope }: { book: RecordBook; scope: string }) {
-    const [h, set] = useState(0);
+const cloudScope = JSON.stringify(['BINANCE_PERP', '0D', 2, 2]);
+
+async function readCloud(signal: AbortSignal, previous?: CloudReport): Promise<CloudReport> {
+    const read = async (suffix: string) => {
+        const response = await fetch('/api/cron/wall-validation' + suffix, { signal });
+        if (!response.ok) throw Error('Cloud report unavailable');
+        const page: CloudReport = await response.json();
+        if (page?.scope !== '0D' || !page.last || !Array.isArray(page.events) || !Number.isInteger(page.total) ||
+            page.total > 5000 || page.total < page.events.length) throw Error('Invalid report');
+        return page;
+    };
+    const result = await read('');
+    while (result.events.length < result.total) {
+        const before = result.events[0]?.forMinute;
+        if (!before) throw Error('Incomplete report');
+        // Reuse settled history only. Pending tests must continue to refresh.
+        const cached = previous?.events.filter(e => e.forMinute < before) ?? [];
+        if (cached.length + result.events.length === result.total && cached.every(e => e.checked >= 60)) {
+            result.events.unshift(...cached);
+            break;
+        }
+        const page = await read('?before=' + before);
+        if (!page.events.length || page.events.some(e => e.forMinute >= before)) throw Error('Missing page');
+        result.events.unshift(...page.events);
+    }
+    if (result.events.length !== result.total) throw Error('Report changed during refresh');
+    return result;
+}
+
+function Validation({ book, scope, cloud = false, zeroDte = cloud }: {
+    book: Pick<RecordBook, 'events' | 'fit'>; scope: string; cloud?: boolean; zeroDte?: boolean;
+}) {
+    const [h, set] = useState(2);
+    const [cohort, setCohort] = useState('all');
     const [side, filter] = useState('both');
     const [model, select] = useState(3);
     const [expiry, term] = useState('all');
@@ -36,19 +73,22 @@ function Validation({ book, scope }: { book: RecordBook; scope: string }) {
         () =>
             book.events.filter(
                 (e) =>
+                    validResearchRow(e) &&
                     (side === 'both' || side === e.side) &&
-                    (expiry === 'all' || e.expiry - e.forMinute <= 86400000 === (expiry === 'short')) &&
+                    (cohort === 'all' || cohort === e.signals?.cohort) &&
+                    (expiry === 'all' || expiryBand(e) === +expiry) &&
                     (vol === 'all' || e.volatility >= 0.005 === (vol === 'high')),
             ),
-        [book, side, expiry, vol],
+        [book, side, expiry, vol, cohort],
     );
     const [cost, setCost] = useState(14);
     const stats = useMemo(() => report(events, h, cost), [events, h, cost]);
     const n = (o: string) => events.filter((e) => e.outcomes[h] === o).length;
+    const retests = retestStats(events, horizons[h]);
     const subset = events.filter((e) => e.absorptionProxy != null);
     function download() {
         const url = URL.createObjectURL(
-            new Blob([JSON.stringify({ version: 1, scope, models, horizons, events })], {
+            new Blob([JSON.stringify({ version: 2, labels, studies, filters: {side, expiry, vol, cohort}, source: cloud ? 'cloud' : 'browser', scope, models, horizons, events })], {
                 type: 'application/json',
             }),
         );
@@ -73,10 +113,13 @@ function Validation({ book, scope }: { book: RecordBook; scope: string }) {
                     <option value="call">Calls</option>
                     <option value="put">Puts</option>
                 </select>
-                <select aria-label="Nearest expiry" value={expiry} onChange={(e) => term(e.target.value)}>
-                    <option value="all">All maturities</option>
-                    <option value="short">≤ 1 day</option>
-                    <option value="long">Over 1 day</option>
+                <select aria-label="Time to expiry" value={expiry} onChange={e => term(e.target.value)}>
+                    <option value="all">All 0DTE hours</option>
+                    {expiryBands.map((label,i)=><option key={label} value={i}>{label}</option>)}
+                </select>
+                <select aria-label="Flow agreement" value={cohort} onChange={e => setCohort(e.target.value)}>
+                    <option value="all">All flow regimes</option>
+                    {['Aligned','Divergent','Neutral','Unavailable'].map(c=><option key={c}>{c}</option>)}
                 </select>
                 <select aria-label="Volatility regime" value={vol} onChange={(e) => regime(e.target.value)}>
                     <option value="all">All volatility</option>
@@ -87,6 +130,8 @@ function Validation({ book, scope }: { book: RecordBook; scope: string }) {
                     Export tests
                 </button>
             </div>
+            <WallResearch events={events} h={h} />
+            <h3>Wall visits · first confirmed exit</h3>
             <div className="wv-summary">
                 {['Hold', 'Break', 'Unresolved', 'Pending', 'Missing'].map((o) => (
                     <span key={o}>
@@ -95,19 +140,25 @@ function Validation({ book, scope }: { book: RecordBook; scope: string }) {
                     </span>
                 ))}
             </div>
-            {h === 0 && side === 'both' && expiry === 'all' && vol === 'all' && (
-                <p>
-                    <strong>D vs A · {review(events, stats)}</strong>
-                </p>
-            )}
-            <p>
-                {stats.paired} paired tests / 500 review target · {stats.called} baseline forecasts from{' '}
-                {stats.done} resolved tests · {stats.eligible} complete cases
-            </p>
             <p>
                 {events.filter((e) => e.reclaim && e.outcomes[h] === 'Hold').length} sweep reclaims ·{' '}
                 {subset.filter((e) => e.absorptionProxy).length} possible absorptions from {subset.length} touches
                 with verified in-band trades.
+            </p>
+            <p>
+                <strong>Repeat absorption · {horizons[h]}m</strong> · {retests.possible} possible
+                {' '}in {retests.verified} verified wall minutes · {retests.unknown} unverified
+            </p>
+            <details>
+                <summary>Original 15m directional benchmark</summary>
+            {h === 0 && side === 'both' && expiry === 'all' && cohort === 'all' && vol === 'all' && (
+                <p>
+                    <strong>D vs A · {review(events, stats, zeroDte)}</strong>
+                </p>
+            )}
+            <p>
+                {stats.paired} paired tests {h === 0 ? '/ 500 review target' : '· 15m forecasts checked at ' + horizons[h] + 'm'} · {stats.called} baseline forecasts from{' '}
+                {stats.done} resolved tests · {stats.eligible} complete cases
             </p>
             <h3>Forecast comparison</h3>
             <p>
@@ -202,6 +253,7 @@ function Validation({ book, scope }: { book: RecordBook; scope: string }) {
                     </tbody>
                 </table>
             </details>
+            </details>
             <details>
                 <summary>Recent wall tests · UTC</summary>
                 {events
@@ -213,6 +265,9 @@ function Validation({ book, scope }: { book: RecordBook; scope: string }) {
                             {e.strike.toLocaleString()} · {e.outcomes[h]}
                             {e.reclaim && e.outcomes[h] === 'Hold' ? ' · Reclaim' : ''}
                             {e.absorptionProxy ? ' · Possible absorption' : ''}
+                            {e.retests?.some(r => r.offset <= horizons[h] && r.absorption) &&
+                                ' · Repeat at ' + e.retests.filter(r => r.offset <= horizons[h] && r.absorption)
+                                    .map(r => '+' + r.offset + 'm').join(', ')}
                         </p>
                     ))}
             </details>
@@ -225,18 +280,19 @@ function Validation({ book, scope }: { book: RecordBook; scope: string }) {
                 </p>
                 <p>
                     Possible absorption requires at least 20% aggressive imbalance into the wall inside the band
-                    and a close back at or behind the strike. Gaps in local trade capture suppress this estimate.
+                    and a close back at or behind the strike. Later minutes count only while the same strike, side and expiry
+                    remain monitored. Only in-band prints count. Gaps stay unknown. Absorption can only enter a later forecast.
                 </p>
                 <p>
-                    A uses pre-touch flow pressure. A missing input or an indecisive baseline excludes the touch
+                    In the original benchmark, A uses pre-touch flow pressure. A missing input or an indecisive baseline excludes the touch
                     from paired scoring. B adds option delta, C adds both OIs, D adds both groups and E also adds
                     GEX and DEX changes. The models target 15 minutes. Longer windows check the same forecasts.
                     Intervals use whole UTC days after 10 days of tests. Review requires 500 paired tests, a
                     5-point accuracy gain, positive lower confidence bound, lower Brier score, positive paper
-                    return and gains across sides, volatility and maturities.
+                    return and gains across sides and volatility regimes{zeroDte ? '.' : ' and across maturities.'}
                 </p>
             </details>
-            <p>Shadow only · Live terminal sessions on this browser · No automatic promotion or orders.</p>
+            <p>Shadow only · {cloud ? 'Server observations' : 'Live terminal sessions on this browser'} · No automatic promotion or orders.</p>
         </div>
     );
 }
@@ -247,7 +303,20 @@ export function WallMonitor({ scope, live, lab, drift, venue, trades }: Props) {
         [validation, show] = useState(false);
     const call = useUx21Store((s) => s.optionsCallWallCount),
         put = useUx21Store((s) => s.optionsPutWallCount);
-    const key = JSON.stringify([venue, scope, call, put]);
+    const zeroDte = scope === '0D';
+    const switchToFront = useTerminalStore(s => s.setDteFilter);
+    const key = JSON.stringify(['v2', venue, '0D', call, put]);
+    const [source, setSource] = useState<'cloud' | 'browser'>();
+    const cloud = useQuery<CloudReport>({
+        queryKey: ['cloud-wall-tests-0d-v2'],
+        enabled: open && validation,
+        refetchInterval: 60000,
+        staleTime: 15000,
+        retry: 1,
+        queryFn: ({ signal, client, queryKey }) => readCloud(signal, client.getQueryData<CloudReport>(queryKey)),
+    });
+    const remote = cloud.data;
+    const showCloud = source ? source === 'cloud' : !!remote;
     const rankings = useMemo(() => rankOptionSnapshot(live ? lab : null, scope), [lab, scope, live]);
     const { frame, history } = useWallExposure(lab, rankings, scope, live);
     const [state, save] = useState<{ key: string; book: RecordBook | null }>();
@@ -295,7 +364,7 @@ export function WallMonitor({ scope, live, lab, drift, venue, trades }: Props) {
     });
     const page = live && prices.isSuccess ? prices.data : null;
     const window = drift?.wallFlows15m;
-    const at = Math.max(now, Date.now());
+    const at = Math.max(now, prices.dataUpdatedAt);
     const ready = !!(
         frame &&
         lab &&
@@ -328,7 +397,7 @@ export function WallMonitor({ scope, live, lab, drift, venue, trades }: Props) {
         };
     }, [key]);
     useEffect(() => {
-        if (!page || !live || !fresh) return;
+        if (!page || !live || !fresh || !zeroDte || !lab || !isZeroDteLab(lab, Date.now())) return;
         const captured = Date.now(),
             end = Math.floor(captured / minute) * minute;
         if (Date.parse(page.timestamp) < end || Date.parse(page.timestamp) > captured) return;
@@ -336,17 +405,19 @@ export function WallMonitor({ scope, live, lab, drift, venue, trades }: Props) {
         const aligned =
             window &&
             window.end === end &&
-            drift &&
+            drift?.dteBucket === '0D' &&
             validFlow(drift.fetchedAt, captured, true) &&
             Date.parse(drift.fetchedAt) <= captured &&
             JSON.stringify(window.expiries) ===
                 JSON.stringify(lab?.terms.map((t) => t.expiry.toUpperCase()).sort());
         const rows =
-            closed && ready && frame && lab && rankings && frame.at <= captured
+            closed && ready && frame && lab && rankings && frame.at <= captured &&
+            validFlow(new Date(frame.at).toISOString(), captured, true)
                 ? snapshot(frame, history, rankings, { call, put }, lab.spot, closed, aligned ? window.rows : null)
                 : [];
         let active = true;
         void journal(key, {
+            rawRanks: rows.length && frame ? rankSample(frame,rows[0].expiry) : undefined,
             at: captured,
             end,
             rows,
@@ -365,7 +436,7 @@ export function WallMonitor({ scope, live, lab, drift, venue, trades }: Props) {
         return () => {
             active = false;
         };
-    }, [page, frame, history, live, fresh, lab, rankings, window, drift, key, ready, call, put, venue]);
+    }, [page, frame, history, live, fresh, lab, rankings, window, drift, key, ready, call, put, venue, zeroDte]);
     const book = state?.key === key ? state.book : undefined;
     return (
         <>
@@ -392,7 +463,8 @@ export function WallMonitor({ scope, live, lab, drift, venue, trades }: Props) {
                     <div>
                         <h2>Major Walls</h2>
                         <p>
-                            {scope} · {venue === 'BINANCE_PERP' ? 'BTC perpetual' : 'BTC spot'} · Gross GEX
+                            {validation && showCloud ? '0DTE · BTC perpetual · 2 calls + 2 puts' :
+                                (validation ? '0DTE' : scope) + ' · ' + (venue === 'BINANCE_PERP' ? 'BTC perpetual' : 'BTC spot')} · Gross GEX
                         </p>
                     </div>
                     <button aria-pressed={validation} onClick={() => show(!validation)}>
@@ -402,10 +474,31 @@ export function WallMonitor({ scope, live, lab, drift, venue, trades }: Props) {
                         <X size={18} />
                     </button>
                 </div>
+                {open && validation && (
+                    <div className="wv-source">
+                        <button aria-pressed={showCloud} onClick={() => setSource('cloud')}>Cloud</button>
+                        <button aria-pressed={!showCloud} onClick={() => setSource('browser')}>This browser</button>
+                        {!showCloud && !zeroDte && (
+                            <button onClick={() => switchToFront('0D')}>Switch terminal to 0DTE</button>
+                        )}
+                        <span role="status">
+                            {showCloud && remote ? (
+                                <>
+                                    {cloud.isError ? 'Refresh failed' : now - remote.last > 150000 ? 'Delayed' : 'Collecting'}
+                                    {' · Last sample '}{new Date(remote.last).toISOString().slice(0, 16).replace('T', ' ')} UTC
+                                    {' · '}{remote.minutes} samples · {remote.flows} verified flow windows · {remote.missed} missed minutes in 24h
+                                </>
+                            ) : cloud.isError ? 'Cloud unavailable' : !showCloud ? 'Local history only' : 'Reading cloud history…'}
+                        </span>
+                    </div>
+                )}
                 {open &&
                     (validation ? (
-                        book ? (
-                            <Validation book={book} scope={key} />
+                        showCloud ? (
+                            remote ? <Validation key="cloud" book={remote} scope={cloudScope} cloud /> :
+                                <p className="wm-state">No cloud report yet. Select This browser to view local tests.</p>
+                        ) : book ? (
+                            <Validation key={key} book={book} scope={key} zeroDte />
                         ) : (
                             <p role="status">
                                 {book === null
@@ -417,6 +510,7 @@ export function WallMonitor({ scope, live, lab, drift, venue, trades }: Props) {
                         <MajorWalls
                             lab={lab}
                             rankings={rankings}
+                            ranks={zeroDte && book?.ranks?.at(-1)?.at===frame.at ? book.ranks : undefined}
                             frame={frame}
                             history={history}
                             now={at}
@@ -436,9 +530,13 @@ export function WallMonitor({ scope, live, lab, drift, venue, trades }: Props) {
                                 : 'Live options required. Collection pauses in demo, replay and offline modes.'}
                         </p>
                     ))}
-                {open && validation && (
+                {open && validation && !showCloud && (
                     <p className="wm-state">
-                        {!ready
+                        {!zeroDte
+                            ? 'Collection paused · validation requires 0DTE'
+                            : lab && !isZeroDteLab(lab, at)
+                            ? 'Collection paused · no live 0DTE expiry'
+                            : !ready
                             ? 'Collection paused · waiting for live options'
                             : !fresh
                               ? 'Waiting for fresh price bars'
