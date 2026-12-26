@@ -1,6 +1,22 @@
 # Forward testing BTC call and put walls
 
-Open **Major Walls** in the terminal header, then **Validation**. The scanner runs while the live terminal receives fresh data, even with the dialog closed. Browser suspension, closed tabs, offline sessions, demo and replay cannot supply new forecasts. No central service is provisioned. IndexedDB keeps the latest 24 hours of minute samples and up to 5,000 touched events per venue, expiry selection and wall-count pair. Export the filtered tests as JSON before clearing browser data. A reload needs new matching snapshots before changes are available.
+Open **Major Walls** in the terminal header, then **Validation**. The **This browser** scanner runs while the live terminal receives fresh data, even with the dialog closed. Browser suspension, closed tabs, offline sessions, demo and replay cannot supply new forecasts. IndexedDB keeps the latest 24 hours of minute samples and up to 5,000 touched events per venue, expiry selection and wall-count pair. Export the filtered tests as JSON before clearing browser data. A reload needs new matching snapshots before changes are available.
+
+## Cloud collection
+
+**Cloud** has one fixed scope, BTCUSDT Binance perpetual with the two largest call and two largest put walls by gross side GEX across all Deribit maturities. This is independent of browser settings. The default scope opens the cloud report when available. Other selections open the local report. Both sources remain selectable, and exports identify the source. Cloud tests never import local samples or count a local test twice.
+
+Supabase Cron calls the production worker once per UTC minute, five seconds after the minute starts. Only the database can issue a ticket. It expires at the minute boundary and can be claimed and committed once. The worker reads closed price bars and live options data. Only pending touches request aggressor prints. The database stores the latest 24 hours of minute observations, a rolling 5,000 wall tests, the prediction queue, cooldowns and the daily fit. The public report contains derived market tests and coverage. No user data, orders or account settings enter it.
+
+The last sample is the UTC minute boundary. The panel flags delays beyond 150 seconds and reports samples, verified 15-minute flow windows and missed completed minutes since startup within the trailing day. A missing flow window suppresses scoring. A failed minute never produces a forecast retroactively. The next successful run can settle earlier forecasts from up to 180 recent closed bars. Missing bars censor outcomes. Exposure changes warm up after interruptions, expiry rollover or a newly ranked strike without matching stored levels.
+
+### Activation and recovery
+
+1. Verify the existing Supabase project matches the terminal configuration. Apply `supabase/migrations/20261224_wall_validation.sql` once as database owner. Confirm that the private schema is excluded from PostgREST and the public RPC functions are available.
+2. Deploy the terminal and confirm a ticketless POST to `/api/cron/wall-validation` returns 401. Check the production origin in `wall_private.dispatch()` before enabling the job. The endpoint uses the project's publishable key. It needs no service-role key.
+3. Run `scripts/activate-wall-validation.sql` on that same project. This is separate from the daily Vercel snapshot. Budget for 1,440 attempts per day and check remaining project quotas before enabling it.
+4. With no terminal open, verify two successive minute advances via `select public.wall_report_v1()->>'last';` and confirm the public report mirrors them. Verify the flow count increases separately. Check the last 15 minutes after warm-up. A successful cron dispatch alone cannot confirm the market data was saved.
+5. For missed samples inspect the job's run history, pg_net responses and the Vercel route logs. Never include request credentials in diagnostics. Pause using `select cron.unschedule('btc-wall-validation-v1');` and resume with the activation script. A pause preserves the research history.
 
 ## What counts
 

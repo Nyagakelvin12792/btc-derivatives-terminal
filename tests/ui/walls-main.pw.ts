@@ -250,3 +250,23 @@ test('a forward put-wall test survives a reload and is logged once, with no simu
         }
     }
 });
+
+test('cloud report survives an empty browser and separates delayed samples from local tests', async ({ page }) => {
+    const last = Math.floor(Date.now() / 60000) * 60000 - 4 * 60000;
+    await page.routeWebSocket('wss://**/*', socket => socket.close());
+    await page.route('**/api/**', route => route.fulfill({ json: {} }));
+    await page.route('**/api/cron/wall-validation', route => route.fulfill({
+        json: { last, started: last - 9 * 60000, minutes: 10, flows: 8, missed: 3, events: [], total: 0, fit: null },
+    }));
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Major Walls', exact: true }).click();
+    await page.getByRole('button', { name: 'Validation', exact: true }).click();
+    const report = page.locator('.wm-panel');
+    await report.getByRole('button', {name: 'Cloud', exact: true}).click();
+    await expect(report).toContainText('Delayed');
+    await expect(report).toContainText('10 samples · 8 verified flow windows · 3 missed minutes');
+    await expect(report).toContainText('Server observations');
+    await report.getByRole('button', {name: 'This browser'}).click();
+    await expect(report).toContainText('Live terminal sessions on this browser');
+    await expect(report).not.toContainText('Server observations');
+});
