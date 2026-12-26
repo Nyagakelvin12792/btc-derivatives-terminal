@@ -1,4 +1,15 @@
 >>> COMPLETED BY: Codex
+>>> STATUS: BLOCKED
+>>> BRANCH: agent/codex-cloud-walls
+>>> COMMIT: fd9b309d1f5be3ef3e1ca49109ef1ef17601e93b
+>>> TESTS: Production build, 995 Vitest tests, 6 desktop/mobile Chromium cases and targeted ESLint passed. PGlite migration and ticket lifecycle passed with outbound HTTP stubbed.
+>>> NEXT AGENT: Architect
+>>> ACTION REQUIRED: Verify project quotas and apply the migration, verify the production worker, activate the minute schedule and confirm two independent writes without a browser.
+>>> TARGET: docs/ai-coordination/WALL-VALIDATION.md, supabase/migrations/20261224_wall_validation.sql, scripts/activate-wall-validation.sql
+
+The browser journal remains independent. Supabase management access is required for live activation. The public report exposes only derived market observations. No trade execution or automatic model promotion.
+
+>>> COMPLETED BY: Codex
 >>> STATUS: COMPLETE
 >>> BRANCH: agent/wall-validation
 >>> COMMIT: e12a794d2273c6df8de6815209d5923ec4829f72
